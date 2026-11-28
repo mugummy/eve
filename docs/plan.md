@@ -1,6 +1,6 @@
 # Eve 브라우저 — 결정 사항 및 설계 초안
 
-> 근거 자료: [research.md](research.md)
+> 근거 자료: [research.md](research.md) · 구조: [architecture.md](architecture.md) · 디자인: [design.md](design.md)
 
 ## 1. 확정된 결정
 | 항목 | 결정 |
@@ -44,20 +44,8 @@
 | 비밀번호 관리자 | 내장 관리자 (OS 키체인 연동, 암호화 저장) |
 | VPN | 내장 프록시/WireGuard (`boringtun`, Rust) — 공간별로 켤 수 있게 |
 
-## 6. 아키텍처 (Cargo 워크스페이스 초안)
-```
-eve/
-  crates/
-    eve-app        # 진입점, 창 생성(winit), 이벤트 루프
-    eve-engine     # Servo 래핑, 엔진 추상화 트레이트
-    eve-ui         # 크롬(탭바·사이드바·팔레트) 렌더링
-    eve-tabs       # 탭·공간·타일 레이아웃 상태, 수면/보관 정책
-    eve-memory     # 메모리 측정·압박 감지·회수
-    eve-ext        # 확장 런타임 (content script, 권한)
-    eve-ai         # AI 백엔드 추상화, 에이전트 도구, 확장 생성기
-    eve-adblock    # 광고 차단
-    eve-storage    # 설정·히스토리·북마크·비밀번호 (SQLite)
-```
+## 6. 아키텍처
+메모리 효율 구조와 크레이트 구성은 [architecture.md](architecture.md), UI 디자인 명세는 [design.md](design.md)를 참고한다.
 
 ## 7. 단계별 로드맵
 - **0단계 — 뼈대**: 워크스페이스 구성, Servo로 창 하나에 웹 페이지 표시, CI(Windows·macOS 빌드)
@@ -69,5 +57,5 @@ eve/
 - **6단계 — 공개 준비**: 설치 파일, 자동 업데이트, 문서, 오픈소스 라이선스
 
 ## 8. 미정 항목
-- UI 라이브러리: Servo 렌더링과 합성하기 쉬운 쪽으로 0단계에서 시험 후 결정 (후보: `egui`, `iced`, 직접 wgpu)
+- UI 라이브러리: `egui`로 시작 (servoshell에서 Servo와 함께 쓰는 방식이 검증됨). 0단계에서 확인
 - 오픈소스 라이선스 (MPL-2.0 — Servo와 동일 — 권장)
