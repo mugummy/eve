@@ -6,13 +6,14 @@ Rust로 만드는 데스크톱 웹 브라우저입니다. 엔진은 [Servo](http
 - **유리 카드 UI**: 배경 그림 위에 떠 있는 반투명 카드, 배경에 맞춰 자동으로 바뀌는 색, 위젯 대시보드 ([docs/design.md](docs/design.md), [화면 시안](docs/mockup/eve-ui.html))
 - **AI**: 브라우저 조작과 말로 설명하는 확장 만들기 (5단계 예정)
 
-> 지금은 **0단계(뼈대)** 입니다. 창 하나에 웹 페이지를 띄울 수 있고, 탭·주소창·유리 UI는 1단계부터 올립니다. 결과는 [docs/phase0.md](docs/phase0.md)에 있습니다.
+> 지금은 **1단계(기본 브라우저)** 까지 됐습니다. 탭, 주소 입력, 뒤로·앞으로, 세로·상단 탭 전환, 테두리 없는 창이 동작합니다. 배경 그림·유리 카드·대시보드는 2단계에서 올립니다. 결과: [0단계](docs/phase0.md), [1단계](docs/phase1.md)
 
 ## 폴더 구성
 
 | 크레이트 | 하는 일 |
 |---|---|
 | `crates/eve-app` | 실행 파일 `eve`. 창 모드, 창 없이 렌더링, 메모리 측정 |
+| `crates/eve-ui` | 브라우저 화면 (egui): 디자인 토큰, 선 아이콘, 창 버튼, 탭, 주소 입력 |
 | `crates/eve-engine` | 엔진 계층. 앱은 이 크레이트만 알고, Servo는 `servo` 기능 뒤에 숨긴다 |
 | `crates/eve-theme` | 테마 엔진: OKLCH 색 생성, 글자 대비 보정, 배경 색 분석, 유리 불투명도 |
 | `crates/eve-memory` | 프로세스별 비공유 메모리 측정 (Linux·Windows·macOS) |
@@ -20,7 +21,7 @@ Rust로 만드는 데스크톱 웹 브라우저입니다. 엔진은 [Servo](http
 
 ## 빌드
 
-Rust 1.88 이상이 필요합니다. 처음 빌드는 Servo 때문에 20~40분 걸립니다.
+Rust 1.92 이상이 필요합니다. 처음 빌드는 Servo 때문에 20~40분 걸립니다.
 
 **Windows**: Visual Studio 2022 빌드 도구(C++), LLVM(clang)
 
@@ -39,20 +40,22 @@ cargo build --release -p eve-app
 ## 실행
 
 ```sh
-eve                                   # 창을 열고 https://servo.org 를 보여준다
+eve                                   # 브라우저를 연다 (처음 페이지: https://servo.org)
 eve example.com                       # 주소를 주면 그 페이지를 연다
 eve --screenshot out.png example.com  # 창 없이 그려서 PNG로 저장
 eve --measure example.com             # 창 없이 열고 프로세스별 메모리를 잰다
 eve --help
 ```
 
-옵션: `--size 1280x800`, `--timeout 30`, `--single-process` (웹 콘텐츠를 별도 프로세스 없이 실행)
+옵션: `--size 1280x800`, `--timeout 30`, `--single-process` (웹 콘텐츠를 별도 프로세스 없이 실행), `--lean` (스레드·캐시 절약)
+
+주요 단축키: Ctrl+T 새 탭, Ctrl+W 탭 닫기, Ctrl+L 주소 입력, Ctrl+Tab 다음 탭, Alt+←/→ 뒤로·앞으로 (macOS는 ⌘). 전체 목록은 [docs/phase1.md](docs/phase1.md) 3장
 
 ## 테스트
 
 ```sh
 # 엔진 없이 빠르게 (수십 초)
-cargo test -p eve-theme -p eve-memory -p eve-lifecycle
+cargo test -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui
 cargo test -p eve-engine --no-default-features
 
 # 전체 (Servo 포함)

@@ -5,18 +5,24 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.92"
 license = "MPL-2.0"
 repository = "https://github.com/mugummy/eve"
 
 [workspace.dependencies]
 eve-engine = { path = "crates/eve-engine" }
 eve-memory = { path = "crates/eve-memory" }
+eve-theme = { path = "crates/eve-theme" }
+eve-ui = { path = "crates/eve-ui" }
 
 # Servo: devtools(개발자 도구 서버)는 메모리를 아끼려고 끈다
 servo = { version = "0.8", default-features = false, features = ["bundled", "clipboard", "js_jit", "multiprocess"] }
 winit = "0.30.13"
 dpi = "0.1"
+egui = "0.34.3"
+egui_glow = { version = "0.34.3", features = ["winit"] }
+egui-winit = { version = "0.34.3", default-features = false, features = ["clipboard", "links"] }
+memmap2 = "0.9"
 euclid = "0.22"
 url = "2.5"
 rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12", "aws_lc_rs"] }

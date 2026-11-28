@@ -31,15 +31,15 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: cargo fmt --all --check 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
-      - name: 테스트 (테마·메모리·탭 수명 주기)
+      - name: 테스트 (테마·메모리·탭 수명 주기·UI)
         shell: bash
-        run: cargo test -p eve-theme -p eve-memory -p eve-lifecycle 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+        run: cargo test -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
       - name: 테스트 (엔진 공통 로직)
         shell: bash
         run: cargo test -p eve-engine --no-default-features 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
       - name: Clippy
         shell: bash
-        run: cargo clippy -p eve-theme -p eve-memory -p eve-lifecycle --tests -- -D warnings 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+        run: cargo clippy -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui --tests -- -D warnings 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
       # 실패하면 원인 줄을 주석으로 남겨, 로그를 열지 않아도 무엇이 깨졌는지 보이게 한다
       - name: 실패 원인 요약
         if: failure()

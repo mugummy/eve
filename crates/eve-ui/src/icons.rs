@@ -1,0 +1,89 @@
+//! 선 아이콘: 24 격자, 굵기 1.75, 둥근 끝 (`docs/design.md` 10.4).
+//! 글자 기호(◐ ⚙ ⌕)는 글꼴마다 모양이 달라 쓰지 않는다.
+
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Back,
+    Forward,
+    Reload,
+    Search,
+    Plus,
+    Close,
+    Expand,
+    Collapse,
+    LayoutTop,
+    LayoutSide,
+}
+
+/// 24×24 좌표를 `rect` 안으로 옮긴다.
+fn map(rect: Rect, x: f32, y: f32) -> Pos2 {
+    let s = rect.width().min(rect.height()) / 24.0;
+    let o = rect.center() - egui::vec2(12.0 * s, 12.0 * s);
+    pos2(o.x + x * s, o.y + y * s)
+}
+
+fn poly(p: &Painter, rect: Rect, pts: &[(f32, f32)], stroke: Stroke) {
+    let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| map(rect, x, y)).collect();
+    p.add(Shape::line(pts, stroke));
+}
+
+pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
+    let s = rect.width().min(rect.height()) / 24.0;
+    let stroke = Stroke::new(1.75 * s, color);
+    match icon {
+        Icon::Back => {
+            poly(p, rect, &[(19.0, 12.0), (5.0, 12.0)], stroke);
+            poly(p, rect, &[(11.0, 6.0), (5.0, 12.0), (11.0, 18.0)], stroke);
+        }
+        Icon::Forward => {
+            poly(p, rect, &[(5.0, 12.0), (19.0, 12.0)], stroke);
+            poly(p, rect, &[(13.0, 6.0), (19.0, 12.0), (13.0, 18.0)], stroke);
+        }
+        Icon::Reload => {
+            let c = map(rect, 12.0, 12.0);
+            let r = 7.0 * s;
+            let arc: Vec<Pos2> = (0..=20)
+                .map(|i| {
+                    let a = (-40.0 + i as f32 * 14.0_f32).to_radians();
+                    pos2(c.x + r * a.cos(), c.y + r * a.sin())
+                })
+                .collect();
+            p.add(Shape::line(arc, stroke));
+            poly(p, rect, &[(19.0, 4.5), (18.6, 8.6), (14.5, 8.2)], stroke);
+        }
+        Icon::Close => {
+            poly(p, rect, &[(6.0, 6.0), (18.0, 18.0)], stroke);
+            poly(p, rect, &[(18.0, 6.0), (6.0, 18.0)], stroke);
+        }
+        Icon::Search => {
+            p.circle_stroke(map(rect, 11.0, 11.0), 6.0 * s, stroke);
+            poly(p, rect, &[(15.5, 15.5), (20.0, 20.0)], stroke);
+        }
+        Icon::Plus => {
+            poly(p, rect, &[(12.0, 5.0), (12.0, 19.0)], stroke);
+            poly(p, rect, &[(5.0, 12.0), (19.0, 12.0)], stroke);
+        }
+        Icon::Expand => poly(p, rect, &[(10.0, 7.0), (15.0, 12.0), (10.0, 17.0)], stroke),
+        Icon::Collapse => poly(p, rect, &[(14.0, 7.0), (9.0, 12.0), (14.0, 17.0)], stroke),
+        Icon::LayoutTop => {
+            p.rect_stroke(
+                Rect::from_min_max(map(rect, 3.5, 5.0), map(rect, 20.5, 19.0)),
+                2.5 * s,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            poly(p, rect, &[(3.5, 9.5), (20.5, 9.5)], stroke);
+        }
+        Icon::LayoutSide => {
+            p.rect_stroke(
+                Rect::from_min_max(map(rect, 3.5, 5.0), map(rect, 20.5, 19.0)),
+                2.5 * s,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            poly(p, rect, &[(9.0, 5.0), (9.0, 19.0)], stroke);
+        }
+    }
+}

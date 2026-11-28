@@ -9,6 +9,7 @@
 //! ```
 
 mod cli;
+mod keyutils;
 mod window;
 
 use std::process::ExitCode;

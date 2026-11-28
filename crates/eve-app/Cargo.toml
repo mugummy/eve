@@ -14,6 +14,11 @@ path = "src/main.rs"
 [dependencies]
 eve-engine = { workspace = true }
 eve-memory = { workspace = true }
+eve-theme = { workspace = true }
+eve-ui = { workspace = true }
+egui = { workspace = true }
+egui_glow = { workspace = true }
+egui-winit = { workspace = true }
 winit = { workspace = true }
 euclid = { workspace = true }
 url = { workspace = true }

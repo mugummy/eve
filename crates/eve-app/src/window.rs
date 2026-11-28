@@ -1,25 +1,36 @@
-//! 창 모드: winit 창 하나에 Servo WebView 하나를 띄운다.
+//! 브라우저 창: 테두리 없는 winit 창 하나에 egui 크롬(탭·주소·창 버튼)과 Servo 웹 페이지를 합성한다.
 //!
-//! 0단계 목표는 "Servo로 웹 페이지를 창에 표시"다. 탭·주소창·유리 UI는 1단계에서 이 위에 올린다.
+//! 그리기 순서 (servoshell과 같은 방식)
+//! 1. 모든 탭의 웹뷰는 화면 밖 버퍼(`OffscreenRenderingContext`) 하나를 공유한다. 지금 보는 탭만 그린다
+//! 2. egui가 크롬을 배치하고, 남은 콘텐츠 영역 크기로 웹뷰 크기를 맞춘다
+//! 3. 콘텐츠 영역에 화면 밖 버퍼를 복사하고(`PaintCallback`), 그 위에 주소 입력 같은 떠 있는 UI를 그린다
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use euclid::Scale;
-use eve_engine::EngineOptions;
+use egui_glow::{CallbackFn, EguiGlow};
+use euclid::{Point2D, Rect as ERect, Scale, Size2D};
 use eve_engine::servo_backend::{self, servo};
+use eve_engine::{EngineOptions, resolve_input};
+use eve_ui::{Action, ChromeState, Frame, Lamp, Palette, TabView, WindowAction};
 use servo::{
-    DevicePoint, EventLoopWaker, InputEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
-    RenderingContext, Servo, WebView, WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
-    WindowRenderingContext,
+    CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DevicePoint, EventLoopWaker, ImeEvent,
+    InputEvent, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
+    OffscreenRenderingContext, RenderingContext, Servo, WebView, WebViewBuilder, WebViewDelegate, WebViewId,
+    WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use url::Url;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, Ime, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
+
+use crate::keyutils::keyboard_event_from_winit;
 
 pub fn run(url: String, options: EngineOptions) -> Result<(), Box<dyn Error>> {
     servo_backend::install_crypto_provider();
@@ -30,115 +41,635 @@ pub fn run(url: String, options: EngineOptions) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-struct State {
-    window: Window,
-    servo: Servo,
-    context: Rc<WindowRenderingContext>,
-    webview: RefCell<Option<WebView>>,
-    cursor: Cell<DevicePoint>,
-}
-
-impl WebViewDelegate for State {
-    fn notify_new_frame_ready(&self, _: WebView) {
-        self.window.request_redraw();
-    }
-    fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
-        let title = title.filter(|t| !t.trim().is_empty());
-        self.window.set_title(&title.map(|t| format!("{t} — Eve")).unwrap_or_else(|| "Eve".into()));
-    }
-}
-
 enum App {
     Starting { waker: Waker, url: Url, options: EngineOptions },
-    Running(Rc<State>),
+    Running(Box<Browser>),
+    Done,
 }
 
 impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let App::Starting { waker, url, options } = self else { return };
-        let attrs =
-            Window::default_attributes().with_title("Eve").with_inner_size(winit::dpi::LogicalSize::new(1280.0, 800.0));
-        let window = event_loop.create_window(attrs).expect("창을 만들 수 없습니다");
-        let context = Rc::new(
-            WindowRenderingContext::new(
-                event_loop.display_handle().expect("디스플레이 핸들"),
-                window.window_handle().expect("창 핸들"),
-                window.inner_size(),
-            )
-            .expect("렌더링 영역을 만들 수 없습니다"),
-        );
-        let _ = context.make_current();
-        let servo = servo_backend::build_servo(Box::new(waker.clone()), options);
-        let state = Rc::new(State {
-            window,
-            servo,
-            context,
-            webview: RefCell::new(None),
-            cursor: Cell::new(DevicePoint::zero()),
-        });
-        let webview = WebViewBuilder::new(&state.servo, state.context.clone() as Rc<dyn RenderingContext>)
-            .url(url.clone())
-            .hidpi_scale_factor(Scale::new(state.window.scale_factor() as f32))
-            .delegate(state.clone())
-            .build();
-        *state.webview.borrow_mut() = Some(webview);
-        *self = App::Running(state);
+        match Browser::new(event_loop, waker.clone(), url.clone(), options) {
+            Ok(b) => *self = App::Running(Box::new(b)),
+            Err(e) => {
+                eprintln!("창을 준비하지 못했습니다: {e}");
+                *self = App::Done;
+                event_loop.exit();
+            }
+        }
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, _: Wake) {
-        if let App::Running(s) = self {
-            s.servo.spin_event_loop();
+        if let App::Running(b) = self {
+            b.servo.spin_event_loop();
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let App::Running(s) = self else { return };
-        s.servo.spin_event_loop();
-        let webview = s.webview.borrow();
-        let Some(webview) = webview.as_ref() else { return };
+        let App::Running(b) = self else { return };
+        if b.on_window_event(event) == Flow::Exit {
+            *self = App::Done;
+            event_loop.exit();
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum Flow {
+    Continue,
+    Exit,
+}
+
+/// Servo가 웹뷰 일을 알려 주는 곳. 모든 탭이 하나를 공유한다.
+struct Delegate {
+    window: Rc<Window>,
+    offscreen: Rc<OffscreenRenderingContext>,
+    created: RefCell<Vec<WebView>>,
+    closed: RefCell<Vec<WebViewId>>,
+    cursor: Cell<Cursor>,
+}
+
+impl WebViewDelegate for Delegate {
+    fn notify_new_frame_ready(&self, _: WebView) {
+        self.window.request_redraw();
+    }
+    fn notify_page_title_changed(&self, _: WebView, _: Option<String>) {
+        self.window.request_redraw();
+    }
+    fn notify_url_changed(&self, _: WebView, _: Url) {
+        self.window.request_redraw();
+    }
+    fn notify_load_status_changed(&self, _: WebView, _: LoadStatus) {
+        self.window.request_redraw();
+    }
+    fn notify_history_changed(&self, _: WebView, _: Vec<Url>, _: usize) {
+        self.window.request_redraw();
+    }
+    fn notify_cursor_changed(&self, _: WebView, cursor: Cursor) {
+        self.cursor.set(cursor);
+        self.window.request_redraw();
+    }
+    /// `window.open`이나 `target="_blank"` 링크: 새 탭으로 연다
+    fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
+        let webview = request.builder(self.offscreen.clone()).delegate(parent.delegate()).build();
+        self.created.borrow_mut().push(webview);
+        self.window.request_redraw();
+    }
+    fn notify_closed(&self, webview: WebView) {
+        self.closed.borrow_mut().push(webview.id());
+        self.window.request_redraw();
+    }
+}
+
+struct Browser {
+    window: Rc<Window>,
+    window_ctx: Rc<WindowRenderingContext>,
+    offscreen: Rc<OffscreenRenderingContext>,
+    servo: Servo,
+    egui: EguiGlow,
+    palette: Palette,
+    chrome: ChromeState,
+    delegate: Rc<Delegate>,
+    tabs: Vec<WebView>,
+    active: usize,
+    /// 웹 페이지 영역 (논리 픽셀)
+    content: egui::Rect,
+    cursor_pos: PhysicalPosition<f64>,
+    modifiers: ModifiersState,
+    resize_dir: Option<ResizeDirection>,
+    ime_for_page: bool,
+    title: String,
+}
+
+impl Browser {
+    fn new(
+        event_loop: &ActiveEventLoop,
+        waker: Waker,
+        url: Url,
+        options: &EngineOptions,
+    ) -> Result<Self, Box<dyn Error>> {
+        let attrs = Window::default_attributes()
+            .with_title("Eve")
+            .with_decorations(false)
+            .with_inner_size(LogicalSize::new(1280.0, 800.0))
+            .with_min_inner_size(LogicalSize::new(640.0, 400.0));
+        let window = Rc::new(event_loop.create_window(attrs)?);
+        let window_ctx = Rc::new(
+            WindowRenderingContext::new(event_loop.display_handle()?, window.window_handle()?, window.inner_size())
+                .map_err(|e| format!("렌더링 영역: {e:?}"))?,
+        );
+        let offscreen = Rc::new(window_ctx.offscreen_context(window.inner_size()));
+        offscreen.make_current().map_err(|e| format!("렌더링 영역 활성화: {e:?}"))?;
+
+        let egui = EguiGlow::new(event_loop, offscreen.glow_gl_api(), None, None, false);
+        let font = eve_ui::fonts::install(&egui.egui_ctx);
+        if font.is_none() {
+            eprintln!("한글 글꼴을 찾지 못했습니다. UI의 한글이 보이지 않을 수 있습니다.");
+        }
+        let palette = Palette::default_dark();
+        palette.apply(&egui.egui_ctx);
+        egui.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        window.set_ime_allowed(true);
+
+        let servo = servo_backend::build_servo(Box::new(waker), options);
+        let delegate = Rc::new(Delegate {
+            window: window.clone(),
+            offscreen: offscreen.clone(),
+            created: RefCell::default(),
+            closed: RefCell::default(),
+            cursor: Cell::new(Cursor::Default),
+        });
+        let mut b = Browser {
+            window,
+            window_ctx,
+            offscreen,
+            servo,
+            egui,
+            palette,
+            chrome: ChromeState::default(),
+            delegate,
+            tabs: Vec::new(),
+            active: 0,
+            content: egui::Rect::NOTHING,
+            cursor_pos: PhysicalPosition::new(0.0, 0.0),
+            modifiers: ModifiersState::empty(),
+            resize_dir: None,
+            ime_for_page: true,
+            title: String::new(),
+        };
+        b.new_tab(url);
+        Ok(b)
+    }
+
+    fn scale(&self) -> f32 {
+        self.window.scale_factor() as f32
+    }
+
+    fn new_tab(&mut self, url: Url) {
+        let webview = WebViewBuilder::new(&self.servo, self.offscreen.clone() as Rc<dyn RenderingContext>)
+            .url(url)
+            .hidpi_scale_factor(Scale::new(self.scale()))
+            .delegate(self.delegate.clone())
+            .build();
+        self.tabs.push(webview);
+        self.activate(self.tabs.len() - 1);
+    }
+
+    /// 탭을 바꾼다. 안 보이는 탭은 숨겨서 Servo가 그리기와 타이머를 줄이게 한다.
+    fn activate(&mut self, index: usize) {
+        if let Some(old) = self.tabs.get(self.active)
+            && self.active != index
+        {
+            old.set_focused(false);
+            old.hide();
+        }
+        self.active = index.min(self.tabs.len().saturating_sub(1));
+        if let Some(wv) = self.tabs.get(self.active) {
+            wv.show();
+            wv.set_focused(!self.chrome.address_open());
+        }
+        self.window.request_redraw();
+    }
+
+    fn close_tab(&mut self, index: usize) -> Flow {
+        if index >= self.tabs.len() {
+            return Flow::Continue;
+        }
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            return Flow::Exit;
+        }
+        let next = if index < self.active || self.active >= self.tabs.len() {
+            self.active.saturating_sub(1)
+        } else {
+            self.active
+        };
+        // 지운 탭이 보던 탭이었다면 새 탭을 보여 준다
+        self.active = usize::MAX;
+        self.activate(next.min(self.tabs.len() - 1));
+        Flow::Continue
+    }
+
+    fn active_webview(&self) -> Option<WebView> {
+        self.tabs.get(self.active).cloned()
+    }
+
+    fn page_has_keyboard(&self) -> bool {
+        !self.egui.egui_ctx.memory(|m| m.focused().is_some()) && !self.chrome.address_open()
+    }
+
+    fn in_content(&self, p: PhysicalPosition<f64>) -> bool {
+        let s = self.scale();
+        !self.chrome.address_open() && self.content.contains(egui::pos2(p.x as f32 / s, p.y as f32 / s))
+    }
+
+    fn to_page_point(&self, p: PhysicalPosition<f64>) -> DevicePoint {
+        let s = self.scale();
+        DevicePoint::new(p.x as f32 - self.content.min.x * s, p.y as f32 - self.content.min.y * s)
+    }
+
+    fn on_window_event(&mut self, event: WindowEvent) -> Flow {
+        self.servo.spin_event_loop();
+        let egui_resp = self.egui.on_window_event(&self.window, &event);
+        if egui_resp.repaint {
+            self.window.request_redraw();
+        }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::RedrawRequested => {
-                webview.paint();
-                s.context.present();
+            WindowEvent::CloseRequested => return Flow::Exit,
+            WindowEvent::RedrawRequested => return self.redraw(),
+            WindowEvent::Resized(size) => {
+                self.window_ctx.resize(size);
+                self.window.request_redraw();
             }
-            WindowEvent::Resized(size) => webview.resize(size),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                for wv in &self.tabs {
+                    wv.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
+                }
+                self.window.request_redraw();
+            }
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::CursorMoved { position, .. } => {
-                let p = DevicePoint::new(position.x as f32, position.y as f32);
-                s.cursor.set(p);
-                webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(p.into())));
+                self.cursor_pos = position;
+                self.update_resize_edge();
+                if self.resize_dir.is_none()
+                    && self.in_content(position)
+                    && let Some(wv) = self.active_webview()
+                {
+                    wv.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
+                        self.to_page_point(position).into(),
+                    )));
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let button = match button {
-                    winit::event::MouseButton::Left => MouseButton::Primary,
-                    winit::event::MouseButton::Right => MouseButton::Secondary,
-                    winit::event::MouseButton::Middle => MouseButton::Auxiliary,
-                    winit::event::MouseButton::Back => MouseButton::Back,
-                    winit::event::MouseButton::Forward => MouseButton::Forward,
-                    winit::event::MouseButton::Other(_) => return,
-                };
-                let action =
-                    if state == ElementState::Pressed { MouseButtonAction::Down } else { MouseButtonAction::Up };
-                webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
-                    action,
-                    button,
-                    s.cursor.get().into(),
-                )));
+                if state == ElementState::Pressed
+                    && button == winit::event::MouseButton::Left
+                    && let Some(dir) = self.resize_dir
+                {
+                    let _ = self.window.drag_resize_window(dir);
+                    return Flow::Continue;
+                }
+                if self.in_content(self.cursor_pos)
+                    && let Some(wv) = self.active_webview()
+                {
+                    if state == ElementState::Pressed {
+                        // 페이지를 누르면 키보드도 페이지로 간다
+                        self.egui.egui_ctx.memory_mut(|m| {
+                            if let Some(id) = m.focused() {
+                                m.surrender_focus(id);
+                            }
+                        });
+                        wv.set_focused(true);
+                    }
+                    let Some(button) = map_mouse_button(button) else { return Flow::Continue };
+                    let action =
+                        if state == ElementState::Pressed { MouseButtonAction::Down } else { MouseButtonAction::Up };
+                    let point = self.to_page_point(self.cursor_pos);
+                    wv.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(action, button, point.into())));
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let (x, y, mode) = match delta {
-                    MouseScrollDelta::LineDelta(dx, dy) => {
-                        ((dx * 76.0) as f64, (dy * 76.0) as f64, WheelMode::DeltaLine)
+                if self.in_content(self.cursor_pos)
+                    && let Some(wv) = self.active_webview()
+                {
+                    let (x, y, mode) = match delta {
+                        MouseScrollDelta::LineDelta(dx, dy) => {
+                            ((dx * 76.0) as f64, (dy * 76.0) as f64, WheelMode::DeltaLine)
+                        }
+                        MouseScrollDelta::PixelDelta(d) => (d.x, d.y, WheelMode::DeltaPixel),
+                    };
+                    let point = self.to_page_point(self.cursor_pos);
+                    wv.notify_input_event(InputEvent::Wheel(WheelEvent::new(
+                        WheelDelta { x, y, z: 0.0, mode },
+                        point.into(),
+                    )));
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed {
+                    match self.shortcut(&event) {
+                        Some(flow) => return flow,
+                        None => {}
                     }
-                    MouseScrollDelta::PixelDelta(d) => (d.x, d.y, WheelMode::DeltaPixel),
-                };
-                webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(
-                    WheelDelta { x, y, z: 0.0, mode },
-                    s.cursor.get().into(),
-                )));
+                }
+                if self.page_has_keyboard()
+                    && let Some(wv) = self.active_webview()
+                {
+                    wv.notify_input_event(InputEvent::Keyboard(keyboard_event_from_winit(&event, self.modifiers)));
+                }
+            }
+            WindowEvent::Ime(ime) => {
+                if self.page_has_keyboard()
+                    && let Some(wv) = self.active_webview()
+                {
+                    let send = |state, data: String| {
+                        wv.notify_input_event(InputEvent::Ime(ImeEvent::Composition(CompositionEvent { state, data })));
+                    };
+                    match ime {
+                        Ime::Enabled => send(CompositionState::Start, String::new()),
+                        Ime::Preedit(text, _) => send(CompositionState::Update, text),
+                        Ime::Commit(text) => {
+                            send(CompositionState::Update, text.clone());
+                            send(CompositionState::End, text);
+                        }
+                        Ime::Disabled => {}
+                    }
+                }
             }
             _ => {}
         }
+        Flow::Continue
+    }
+
+    /// 단축키. 한글 자판에서도 동작하도록 글자가 아니라 키 위치로 판별한다.
+    fn shortcut(&mut self, event: &winit::event::KeyEvent) -> Option<Flow> {
+        let PhysicalKey::Code(code) = event.physical_key else { return None };
+        let m = self.modifiers;
+        let cmd = if cfg!(target_os = "macos") { m.super_key() } else { m.control_key() };
+        let back_fwd_mod = if cfg!(target_os = "macos") { m.super_key() } else { m.alt_key() };
+        let wv = self.active_webview();
+        match code {
+            KeyCode::KeyT if cmd => {
+                self.new_tab(Url::parse("about:blank").expect("고정 주소"));
+                self.open_address();
+            }
+            KeyCode::KeyW if cmd => return Some(self.close_tab(self.active)),
+            KeyCode::KeyL if cmd => self.open_address(),
+            KeyCode::KeyR if cmd => wv?.reload(),
+            KeyCode::F5 => wv?.reload(),
+            KeyCode::Tab if m.control_key() => {
+                let n = self.tabs.len();
+                let next = if m.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n };
+                self.activate(next);
+            }
+            KeyCode::Backslash if cmd => self.chrome.sidebar_expanded = !self.chrome.sidebar_expanded,
+            KeyCode::ArrowLeft if back_fwd_mod && self.page_has_keyboard() => {
+                wv?.go_back(1);
+            }
+            KeyCode::ArrowRight if back_fwd_mod && self.page_has_keyboard() => {
+                wv?.go_forward(1);
+            }
+            KeyCode::BracketLeft if cfg!(target_os = "macos") && m.super_key() => {
+                wv?.go_back(1);
+            }
+            KeyCode::BracketRight if cfg!(target_os = "macos") && m.super_key() => {
+                wv?.go_forward(1);
+            }
+            KeyCode::Digit1
+            | KeyCode::Digit2
+            | KeyCode::Digit3
+            | KeyCode::Digit4
+            | KeyCode::Digit5
+            | KeyCode::Digit6
+            | KeyCode::Digit7
+            | KeyCode::Digit8
+            | KeyCode::Digit9
+                if cmd =>
+            {
+                let n = code as usize - KeyCode::Digit1 as usize;
+                // 9는 마지막 탭
+                let i = if code == KeyCode::Digit9 { self.tabs.len() - 1 } else { n.min(self.tabs.len() - 1) };
+                self.activate(i);
+            }
+            _ => return None,
+        }
+        self.window.request_redraw();
+        Some(Flow::Continue)
+    }
+
+    fn open_address(&mut self) {
+        let url = self.active_webview().and_then(|w| w.url()).map(|u| u.to_string()).unwrap_or_default();
+        self.chrome.open_address(&url);
+        if let Some(wv) = self.active_webview() {
+            wv.set_focused(false);
+        }
+        self.window.request_redraw();
+    }
+
+    /// 테두리 없는 창: 가장자리 6px에서 크기 조절
+    fn update_resize_edge(&mut self) {
+        let size = self.window.inner_size();
+        let (x, y, w, h) = (self.cursor_pos.x, self.cursor_pos.y, size.width as f64, size.height as f64);
+        let e = 6.0 * self.window.scale_factor();
+        let dir = if self.window.is_maximized() {
+            None
+        } else {
+            match (x < e, x > w - e, y < e, y > h - e) {
+                (true, _, true, _) => Some(ResizeDirection::NorthWest),
+                (_, true, true, _) => Some(ResizeDirection::NorthEast),
+                (true, _, _, true) => Some(ResizeDirection::SouthWest),
+                (_, true, _, true) => Some(ResizeDirection::SouthEast),
+                (true, ..) => Some(ResizeDirection::West),
+                (_, true, ..) => Some(ResizeDirection::East),
+                (_, _, true, _) => Some(ResizeDirection::North),
+                (.., true) => Some(ResizeDirection::South),
+                _ => None,
+            }
+        };
+        if dir != self.resize_dir {
+            self.resize_dir = dir;
+            self.window.set_cursor(match dir {
+                Some(ResizeDirection::NorthWest | ResizeDirection::SouthEast) => CursorIcon::NwseResize,
+                Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
+                Some(ResizeDirection::West | ResizeDirection::East) => CursorIcon::EwResize,
+                Some(ResizeDirection::North | ResizeDirection::South) => CursorIcon::NsResize,
+                None => CursorIcon::Default,
+            });
+        }
+    }
+
+    fn absorb_servo_requests(&mut self) {
+        let created: Vec<WebView> = self.delegate.created.borrow_mut().drain(..).collect();
+        for wv in created {
+            self.tabs.push(wv);
+            self.activate(self.tabs.len() - 1);
+        }
+        let closed: Vec<WebViewId> = self.delegate.closed.borrow_mut().drain(..).collect();
+        for id in closed {
+            if let Some(i) = self.tabs.iter().position(|w| w.id() == id) {
+                let _ = self.close_tab(i);
+            }
+        }
+    }
+
+    fn redraw(&mut self) -> Flow {
+        self.servo.spin_event_loop();
+        self.absorb_servo_requests();
+        let Some(webview) = self.active_webview() else { return Flow::Exit };
+
+        let tabs: Vec<TabView> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, w)| TabView {
+                title: w.page_title().unwrap_or_default(),
+                url: w.url().map(|u| u.to_string()).unwrap_or_default(),
+                loading: w.load_status() != LoadStatus::Complete,
+                lamp: if i == self.active { Lamp::Active } else { Lamp::Background },
+            })
+            .collect();
+        let url = tabs[self.active].url.clone();
+        let title = format!("{} — Eve", tabs[self.active].label());
+        if title != self.title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
+        self.chrome.maximized = self.window.is_maximized();
+
+        let scale = self.scale();
+        let frame = Frame {
+            tabs: &tabs,
+            active: self.active,
+            can_go_back: webview.can_go_back(),
+            can_go_forward: webview.can_go_forward(),
+            loading: tabs[self.active].loading,
+            url: &url,
+        };
+        let _ = self.offscreen.make_current();
+        let (egui, palette, chrome, offscreen) = (&mut self.egui, &self.palette, &mut self.chrome, &self.offscreen);
+        let mut actions = Vec::new();
+        let mut content = egui::Rect::NOTHING;
+        egui.run(&self.window, |ui| {
+            let mut paint_page = |ui: &mut egui::Ui, rect: egui::Rect| {
+                let size =
+                    PhysicalSize::new((rect.width() * scale).round() as u32, (rect.height() * scale).round() as u32);
+                if size.width == 0 || size.height == 0 {
+                    return;
+                }
+                if offscreen.size() != size {
+                    webview.resize(size);
+                }
+                webview.paint();
+                if let Some(blit) = offscreen.render_to_parent_callback() {
+                    ui.painter().add(egui::PaintCallback {
+                        rect,
+                        callback: Arc::new(CallbackFn::new(move |info, painter| {
+                            let clip = info.viewport_in_pixels();
+                            let target = ERect::new(
+                                Point2D::new(clip.left_px, clip.from_bottom_px),
+                                Size2D::new(clip.width_px, clip.height_px),
+                            );
+                            blit(painter.gl(), target)
+                        })),
+                    });
+                }
+            };
+            let (a, c) = eve_ui::chrome::draw(ui, palette, chrome, &frame, &mut paint_page);
+            actions = a;
+            content = c;
+        });
+        self.content = content;
+
+        // 페이지 위에서는 페이지가 원하는 커서, 한글 입력도 페이지로
+        if self.resize_dir.is_none() && self.in_content(self.cursor_pos) {
+            self.window.set_cursor(map_cursor(self.delegate.cursor.get()));
+        }
+        let page_kb = self.page_has_keyboard();
+        if page_kb && !self.ime_for_page {
+            self.window.set_ime_allowed(true);
+        }
+        self.ime_for_page = page_kb;
+
+        for a in actions {
+            if self.apply(a) == Flow::Exit {
+                return Flow::Exit;
+            }
+        }
+
+        let _ = self.offscreen.make_current();
+        self.window_ctx.prepare_for_rendering();
+        self.egui.paint(&self.window);
+        self.window_ctx.present();
+        if self.egui.egui_ctx.has_requested_repaint() {
+            self.window.request_redraw();
+        }
+        Flow::Continue
+    }
+
+    fn apply(&mut self, action: Action) -> Flow {
+        let wv = self.active_webview();
+        match action {
+            Action::Activate(i) => self.activate(i),
+            Action::Close(i) => return self.close_tab(i),
+            Action::NewTab => {
+                self.new_tab(Url::parse("about:blank").expect("고정 주소"));
+                self.open_address();
+            }
+            Action::Back => {
+                if let Some(w) = wv {
+                    w.go_back(1);
+                }
+            }
+            Action::Forward => {
+                if let Some(w) = wv {
+                    w.go_forward(1);
+                }
+            }
+            Action::Reload => {
+                if let Some(w) = wv {
+                    w.reload();
+                }
+            }
+            Action::Navigate(text) => match Url::parse(&resolve_input(&text)) {
+                Ok(url) => {
+                    if let Some(w) = wv {
+                        w.load(url);
+                        w.set_focused(true);
+                    }
+                }
+                Err(e) => eprintln!("주소를 열 수 없습니다: {text} ({e})"),
+            },
+            Action::AddressClosed => {
+                if let Some(w) = wv {
+                    w.set_focused(true);
+                }
+            }
+            Action::Window(WindowAction::Close) => return Flow::Exit,
+            Action::Window(WindowAction::Minimize) => self.window.set_minimized(true),
+            Action::Window(WindowAction::ToggleMaximize) => self.window.set_maximized(!self.window.is_maximized()),
+            Action::DragWindow => {
+                let _ = self.window.drag_window();
+            }
+        }
+        self.window.request_redraw();
+        Flow::Continue
+    }
+}
+
+fn map_mouse_button(b: winit::event::MouseButton) -> Option<MouseButton> {
+    Some(match b {
+        winit::event::MouseButton::Left => MouseButton::Primary,
+        winit::event::MouseButton::Right => MouseButton::Secondary,
+        winit::event::MouseButton::Middle => MouseButton::Auxiliary,
+        winit::event::MouseButton::Back => MouseButton::Back,
+        winit::event::MouseButton::Forward => MouseButton::Forward,
+        winit::event::MouseButton::Other(_) => return None,
+    })
+}
+
+fn map_cursor(c: Cursor) -> CursorIcon {
+    match c {
+        Cursor::Pointer => CursorIcon::Pointer,
+        Cursor::Text | Cursor::VerticalText => CursorIcon::Text,
+        Cursor::Wait => CursorIcon::Wait,
+        Cursor::Progress => CursorIcon::Progress,
+        Cursor::Help => CursorIcon::Help,
+        Cursor::Crosshair => CursorIcon::Crosshair,
+        Cursor::Move | Cursor::AllScroll => CursorIcon::Move,
+        Cursor::NotAllowed | Cursor::NoDrop => CursorIcon::NotAllowed,
+        Cursor::Grab => CursorIcon::Grab,
+        Cursor::Grabbing => CursorIcon::Grabbing,
+        Cursor::EwResize | Cursor::EResize | Cursor::WResize | Cursor::ColResize => CursorIcon::EwResize,
+        Cursor::NsResize | Cursor::NResize | Cursor::SResize | Cursor::RowResize => CursorIcon::NsResize,
+        Cursor::NwseResize | Cursor::NwResize | Cursor::SeResize => CursorIcon::NwseResize,
+        Cursor::NeswResize | Cursor::NeResize | Cursor::SwResize => CursorIcon::NeswResize,
+        Cursor::ZoomIn => CursorIcon::ZoomIn,
+        Cursor::ZoomOut => CursorIcon::ZoomOut,
+        Cursor::Copy => CursorIcon::Copy,
+        Cursor::Alias => CursorIcon::Alias,
+        Cursor::Cell => CursorIcon::Cell,
+        Cursor::ContextMenu => CursorIcon::ContextMenu,
+        _ => CursorIcon::Default,
     }
 }
 

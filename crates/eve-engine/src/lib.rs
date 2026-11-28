@@ -93,8 +93,59 @@ pub fn normalize_url(input: &str) -> Result<String, EngineError> {
     Ok(candidate)
 }
 
+/// 기본 검색 엔진 (설정은 2단계에서)
+pub const SEARCH_URL: &str = "https://duckduckgo.com/?q=";
+
+/// 주소창에 입력한 글을 주소로 바꾼다. 주소처럼 보이지 않으면 검색한다.
+///
+/// - 스킴이 있으면 그대로 (`https://`, `file://`, `about:`, `data:`)
+/// - 공백이 없고 점이 있거나 `localhost`이면 https 주소
+/// - 그 밖은 검색어
+pub fn resolve_input(input: &str) -> String {
+    let t = input.trim();
+    let has_scheme = t.contains("://") || t.starts_with("about:") || t.starts_with("data:");
+    if has_scheme {
+        return t.to_string();
+    }
+    let host = t.split(['/', '?', '#']).next().unwrap_or("");
+    let looks_like_host = !t.contains(char::is_whitespace)
+        && (host.contains('.') || host.starts_with("localhost") || host.contains(':'))
+        && !host.starts_with('.')
+        && !host.ends_with('.');
+    if looks_like_host {
+        return format!("https://{t}");
+    }
+    format!("{SEARCH_URL}{}", encode_query(t))
+}
+
+/// 검색어를 URL 쿼리에 넣을 수 있게 퍼센트 인코딩한다 (공백은 +).
+fn encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resolves_urls_and_searches() {
+        assert_eq!(resolve_input("servo.org"), "https://servo.org");
+        assert_eq!(resolve_input(" localhost:8080/a "), "https://localhost:8080/a");
+        assert_eq!(resolve_input("file:///tmp/x.html"), "file:///tmp/x.html");
+        assert_eq!(
+            resolve_input("러스트 브라우저"),
+            "https://duckduckgo.com/?q=%EB%9F%AC%EC%8A%A4%ED%8A%B8+%EB%B8%8C%EB%9D%BC%EC%9A%B0%EC%A0%80"
+        );
+        assert_eq!(resolve_input("rust"), "https://duckduckgo.com/?q=rust");
+        assert_eq!(resolve_input("a.b c"), "https://duckduckgo.com/?q=a.b+c");
+    }
+
     use super::*;
 
     #[test]
