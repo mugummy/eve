@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.88"
+license = "MPL-2.0"
+repository = "https://github.com/mugummy/eve"
+
+[workspace.dependencies]
+eve-engine = { path = "crates/eve-engine" }
+eve-theme = { path = "crates/eve-theme" }
+eve-memory = { path = "crates/eve-memory" }
+eve-lifecycle = { path = "crates/eve-lifecycle" }
+
+# Servo: devtools(개발자 도구 서버)는 메모리를 아끼려고 끈다
+servo = { version = "0.8", default-features = false, features = ["bundled", "clipboard", "js_jit", "multiprocess"] }
+winit = "0.30.13"
+dpi = "0.1"
+euclid = "0.22"
+url = "2.5"
+rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12", "aws_lc_rs"] }
+tracing = "0.1.44"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = false
+strip = true
+
+# 개발 빌드도 Servo는 최적화해야 쓸 만한 속도가 나온다
+[profile.dev.package."*"]
+opt-level = 2

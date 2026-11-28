@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  # 엔진과 상관없는 크레이트: 몇 분 안에 끝나는 빠른 검사
+  logic:
+    name: 로직 테스트 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: logic
+      - name: 형식 검사
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: 테스트 (테마·메모리·탭 수명 주기·엔진 공통 로직)
+        run: cargo test -p eve-theme -p eve-memory -p eve-lifecycle && cargo test -p eve-engine --no-default-features
+      - name: Clippy
+        run: cargo clippy -p eve-theme -p eve-memory -p eve-lifecycle -- -D warnings
+
+  # Servo를 포함한 전체 빌드. 처음에는 30분 이상 걸리고, 캐시가 생기면 빨라진다
+  build:
+    name: 전체 빌드 (${{ matrix.os }})
+    needs: logic
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: full
+      - name: Linux 시스템 패키지
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev libfontconfig-dev libfreetype-dev libx11-dev \
+            libegl1 libegl-mesa0 libgbm1 libxkbcommon-x11-0 fonts-noto-cjk
+      - name: 빌드
+        run: cargo build --release -p eve-app
+      - name: 실행 파일 테스트 (명령줄 해석)
+        run: cargo test --release -p eve-app
+      - name: 화면 없이 렌더링 + 메모리 측정 (Linux)
+        if: runner.os == 'Linux'
+        env:
+          XDG_RUNTIME_DIR: /tmp
+        run: |
+          ./target/release/eve --screenshot hello.png --size 960x540 --timeout 90 "file://$PWD/tests/pages/hello.html"
+          ./target/release/eve --measure --timeout 90 "file://$PWD/tests/pages/hello.html" | tee memory.txt
+          ./target/release/eve --measure --single-process --timeout 90 "file://$PWD/tests/pages/hello.html" | tee -a memory.txt
+          { echo '### 메모리 (hello.html)'; echo '```'; cat memory.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: 결과물 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: eve-${{ runner.os }}
+          path: |
+            target/release/eve
+            target/release/eve.exe
+            hello.png
+            memory.txt
+          if-no-files-found: ignore

@@ -1,0 +1,19 @@
+[package]
+name = "eve-app"
+description = "Eve 브라우저 실행 파일"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "eve"
+path = "src/main.rs"
+
+[dependencies]
+eve-engine = { workspace = true }
+eve-memory = { workspace = true }
+winit = { workspace = true }
+euclid = { workspace = true }
+url = { workspace = true }

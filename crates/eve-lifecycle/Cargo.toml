@@ -1,0 +1,10 @@
+[package]
+name = "eve-lifecycle"
+description = "Eve 탭 수명 주기: 활성 → 백그라운드 → 동결 → 수면 → 보관, 메모리 압박 시 회수 순서"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
