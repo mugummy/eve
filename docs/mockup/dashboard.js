@@ -3,6 +3,8 @@
 (function (root) {
   'use strict';
   const COLS = 12, ROWS = 8, GAP = 12, KEY = 'eve-dash1';
+  const RM = () => root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const EASE = 'cubic-bezier(.23,1,.32,1)', SPRING = 'cubic-bezier(.34,1.4,.64,1)';
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const FAV_COLORS = ['#E5484D', '#D9473B', '#24292F', '#3A3A3A', '#A259FF', '#1DB954', '#03C75A', '#3B82F6', '#F59E0B', '#0EA5E9', '#EC4899', '#14B8A6'];
   const DEFAULT_FAVS = [['YouTube', '#E5484D'], ['Gmail', '#D9473B'], ['GitHub', '#24292F'], ['Notion', '#3A3A3A'], ['Figma', '#A259FF'], ['Spotify', '#1DB954'], ['네이버', '#03C75A'], ['지도', '#3B82F6'], ['날씨', '#F59E0B']];
@@ -45,6 +47,7 @@
     /* ---------- 위젯 내용 ---------- */
     const pad2 = n => String(n).padStart(2, '0');
     const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
+    function digital(d, sec) { return pad2(d.getHours()) + (sec ? ':' : '<span class="colon">:</span>') + pad2(d.getMinutes()) + (sec ? `<small>:${pad2(d.getSeconds())}</small>` : ''); }
     function greeting(name) { const hr = new Date().getHours(); const g = hr >= 5 && hr < 12 ? '좋은 아침이에요' : hr >= 12 && hr < 18 ? '좋은 오후예요' : '좋은 저녁이에요'; return name ? `${g}, ${esc(name)}님` : g; }
     function body(w) {
       const o = w.opt, d = new Date();
@@ -54,9 +57,10 @@
         case 'clock': {
           if (o.face === 'analog') {
             const ticks = Array.from({ length: 12 }, (_, i) => `<line x1="50" y1="${i % 3 ? 8 : 6}" x2="50" y2="${i % 3 ? 12 : 15}" transform="rotate(${i * 30} 50 50)"/>`).join('');
-            return `<div class="wb-clock analog"><svg viewBox="0 0 100 100" aria-label="아날로그 시계" role="img"><circle cx="50" cy="50" r="46" class="face"/>${ticks}<line class="hh" x1="50" y1="50" x2="50" y2="28" data-live="hh"/><line class="mh" x1="50" y1="50" x2="50" y2="16" data-live="mh"/>${o.sec ? '<line class="sh" x1="50" y1="56" x2="50" y2="12" data-live="sh"/>' : ''}<circle cx="50" cy="50" r="2.5" class="hub"/></svg></div>`;
+            const sd = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+            return `<div class="wb-clock analog"><svg viewBox="0 0 100 100" aria-label="아날로그 시계" role="img"><circle cx="50" cy="50" r="46" class="face"/>${ticks}<line class="hh" x1="50" y1="50" x2="50" y2="28" data-live="hh" style="transform:rotate(${sd / 120}deg)"/><line class="mh" x1="50" y1="50" x2="50" y2="16" data-live="mh" style="transform:rotate(${sd / 10}deg)"/>${o.sec ? `<line class="sh" x1="50" y1="56" x2="50" y2="12" data-live="sh" style="transform:rotate(${sd * 6}deg)"/>` : ''}<circle cx="50" cy="50" r="2.5" class="hub"/></svg></div>`;
           }
-          return `<div class="wb-clock digital"><div class="t" data-live="clock" style="font-size:${Math.min(w.h * 30, w.w * 18)}px">${pad2(d.getHours())}:${pad2(d.getMinutes())}${o.sec ? `<small>:${pad2(d.getSeconds())}</small>` : ''}</div><div class="sub">${d.getMonth() + 1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일</div></div>`;
+          return `<div class="wb-clock digital"><div class="t" data-live="clock" style="font-size:${Math.min(w.h * 30, w.w * 18)}px">${digital(d, o.sec)}</div><div class="sub">${d.getMonth() + 1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일</div></div>`;
         }
         case 'fav': return `<div class="wb-fav"><h3>즐겨찾기</h3><div class="favs2">${o.favs.map(([n, c]) => `<button class="fav" style="background:${c}" aria-label="${esc(n)}" title="${esc(n)}">${esc([...n][0].toUpperCase())}</button>`).join('')}</div></div>`;
         case 'notes': return `<div class="wb-notes"><h3>메모</h3><textarea data-notes aria-label="메모" placeholder="메모를 적어 두세요">${esc(o.text || '')}</textarea></div>`;
@@ -93,8 +97,8 @@
     }
 
     /* ---------- 그리기 ---------- */
-    function render() {
-      const cells = editing ? Array.from({ length: COLS * ROWS }, (_, i) => `<div class="cg" style="grid-column:${i % COLS + 1};grid-row:${Math.floor(i / COLS) + 1}"></div>`).join('') : '';
+    function render(anim) {
+      const cells = editing ? Array.from({ length: COLS * ROWS }, (_, i) => `<div class="cg" style="grid-column:${i % COLS + 1};grid-row:${Math.floor(i / COLS) + 1};--r:${Math.floor(i / COLS) + (i % COLS) * 0.35}"></div>`).join('') : '';
       h.dash.innerHTML = cells + layout.map(w => `<section class="widget ${w.style === 'glass' ? 'glass' : w.style === 'solid' ? 'wsolid' : 'wclear'}" data-wid="${w.id}" data-type="${w.type}" style="grid-column:${w.x + 1}/span ${w.w};grid-row:${w.y + 1}/span ${w.h}" aria-label="${TYPES[w.type].name} 위젯"${editing ? ' tabindex="0" aria-describedby="dash-help"' : ''}>
         <div class="wbody">${body(w)}</div>
         <div class="wctl"><button data-wopt="${w.id}" aria-label="${TYPES[w.type].name} 꾸미기" data-icon="more"></button><button data-wdel="${w.id}" aria-label="${TYPES[w.type].name} 삭제" data-icon="trash"></button></div>
@@ -106,6 +110,7 @@
       updateLive();
       ensureTicker();
       h.onLayout();
+      if (anim && !RM()) animate(anim);
       layout.filter(w => w.style === 'clear').forEach(w => { const el = h.dash.querySelector(`[data-wid="${w.id}"]`); const c = h.contrastAt(el); el.classList.toggle('lowc', c < 4.5); });
     }
     // 즐겨찾기 아이콘: 위젯 크기 안에 모두 들어가는 가장 큰 크기와 열 수를 계산 (최대 52px)
@@ -119,6 +124,17 @@
         el.querySelectorAll('.fav').forEach(f => { f.style.fontSize = Math.round(sz * 0.34) + 'px'; f.style.borderRadius = Math.round(sz * 0.25) + 'px'; });
       });
     }
+    // 등장: 하나씩 차례로 / 추가: 살짝 튀어나옴 / 끌어놓기: 놓은 자리에서 칸으로 미끄러져 들어감
+    function animate(a) {
+      const els = [...h.dash.querySelectorAll('.widget')];
+      if (a.enter) els.forEach((el, i) => el.animate([{ opacity: 0, transform: 'translateY(10px) scale(.985)' }, { opacity: 1, transform: 'none' }], { duration: 340, delay: i * 45, easing: EASE, fill: 'backwards' }));
+      if (a.pop) { const el = h.dash.querySelector(`[data-wid="${a.pop}"]`); if (el) el.animate([{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 260, easing: SPRING }); }
+      if (a.flip) {
+        const el = h.dash.querySelector(`[data-wid="${a.flip.id}"]`); if (!el) return;
+        const o = a.flip.rect, n = el.getBoundingClientRect(); if (!n.width || !n.height) return;
+        el.animate([{ transformOrigin: '0 0', transform: `translate(${o.left - n.left}px,${o.top - n.top}px) scale(${o.width / n.width},${o.height / n.height})` }, { transformOrigin: '0 0', transform: 'none' }], { duration: 260, easing: EASE });
+      }
+    }
     function renderTools() {
       h.tools.innerHTML = editing
         ? `<button class="tbtn glass" data-dash="add"><span class="ic" data-icon="plus"></span>위젯 추가</button><button class="tbtn glass" data-dash="reset">기본 배치로</button><button class="tbtn glass primary" data-dash="done">완료</button>`
@@ -130,10 +146,8 @@
       h.dash.querySelectorAll('[data-live]').forEach(el => {
         const k = el.dataset.live, wEl = el.closest('[data-wid]'), w = wEl && byId(wEl.dataset.wid);
         if (k === 'hm') el.textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-        else if (k === 'clock') el.innerHTML = pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + (w && w.opt.sec ? `<small>:${pad2(d.getSeconds())}</small>` : '');
-        else if (k === 'hh') el.setAttribute('transform', `rotate(${(d.getHours() % 12) * 30 + d.getMinutes() / 2} 50 50)`);
-        else if (k === 'mh') el.setAttribute('transform', `rotate(${d.getMinutes() * 6 + d.getSeconds() / 10} 50 50)`);
-        else if (k === 'sh') el.setAttribute('transform', `rotate(${d.getSeconds() * 6} 50 50)`);
+        else if (k === 'clock') el.innerHTML = digital(d, w && w.opt.sec);
+        else if (k === 'hh' || k === 'mh' || k === 'sh') { const sd = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(); el.style.transform = `rotate(${k === 'hh' ? sd / 120 : k === 'mh' ? sd / 10 : sd * 6}deg)`; }
         else if (k === 'timer' && w) { const t = timers[w.id] || { left: +w.opt.mins * 60 }; el.textContent = pad2(Math.floor(t.left / 60)) + ':' + pad2(t.left % 60); const bar = wEl.querySelector('.tbar i'); if (bar) bar.style.width = (100 - t.left / (+w.opt.mins * 60) * 100) + '%'; }
       });
     }
@@ -163,7 +177,7 @@
       const { m, w } = drag, dx = e.clientX - drag.sx, dy = e.clientY - drag.sy, sx = m.cw + GAP, sy = m.ch + GAP, sz = TYPES[w.type].size;
       let n;
       if (drag.mode === 'move') {
-        drag.el.style.transform = `translate(${dx}px,${dy}px)`;
+        drag.el.style.transform = `translate(${dx}px,${dy}px) scale(1.02)`;
         n = { x: Math.max(0, Math.min(COLS - w.w, drag.ox + Math.round(dx / sx))), y: Math.max(0, Math.min(ROWS - w.h, drag.oy + Math.round(dy / sy))), w: w.w, h: w.h };
       } else {
         n = { x: w.x, y: w.y, w: Math.max(sz[1][0], Math.min(sz[2][0], COLS - w.x, drag.ow + Math.round(dx / sx))), h: Math.max(sz[1][1], Math.min(sz[2][1], ROWS - w.y, drag.oh + Math.round(dy / sy))) };
@@ -174,9 +188,10 @@
     });
     function endDrag() {
       if (!drag) return;
-      const { w, next, ok } = drag; drag = null;
+      const { w, next, ok, el } = drag; drag = null;
+      const rect = el.getBoundingClientRect();
       if (ok) { Object.assign(w, next); save(); }
-      render();
+      render({ flip: { id: w.id, rect } });
     }
     h.dash.addEventListener('pointerup', endDrag);
     h.dash.addEventListener('pointercancel', endDrag);
@@ -196,17 +211,25 @@
       let spot = findFree(dw, dh), w = dw, hh = dh;
       if (!spot) { spot = findFree(mw, mh); w = mw; hh = mh; }
       if (!spot) return false;
-      layout.push({ id: 'w' + (seq++), type, x: spot.x, y: spot.y, w, h: hh, style: 'glass', opt: JSON.parse(JSON.stringify(DEFAULT_OPT[type])) });
-      save(); render(); return true;
+      const nid = 'w' + (seq++);
+      layout.push({ id: nid, type, x: spot.x, y: spot.y, w, h: hh, style: 'glass', opt: JSON.parse(JSON.stringify(DEFAULT_OPT[type])) });
+      save(); render({ pop: nid }); return true;
     }
-    function remove(id) { closePop(); layout = layout.filter(w => w.id !== id); delete timers[id]; save(); render(); }
-    function reset() { closePop(); layout = DEFAULT_LAYOUT(); timers = {}; save(); render(); }
+    function remove(id) {
+      closePop();
+      const go = () => { layout = layout.filter(w => w.id !== id); delete timers[id]; save(); render(); };
+      const el = h.dash.querySelector(`[data-wid="${id}"]`);
+      if (!el || RM()) { go(); return; }
+      el.style.pointerEvents = 'none';
+      el.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.9)' }], { duration: 170, easing: 'ease-in', fill: 'forwards' }).onfinish = go;
+    }
+    function reset() { closePop(); layout = DEFAULT_LAYOUT(); timers = {}; save(); render({ enter: true }); }
 
     /* ---------- 위젯 갤러리 ---------- */
     function openGallery() {
       closePop();
       h.gallery.innerHTML = `<div class="dhead"><h3>위젯 추가</h3><button class="ibtn" data-gal="close" aria-label="닫기" data-icon="close"></button></div>
-        <div class="dbody"><p class="galhint">누르면 빈 자리에 추가됩니다. 추가한 뒤 끌어서 옮기고, 오른쪽 아래 모서리를 끌어 크기를 바꾸세요.</p><div class="galgrid">${Object.entries(TYPES).map(([k, t]) => `<button class="galcard" data-gal-add="${k}"><span class="gi" data-icon="${t.icon}"></span><b>${t.name}</b><small>${t.desc}</small><em>${t.size[0][0]}×${t.size[0][1]}</em></button>`).join('')}</div><div class="msg" id="galmsg" role="status"></div></div>`;
+        <div class="dbody"><p class="galhint">누르면 빈 자리에 추가됩니다. 추가한 뒤 끌어서 옮기고, 오른쪽 아래 모서리를 끌어 크기를 바꾸세요.</p><div class="galgrid">${Object.entries(TYPES).map(([k, t], i) => `<button class="galcard" data-gal-add="${k}" style="--i:${i}"><span class="gi" data-icon="${t.icon}"></span><b>${t.name}</b><small>${t.desc}</small><em>${t.size[0][0]}×${t.size[0][1]}</em></button>`).join('')}</div><div class="msg" id="galmsg" role="status"></div></div>`;
       h.icons(h.gallery); h.gallery.classList.add('open'); h.gallery.setAttribute('aria-hidden', 'false');
     }
     function closeGallery() { h.gallery.classList.remove('open'); h.gallery.setAttribute('aria-hidden', 'true'); }
@@ -219,7 +242,7 @@
 
     /* ---------- 위젯 꾸미기 팝오버 ---------- */
     function closePop() { if (pop) { pop.remove(); pop = null; } }
-    function openPop(id) {
+    function openPop(id, anim = true) {
       closePop();
       const w = byId(id), t = TYPES[w.type], el = h.dash.querySelector(`[data-wid="${id}"]`), wr = h.win.getBoundingClientRect(), r = el.getBoundingClientRect();
       const sizeNow = t.size.findIndex(s => s[0] === w.w && s[1] === w.h);
@@ -243,6 +266,7 @@
       const pw = 268, left = r.right - wr.left + 8 + pw > wr.width ? r.left - wr.left - 8 - pw : r.right - wr.left + 8;
       pop.style.left = Math.max(8, left) + 'px';
       pop.style.top = Math.max(8, Math.min(r.top - wr.top, wr.height - pop.offsetHeight - 8)) + 'px';
+      if (anim && !RM()) { pop.style.transformOrigin = left > r.left - wr.left ? 'left top' : 'right top'; pop.animate([{ opacity: 0, transform: 'scale(.95)' }, { opacity: 1, transform: 'none' }], { duration: 170, easing: EASE }); }
       pop.dataset.for = id;
       pop.addEventListener('click', onPopClick); pop.addEventListener('submit', onPopSubmit); pop.addEventListener('input', onPopInput);
       const first = pop.querySelector('button'); if (first) first.focus();
@@ -250,7 +274,7 @@
     function onPopClick(e) {
       const w = byId(pop.dataset.for); if (!w) return;
       const del = e.target.closest('[data-wdel]'); if (del) { remove(w.id); return; }
-      const fd = e.target.closest('[data-fdel]'); if (fd) { w.opt.favs.splice(+fd.dataset.fdel, 1); save(); render(); openPop(w.id); return; }
+      const fd = e.target.closest('[data-fdel]'); if (fd) { w.opt.favs.splice(+fd.dataset.fdel, 1); save(); render(); openPop(w.id, false); return; }
       const b = e.target.closest('[data-po]'); if (!b) return;
       const k = b.dataset.po, v = b.dataset.v, t = TYPES[w.type];
       if (k === 'size') { const s = t.size[+v], n = { x: Math.min(w.x, COLS - s[0]), y: Math.min(w.y, ROWS - s[1]), w: s[0], h: s[1] }; if (!fits(n, w.id)) { flash('그 크기로 바꿀 자리가 없습니다. 주변 위젯을 옮겨 주세요.'); return; } Object.assign(w, n); }
@@ -258,13 +282,13 @@
       else if (k === 'photo') w.opt.src = '';
       else if (v === 'toggle') w.opt[k] = !w.opt[k];
       else { w.opt[k] = v; if (k === 'mins') delete timers[w.id]; }
-      save(); render(); openPop(w.id);
+      save(); render(); openPop(w.id, false);
     }
     function flash(text) { if (!pop) return; let p = pop.querySelector('.warn.tmp'); if (!p) { p = document.createElement('p'); p.className = 'warn tmp'; pop.appendChild(p); } p.textContent = text; }
     function onPopSubmit(e) {
       e.preventDefault(); const w = byId(pop.dataset.for), inp = e.target.querySelector('input'), name = inp.value.trim();
       if (!name) return; if (w.opt.favs.length >= 12) { flash('즐겨찾기는 12개까지 넣을 수 있습니다.'); return; }
-      w.opt.favs.push([name, FAV_COLORS[w.opt.favs.length % FAV_COLORS.length]]); save(); render(); openPop(w.id);
+      w.opt.favs.push([name, FAV_COLORS[w.opt.favs.length % FAV_COLORS.length]]); save(); render(); openPop(w.id, false);
     }
     function onPopInput(e) { const t = e.target.closest('[data-po-text]'); if (!t) return; const w = byId(pop.dataset.for); w.opt[t.dataset.poText] = t.value; save(); const g = h.dash.querySelector(`[data-wid="${w.id}"] .greet b`); if (g) g.innerHTML = greeting(t.value); }
 
@@ -314,10 +338,18 @@
     });
     document.addEventListener('pointerdown', e => { if (pop && !pop.contains(e.target) && !e.target.closest('[data-wopt]')) closePop(); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (pop) { closePop(); e.stopPropagation(); } else if (h.gallery.classList.contains('open')) closeGallery(); } }, true);
-    function setEditing(v) { editing = v; if (!v) { closePop(); closeGallery(); } render(); }
+    let enterT;
+    function setEditing(v) {
+      editing = v; if (!v) { closePop(); closeGallery(); }
+      clearTimeout(enterT); h.dash.classList.toggle('edit-enter', v && !RM());
+      render();
+      if (v) enterT = setTimeout(() => h.dash.classList.remove('edit-enter'), 900);
+    }
 
     render();
-    return { render, setEditing, isEditing: () => editing, openGallery, reset, count: () => layout.length, closeAll() { closePop(); closeGallery(); } };
+    // 창·사이드바 크기가 바뀌면 즐겨찾기 아이콘 크기를 다시 맞춘다
+    if (root.ResizeObserver) { let rq; new ResizeObserver(() => { cancelAnimationFrame(rq); rq = requestAnimationFrame(fitFavs); }).observe(h.dash); }
+    return { render, animateIn: () => render({ enter: true }), setEditing, isEditing: () => editing, openGallery, reset, count: () => layout.length, closeAll() { closePop(); closeGallery(); } };
   }
   root.EveDash = { init, TYPES };
 })(typeof window !== 'undefined' ? window : globalThis);
