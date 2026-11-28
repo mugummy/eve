@@ -20,7 +20,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -29,11 +29,25 @@ jobs:
           key: logic
       - name: 형식 검사
         if: runner.os == 'Linux'
-        run: cargo fmt --all --check
-      - name: 테스트 (테마·메모리·탭 수명 주기·엔진 공통 로직)
-        run: cargo test -p eve-theme -p eve-memory -p eve-lifecycle && cargo test -p eve-engine --no-default-features
+        shell: bash
+        run: cargo fmt --all --check 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - name: 테스트 (테마·메모리·탭 수명 주기)
+        shell: bash
+        run: cargo test -p eve-theme -p eve-memory -p eve-lifecycle 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - name: 테스트 (엔진 공통 로직)
+        shell: bash
+        run: cargo test -p eve-engine --no-default-features 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
       - name: Clippy
-        run: cargo clippy -p eve-theme -p eve-memory -p eve-lifecycle -- -D warnings
+        shell: bash
+        run: cargo clippy -p eve-theme -p eve-memory -p eve-lifecycle --tests -- -D warnings 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      # 실패하면 원인 줄을 주석으로 남겨, 로그를 열지 않아도 무엇이 깨졌는지 보이게 한다
+      - name: 실패 원인 요약
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "^error|^warning|panicked at|FAILED|failed|^---- |assert|-->|Diff in" out.txt | head -25 | while IFS= read -r line; do
+            echo "::error title=${{ runner.os }}::${line}"
+          done
 
   # Servo를 포함한 전체 빌드. 처음에는 30분 이상 걸리고, 캐시가 생기면 빨라진다
   build:
@@ -46,7 +60,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
