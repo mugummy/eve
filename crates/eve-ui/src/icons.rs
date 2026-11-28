@@ -21,6 +21,10 @@ pub enum Icon {
     Theme,
     /// 공간: 겹친 두 카드
     Spaces,
+    /// 편집: 연필
+    Edit,
+    /// 타일: 나뉜 사각형
+    Split,
 }
 
 /// 24×24 좌표를 `rect` 안으로 옮긴다.
@@ -121,6 +125,19 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 egui::StrokeKind::Middle,
             );
             poly(p, rect, &[(16.0, 18.0), (16.0, 20.0), (4.0, 20.0), (4.0, 9.0), (6.0, 9.0)], stroke);
+        }
+        Icon::Edit => {
+            poly(p, rect, &[(5.0, 19.0), (5.5, 15.5), (15.5, 5.5), (18.5, 8.5), (8.5, 18.5), (5.0, 19.0)], stroke);
+            poly(p, rect, &[(13.5, 7.5), (16.5, 10.5)], stroke);
+        }
+        Icon::Split => {
+            p.rect_stroke(
+                Rect::from_min_max(map(rect, 3.5, 5.0), map(rect, 20.5, 19.0)),
+                2.5 * s,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            poly(p, rect, &[(12.0, 5.0), (12.0, 19.0)], stroke);
         }
     }
 }

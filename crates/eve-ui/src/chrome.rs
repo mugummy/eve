@@ -89,6 +89,10 @@ pub struct Frame<'a> {
     /// 지금 공간의 테마 이름 (`wallpaper::BUILTIN`, 그림 파일이면 "file")
     pub theme: &'a str,
     pub backdrop: Option<&'a Backdrop>,
+    /// 마우스를 올린 링크 주소
+    pub status: Option<&'a str>,
+    /// 지금 타일 화면인가
+    pub tiled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +120,20 @@ pub enum Action {
     Command(Command),
 }
 
+/// 앱이 웹 페이지 자리에 그린 것 (`draw`의 `paint_content`가 돌려준다)
+#[derive(Default)]
+pub struct Painted {
+    /// 실제 웹 페이지가 그려진 사각형들 (모서리를 둥글게 처리한다)
+    pub pages: Vec<Rect>,
+    /// 새 탭의 검색칸: 팔레트를 화면 가운데가 아니라 이 자리에 붙여 연다
+    pub dock: Option<Rect>,
+    /// 팔레트를 연다 (미리 채울 글)
+    pub open_palette: Option<String>,
+    pub actions: Vec<Action>,
+    /// 페이지 위에 떠 있는 UI (Peek 카드 등)
+    pub covers: Vec<Rect>,
+}
+
 /// `draw`의 결과
 pub struct Drawn {
     pub actions: Vec<Action>,
@@ -136,6 +154,8 @@ pub struct ChromeState {
     /// 집중 모드: 웹 페이지가 창 전체를 차지하고, 가장자리에 머물면 UI가 떠오른다
     pub focus: bool,
     pub(crate) palette: PaletteState,
+    /// 새 탭의 검색칸 자리 (있으면 팔레트를 거기에 붙여 연다)
+    pub(crate) dock: Option<Rect>,
     focus_reveal: bool,
     edge_since: Option<f64>,
 }
@@ -150,6 +170,7 @@ impl Default for ChromeState {
             glass: true,
             focus: false,
             palette: PaletteState::default(),
+            dock: None,
             focus_reveal: false,
             edge_since: None,
         }
@@ -184,7 +205,7 @@ pub fn draw(
     pal: &Palette,
     st: &mut ChromeState,
     f: &Frame,
-    paint_content: &mut dyn FnMut(&mut Ui, Rect),
+    paint_content: &mut dyn FnMut(&mut Ui, &Look, Rect) -> Painted,
 ) -> Drawn {
     let mut out = Vec::new();
     let mut covers = Vec::new();
@@ -204,8 +225,8 @@ pub fn draw(
 
     let content = if st.focus {
         // 집중 모드: 페이지가 창 전체. UI는 가장자리에 머물면 떠오른다
-        ui.painter().rect_filled(screen, 0.0_f32, Color32::WHITE);
-        paint_content(ui, screen);
+        let painted = paint_content(ui, lk, screen);
+        after_paint(ui, lk, st, f, screen, painted, true, &mut out, &mut covers);
         focus_overlay(ui, lk, st, f, screen, &mut out, &mut covers);
         screen
     } else {
@@ -237,20 +258,10 @@ pub fn draw(
                 Rect::from_min_max(pos2(screen.min.x + g, strip.max.y + g), screen.max - vec2(g, g))
             }
         };
-        // 웹 페이지 자리: 앱이 Servo 화면을 여기에 복사해 넣는다 (떠 있는 UI보다 먼저 그려야 그 아래에 깔린다)
-        ui.painter().rect_filled(content, 0.0_f32, Color32::WHITE);
-        paint_content(ui, content);
-        // 페이지도 모서리가 둥근 카드로 보이게 (`docs/design.md` 9.1)
-        if !st.maximized {
-            match f.backdrop {
-                Some(bd) => bd.round_corners(ui.painter(), screen, content, layout::PAGE_RADIUS),
-                None => {
-                    let mut mesh = egui::Mesh::default();
-                    crate::backdrop::corner_mesh_solid(&mut mesh, content, layout::PAGE_RADIUS, pal.bg);
-                    ui.painter().add(mesh);
-                }
-            }
-        }
+        // 웹 페이지 자리: 앱이 Servo 화면(또는 새 탭 대시보드)을 여기에 그린다 (떠 있는 UI보다 먼저)
+        let painted = paint_content(ui, lk, content);
+        let maximized = st.maximized;
+        after_paint(ui, lk, st, f, screen, painted, maximized, &mut out, &mut covers);
         content
     };
 
@@ -259,6 +270,56 @@ pub fn draw(
         covers.push(screen);
     }
     Drawn { actions: out, content, covers }
+}
+
+/// 페이지를 그린 뒤: 둥근 모서리, 링크 주소 풍선, 팔레트 붙일 자리
+#[allow(clippy::too_many_arguments)]
+fn after_paint(
+    ui: &mut Ui,
+    lk: &Look,
+    st: &mut ChromeState,
+    f: &Frame,
+    screen: Rect,
+    painted: Painted,
+    edge_to_edge: bool,
+    out: &mut Vec<Action>,
+    covers: &mut Vec<Rect>,
+) {
+    // 페이지도 모서리가 둥근 카드로 보이게 (`docs/design.md` 9.1). 창을 꽉 채운 한 장이면 각지게
+    let round = !(edge_to_edge && painted.pages.len() == 1);
+    if round {
+        for page in &painted.pages {
+            match f.backdrop {
+                Some(bd) => bd.round_corners(ui.painter(), screen, *page, layout::PAGE_RADIUS),
+                None => {
+                    let mut mesh = egui::Mesh::default();
+                    crate::backdrop::corner_mesh_solid(&mut mesh, *page, layout::PAGE_RADIUS, lk.bg);
+                    ui.painter().add(mesh);
+                }
+            }
+        }
+    }
+    // 마우스를 올린 링크의 주소: 페이지 왼쪽 아래에 작게
+    if let (Some(text), Some(page)) = (f.status, painted.pages.first())
+        && !text.is_empty()
+    {
+        let shown = short_url(text);
+        let g = ui.painter().layout_no_wrap(shown, FontId::proportional(12.0), lk.text_dim);
+        let w = (g.size().x + 20.0).min(page.width() * 0.6);
+        let r = Rect::from_min_size(pos2(page.min.x + 8.0, page.max.y - 8.0 - 26.0), vec2(w, 26.0));
+        lk.card(ui.painter(), r, 13, Depth::Float);
+        ui.painter().with_clip_rect(r.shrink2(vec2(10.0, 0.0))).galley(
+            pos2(r.min.x + 10.0, r.center().y - g.size().y / 2.0),
+            g,
+            lk.text_dim,
+        );
+    }
+    st.dock = painted.dock;
+    if let Some(text) = painted.open_palette {
+        st.palette.open_with(&text, false);
+    }
+    out.extend(painted.actions);
+    covers.extend(painted.covers);
 }
 
 fn side_width(ui: &Ui, st: &ChromeState) -> f32 {
@@ -538,6 +599,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
         if resp.middle_clicked() {
             out.push(Action::Close(i));
         }
+        tab_menu(&resp, i, i == f.active, out);
         y += tile + space::S;
     }
     let add = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
@@ -799,7 +861,22 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
         out.push(Action::Close(i));
         return false;
     }
+    tab_menu(&resp, i, active, out);
     resp.clicked()
+}
+
+/// 탭 오른쪽 클릭 메뉴
+fn tab_menu(resp: &egui::Response, i: usize, active: bool, out: &mut Vec<Action>) {
+    resp.context_menu(|ui| {
+        if !active && ui.button("옆에 타일로 열기").clicked() {
+            out.push(Action::Command(Command::TileWith(i)));
+            ui.close();
+        }
+        if ui.button("탭 닫기").clicked() {
+            out.push(Action::Close(i));
+            ui.close();
+        }
+    });
 }
 
 /// 상단 탭 줄 (44px)

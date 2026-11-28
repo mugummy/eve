@@ -23,3 +23,4 @@ winit = { workspace = true }
 euclid = { workspace = true }
 url = { workspace = true }
 image = { workspace = true }
+chrono = { workspace = true }

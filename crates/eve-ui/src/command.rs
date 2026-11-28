@@ -28,6 +28,14 @@ pub enum Command {
     SwitchSpace(usize),
     RenameSpace(String),
     CloseSpace,
+    /// 즐겨찾기에 추가 (None이면 지금 페이지)
+    AddFavorite(Option<String>),
+    EditDashboard,
+    /// 지금 탭 옆에 이 탭을 타일로
+    TileWith(usize),
+    Untile,
+    /// 이 주소를 미리보기(Peek)로
+    Peek(String),
 }
 
 /// 팔레트에 보일 기록 한 줄
@@ -169,6 +177,52 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             return items;
         }
     }
+    if let Some(rest) = q.strip_prefix("즐겨찾기 ").or_else(|| q.strip_prefix("fav ")) {
+        let url = rest.trim().to_string();
+        if !url.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("즐겨찾기에 추가: {url}"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Plus),
+                Run::Act(Action::Command(Command::AddFavorite(Some(url)))),
+            );
+            return items;
+        }
+    }
+    if let Some(rest) = q.strip_prefix("타일 ").or_else(|| q.strip_prefix("tile ")) {
+        for (i, t) in f.tabs.iter().enumerate() {
+            if i != f.active && score(rest, t.label()).or_else(|| score(rest, &t.url)).is_some() {
+                push(
+                    &mut items,
+                    "",
+                    format!("옆에 타일로: {}", t.label()),
+                    crate::chrome::short_url(&t.url),
+                    String::new(),
+                    Some(Icon::Split),
+                    Run::Act(Action::Command(Command::TileWith(i))),
+                );
+            }
+        }
+        return items;
+    }
+    if let Some(rest) = q.strip_prefix("미리보기 ").or_else(|| q.strip_prefix("peek ")) {
+        let url = rest.trim().to_string();
+        if !url.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("미리보기로 열기: {url}"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Search),
+                Run::Act(Action::Command(Command::Peek(url))),
+            );
+            return items;
+        }
+    }
     if !q.is_empty() && is_image_path(q) {
         let path = unquote(q);
         push(
@@ -293,7 +347,20 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         c("새 공간 만들기", "new space 공간", "", Icon::Spaces, cmd(Command::NewSpace)),
         c("공간 이름 바꾸기", "rename space 공간", "", Icon::Spaces, Run::Prefill("이름 ")),
         c("배경 그림 파일 열기", "wallpaper image 이미지 사진", "", Icon::Theme, Run::Prefill("배경 ")),
+        c(
+            "이 페이지를 즐겨찾기에 추가",
+            "bookmark favorite 북마크",
+            "Ctrl+D",
+            Icon::Plus,
+            cmd(Command::AddFavorite(None)),
+        ),
+        c("대시보드 편집", "dashboard widget 위젯 새 탭", "", Icon::Edit, cmd(Command::EditDashboard)),
+        c("다른 탭과 나란히 보기 (타일)", "tile split 분할 나란히", "", Icon::Split, Run::Prefill("타일 ")),
+        c("링크 미리보기 (Peek)", "peek preview 미리보기", "Shift+클릭", Icon::Search, Run::Prefill("미리보기 ")),
     ];
+    if f.tiled {
+        cmds.push(c("타일 해제", "untile split 분할", "", Icon::Split, cmd(Command::Untile)));
+    }
     if f.spaces.len() > 1 {
         cmds.push(c("이 공간 닫기", "close space 공간", "", Icon::Close, cmd(Command::CloseSpace)));
     }
@@ -353,6 +420,7 @@ const INPUT: f32 = 52.0;
 pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, f: &Frame, out: &mut Vec<Action>) {
     let screen = lk.screen;
     let (layout, sidebar, focus, glass) = (st.layout, st.sidebar_expanded, st.focus, st.glass);
+    let dock = st.dock;
     let ps = &mut st.palette;
     if ps.text != ps.last_text {
         ps.sel = 0;
@@ -374,9 +442,15 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
     }
 
     let scrim = ui.interact(screen, Id::new("eve-pal-scrim"), Sense::click());
-    ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha(90));
+    if dock.is_none() {
+        ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha(90));
+    }
 
-    let w = (screen.width() - 48.0).min(640.0);
+    let w = match dock {
+        // 새 탭: 검색칸 폭에 맞춘다
+        Some(d) => d.width().max(420.0).min(screen.width() - 32.0) + 16.0,
+        None => (screen.width() - 48.0).min(640.0),
+    };
     let mut list_h = 0.0;
     let mut prev = None;
     for it in &items {
@@ -388,10 +462,19 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
     }
     let pad = if items.is_empty() { 0.0 } else { 8.0 };
     let max_h = screen.height() * 0.72;
-    let card = Rect::from_min_size(
-        pos2(screen.center().x - w / 2.0, screen.min.y + screen.height() * 0.2),
-        vec2(w, (INPUT + list_h + pad * 2.0).min(max_h)),
-    );
+    let card_h = (INPUT + list_h + pad * 2.0).min(max_h);
+    let card = match dock {
+        // 입력줄이 검색칸 바로 위에 오게. 아래 자리가 모자라면 위로 올린다
+        Some(d) => {
+            let top = (d.center().y - INPUT / 2.0).min(screen.max.y - 8.0 - card_h).max(screen.min.y + 8.0);
+            let left = (d.min.x - 8.0).min(screen.max.x - 8.0 - w).max(screen.min.x + 8.0);
+            Rect::from_min_size(pos2(left, top), vec2(w, card_h))
+        }
+        None => Rect::from_min_size(
+            pos2(screen.center().x - w / 2.0, screen.min.y + screen.height() * 0.2),
+            vec2(w, card_h),
+        ),
+    };
     let p = ui.painter().clone();
     lk.card(&p, card, radius::FLOAT, Depth::Float);
     icons::paint(&p, Rect::from_min_size(card.min + vec2(18.0, 16.0), vec2(20.0, 20.0)), Icon::Search, lk.text_faint);
@@ -554,6 +637,8 @@ mod tests {
             active_space: 0,
             theme: "ink",
             backdrop: None,
+            status: None,
+            tiled: false,
         }
     }
 
@@ -594,6 +679,13 @@ mod tests {
         assert_eq!(r[0].title, "집중 모드 켜기");
         let r = build(&f, TabLayout::Vertical, false, false, true, "ㅈㅈ");
         assert!(r.iter().any(|i| i.title == "집중 모드 켜기"), "{:?}", r.iter().map(|i| &i.title).collect::<Vec<_>>());
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "타일 러스");
+        assert!(matches!(r[0].run, Run::Act(Action::Command(Command::TileWith(1)))), "{:?}", r[0].title);
+        assert_eq!(r.len(), 1, "지금 탭은 제외");
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "peek example.com");
+        assert!(matches!(&r[0].run, Run::Act(Action::Command(Command::Peek(u))) if u == "example.com"));
 
         let r = build(&f, TabLayout::Vertical, false, false, true, "이름 업무2");
         assert!(matches!(&r[0].run, Run::Act(Action::Command(Command::RenameSpace(n))) if n == "업무2"));

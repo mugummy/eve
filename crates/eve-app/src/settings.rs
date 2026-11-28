@@ -10,6 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use eve_ui::dashboard::Dashboard;
 use eve_ui::{HistoryView, TabLayout};
 
 pub const HISTORY_MAX: usize = 300;
@@ -22,11 +23,26 @@ pub struct SpaceCfg {
     pub file: Option<String>,
     pub tabs: Vec<String>,
     pub active: usize,
+    /// 새 탭 대시보드 (배치와 위젯 내용)
+    pub dash: Dashboard,
+    /// 타일로 나란히 보는 탭 번호 (2~4개, 없으면 빈 목록)
+    pub tiles: Vec<usize>,
+    /// 타일 나눔 비율 (가로, 세로)
+    pub ratio: [f32; 2],
 }
 
 impl SpaceCfg {
     pub fn new(name: &str, theme: &str) -> Self {
-        SpaceCfg { name: name.into(), theme: theme.into(), file: None, tabs: Vec::new(), active: 0 }
+        SpaceCfg {
+            name: name.into(),
+            theme: theme.into(),
+            file: None,
+            tabs: Vec::new(),
+            active: 0,
+            dash: Dashboard::default(),
+            tiles: Vec::new(),
+            ratio: [0.5, 0.5],
+        }
     }
 }
 
@@ -78,6 +94,16 @@ impl Settings {
                 (Some(sp), "file") => sp.file = (!v.is_empty()).then(|| v.to_string()),
                 (Some(sp), "tab") if !v.is_empty() => sp.tabs.push(v.to_string()),
                 (Some(sp), "active") => sp.active = v.parse().unwrap_or(0),
+                (Some(sp), "tiles") => sp.tiles = v.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
+                (Some(sp), "ratio") => {
+                    let r: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if let [a, b] = r[..] {
+                        sp.ratio = [a.clamp(0.2, 0.8), b.clamp(0.2, 0.8)];
+                    }
+                }
+                (Some(sp), k) if k == "dash" || k.starts_with("dash.") => {
+                    sp.dash.apply_line(k, v);
+                }
                 (None, "layout") => s.layout = if v == "top" { TabLayout::Top } else { TabLayout::Vertical },
                 (None, "sidebar") => s.sidebar = flag(v),
                 (None, "focus") => s.focus = flag(v),
@@ -94,6 +120,19 @@ impl Settings {
                 sp.theme = "ink".into();
             }
             sp.active = sp.active.min(sp.tabs.len().saturating_sub(1));
+            // 타일은 열린 탭 안에서, 겹치지 않게, 2~4개
+            let n = sp.tabs.len();
+            let mut seen = Vec::new();
+            sp.tiles.retain(|&t| {
+                t < n && !seen.contains(&t) && {
+                    seen.push(t);
+                    true
+                }
+            });
+            sp.tiles.truncate(eve_ui::panes::MAX_TILES);
+            if sp.tiles.len() < 2 {
+                sp.tiles.clear();
+            }
         }
         s.active_space = s.active_space.min(s.spaces.len() - 1);
         s
@@ -115,6 +154,16 @@ impl Settings {
             o += &format!("active={}\n", sp.active);
             for t in &sp.tabs {
                 o += &format!("tab={}\n", clean(t));
+            }
+            if !sp.tiles.is_empty() {
+                let list: Vec<String> = sp.tiles.iter().map(|t| t.to_string()).collect();
+                o += &format!("tiles={}\nratio={:.3},{:.3}\n", list.join(","), sp.ratio[0], sp.ratio[1]);
+            }
+            if sp.dash != Dashboard::default() {
+                for line in sp.dash.to_lines() {
+                    o += &line;
+                    o.push('\n');
+                }
             }
         }
         o
@@ -182,6 +231,10 @@ mod tests {
         work.file = Some("C:\\사진\\산.jpg".into());
         work.tabs = vec!["https://github.com/".into(), "https://servo.org/".into()];
         work.active = 1;
+        work.tiles = vec![0, 1];
+        work.ratio = [0.625, 0.5];
+        work.dash.memo = "회의 준비\n자료 확인".into();
+        work.dash.add_favorite("https://servo.org/", "Servo");
         s.spaces.push(work);
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -194,6 +247,8 @@ mod tests {
         assert_eq!(s.active_space, 0);
         assert_eq!(s.spaces[0].theme, "ink", "파일 없는 file 테마는 기본으로");
         assert_eq!(s.spaces[0].active, 0);
+        let s = Settings::parse("[space]\ntab=a:\ntab=b:\ntiles=0,0,7\n");
+        assert!(s.spaces[0].tiles.is_empty(), "잘못된 타일은 버린다");
         assert_eq!(Settings::parse(""), Settings::default());
     }
 
