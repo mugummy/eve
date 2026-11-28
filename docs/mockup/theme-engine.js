@@ -70,7 +70,7 @@
       text: ensure(dark ? 0.93 : 0.27, tn, nh, worst, 7, dir),
       textDim: ensure(dark ? 0.77 : 0.42, tn, nh, worst, 5.5, dir),
       textFaint: ensure(dark ? 0.66 : 0.52, tn, nh, worst, 4.5, dir),
-      accent: ensure(dark ? 0.80 : 0.52, ac, ah, worst, 4.5, dir),
+      accent: ensure(dark ? 0.72 : 0.52, ac, ah, worst, 4.5, dir),
       mode: spec.mode,
     };
     t.onAccent = contrast([0, 0, 0], t.accent) >= contrast([255, 255, 255], t.accent) ? [16, 17, 22] : [255, 255, 255];
@@ -133,20 +133,42 @@
     let accent = cl.slice().sort((x, y) => score(y) - score(x))[0];
     if (opts.accentIndex != null && cl[opts.accentIndex]) accent = cl[opts.accentIndex];
     const grey = accent.C < 0.03;
-    return { mode, nh: base.h, nc: base.C * 0.35, ah: grey ? base.h : accent.h, ac: grey ? 0.02 : Math.max(accent.C, 0.09) };
+    return { mode, nh: base.h, nc: base.C * 0.35, ah: grey ? base.h : accent.h, ac: grey ? 0.02 : Math.max(accent.C * 1.4, 0.12) };
   }
 
   // 배경 위 UI 면(바탕색, 불투명도 α)에서 글자 대비가 target 이상이 되는 최소 α
   function overlayAlpha(theme, a, target) {
-    target = target || 4.5;
-    const worstL = theme.mode === 'dark' ? a.highL : a.lowL;
+    return alphaFor(theme, theme.mode === 'dark' ? a.highL : a.lowL, target, 0.35);
+  }
+  // 특정 영역의 가장 불리한 밝기(worstL) 위에서 글자 대비를 지키는 최소 불투명도
+  function alphaFor(theme, worstL, target, min) {
+    target = target || 4.5; min = min == null ? 0.3 : min;
     const worst = oklch(worstL, 0, 0);
-    for (let al = 0.35; al <= 0.96; al += 0.05) {
+    for (let al = min; al <= 0.96; al += 0.02) {
       const s = mix(theme.bg, worst, al);
       if (contrast(theme.textFaint, s) >= target && contrast(theme.text, s) >= 7) return Math.round(al * 100) / 100;
     }
     return 0.96;
   }
+  // 픽셀 → 밝기 격자 (영역별 계산용). 여러 프레임이면 칸마다 가장 불리한 값을 남긴다
+  function lumaGrid(pixels, w, h, frames) {
+    frames = frames || 1;
+    const lo = new Float32Array(w * h).fill(1), hi = new Float32Array(w * h).fill(0);
+    for (let f = 0; f < frames; f++) for (let i = 0; i < w * h; i++) {
+      const o = (f * w * h + i) * 4, L = rgbToOklab(pixels[o], pixels[o + 1], pixels[o + 2])[0];
+      if (L < lo[i]) lo[i] = L; if (L > hi[i]) hi[i] = L;
+    }
+    return { w, h, lo, hi };
+  }
+  // 격자에서 사각형 영역(0~1 비율 좌표)의 가장 불리한 밝기 (어두운 테마: 밝은 쪽 92%, 밝은 테마: 어두운 쪽 8%)
+  function regionWorst(grid, rect, mode) {
+    const x0 = clamp(Math.floor(rect.x * grid.w), 0, grid.w - 1), x1 = clamp(Math.ceil((rect.x + rect.w) * grid.w), x0 + 1, grid.w);
+    const y0 = clamp(Math.floor(rect.y * grid.h), 0, grid.h - 1), y1 = clamp(Math.ceil((rect.y + rect.h) * grid.h), y0 + 1, grid.h);
+    const v = [];
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) v.push(mode === 'dark' ? grid.hi[y * grid.w + x] : grid.lo[y * grid.w + x]);
+    v.sort((a, b) => a - b);
+    return mode === 'dark' ? v[Math.min(v.length - 1, Math.floor(v.length * 0.92))] : v[Math.floor(v.length * 0.08)];
+  }
 
-  root.EveTheme = { oklch, hex, parseHex, contrast, toLch, generate, analyze, specFromMedia, overlayAlpha, mix };
+  root.EveTheme = { oklch, hex, parseHex, contrast, toLch, generate, analyze, specFromMedia, overlayAlpha, alphaFor, lumaGrid, regionWorst, mix };
 })(typeof window !== 'undefined' ? window : globalThis);

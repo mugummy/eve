@@ -2,14 +2,13 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
 <style>
-/* Layout: 위 — 조작 막대, 가운데 — 브라우저 창 시안(테마는 창 안에만 적용), 아래 — 설명 */
+/* Layout: 위 — 조작 막대, 가운데 — 배경이 창 전체를 덮고 UI가 유리 카드로 떠 있는 브라우저 창, 아래 — 설명 */
 :root{
-  /* 바깥 페이지 토큰 (보는 사람의 밝기 설정을 따름) */
   --o-bg:#ECEDF2; --o-panel:#FFFFFF; --o-text:#1D2030; --o-dim:#4E5266; --o-faint:#6B6F82; --o-line:rgba(20,24,40,.14); --o-focus:#3557C8;
-  /* 창 안 테마 토큰 — JS가 테마에 맞게 덮어씀. 기본값은 '저녁' */
-  --bg:#101320; --surface:#181B29; --float:#212434; --text:#E4E7F6; --text-dim:#B0B4C1; --text-faint:#8E929F;
-  --accent:#EBB25F; --on-accent:#101116; --edge:rgba(255,255,255,.07); --edge-strong:rgba(255,255,255,.13);
-  --chrome:#101320; --blur:0px;
+  /* 창 안 테마 토큰 — JS가 배경에 맞춰 덮어씀 */
+  --bg:#121417; --bg-rgb:18,20,23; --surface:#1A1D22; --float:#23272E; --text:#E4E7F6; --text-dim:#B0B4C1; --text-faint:#8E929F;
+  --accent:#7DA3F0; --on-accent:#101116; --edge:rgba(255,255,255,.07); --edge-strong:rgba(255,255,255,.13);
+  --glass-edge:rgba(255,255,255,.14); --glass-hi:rgba(255,255,255,.08); --blur:0px;
   --sheet:#F7F7FA; --sheet-ink:#1D2030; --sheet-dim:#5A5E72; --sheet-line:#E2E3EA;
   --font:"IBM Plex Sans KR",-apple-system,"Segoe UI","Malgun Gothic",system-ui,sans-serif;
 }
@@ -21,9 +20,9 @@
 [hidden]{display:none!important}
 body{background:var(--o-bg);color:var(--o-text);font-family:var(--font);font-size:13px;margin:0;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:24px 48px;-webkit-font-smoothing:antialiased}
-.wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.wrap{max-width:1160px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
 h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
-.lede{color:var(--o-dim);margin:4px 0 0;max-width:64ch;line-height:1.6}
+.lede{color:var(--o-dim);margin:4px 0 0;max-width:68ch;line-height:1.6}
 .controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
 .group{display:flex;align-items:center;gap:8px}
 .group>span{color:var(--o-faint);font-size:12px}
@@ -32,7 +31,7 @@ h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
 .seg button[aria-pressed="true"]{background:var(--o-bg);color:var(--o-text);box-shadow:0 0 0 1px var(--o-line)}
 .obtn{border:1px solid var(--o-line);background:var(--o-panel);color:var(--o-text);font-weight:500}
 .seg button:hover,.obtn:hover{color:var(--o-text)}
-.wrap>.controls button:focus-visible{outline:2px solid var(--o-focus);outline-offset:2px}
+.controls button:focus-visible{outline:2px solid var(--o-focus);outline-offset:2px}
 .win button:focus-visible,.win input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .stage{overflow-x:auto;border-radius:14px}
 .notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
@@ -41,166 +40,201 @@ h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
 .note ol,.note ul{margin:0;padding-left:18px}
 
 /* ---------- 브라우저 창 ---------- */
-.win{position:relative;min-width:780px;height:580px;background:var(--bg);color:var(--text);border-radius:12px;
-  box-shadow:0 0 0 1px var(--edge-strong),0 20px 50px rgba(0,0,0,.35);display:grid;grid-template-columns:240px 1fr;overflow:hidden;isolation:isolate;transition:background-color .3s}
-.win.top{grid-template-columns:1fr;grid-template-rows:40px 1fr}
-.bgm{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none}
-.bgm img,.bgm video{width:100%;height:100%;object-fit:cover;filter:blur(var(--blur));transform:scale(1.06)}
-.side,.strip,.view{position:relative;z-index:1}
+.win{position:relative;min-width:880px;height:600px;background:var(--bg);color:var(--text);border-radius:12px;overflow:hidden;isolation:isolate;
+  box-shadow:0 0 0 1px rgba(0,0,0,.2),0 24px 60px rgba(0,0,0,.35);--side:64px;--top:8px}
+.win.expanded{--side:248px}
+.win.top{--side:0px;--top:60px}
+.bgm{position:absolute;inset:0;z-index:0;overflow:hidden}
+.bgm>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(var(--blur));transform:scale(var(--bgscale,1))}
+/* 유리 카드: 바탕색 + 영역마다 자동 계산된 불투명도(--ga) + 흐림 */
+.glass{background:rgba(var(--bg-rgb),var(--ga,.6));-webkit-backdrop-filter:blur(24px) saturate(150%);backdrop-filter:blur(24px) saturate(150%);
+  border:1px solid var(--glass-edge);box-shadow:inset 0 1px 0 var(--glass-hi),0 10px 30px rgba(0,0,0,.22)}
 .lights{display:flex;gap:8px;align-items:center;height:20px}
-.toprow{display:flex;align-items:center;justify-content:space-between;height:24px}
-.nav{display:flex;gap:4px}
-.nav button{width:24px;height:24px;border:0;border-radius:6px;background:none;color:var(--text-faint);cursor:pointer;font:inherit;font-size:13px;line-height:1;display:grid;place-items:center}
-.nav button:hover{background:var(--surface);color:var(--text)}
-.nav button:disabled{opacity:.4;cursor:default;background:none}
-.light{width:20px;height:20px;display:grid;place-items:center;border:0;background:none;padding:0;cursor:pointer}
+.light{width:20px;height:20px;display:grid;place-items:center;border:0;background:none;padding:0;cursor:pointer;margin:0 -4px}
 .light i{width:12px;height:12px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:9px;line-height:1;color:transparent;font-weight:600}
 .light.c i{background:#FF5F57}.light.m i{background:#FEBC2E}.light.x i{background:#28C840}
 .lights:hover .light i{color:rgba(0,0,0,.55)}
-.side{display:flex;flex-direction:column;gap:16px;padding:12px;border-right:1px solid var(--edge);min-width:0;background:var(--chrome);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
-.win.top .side{display:none}
-.addr{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:6px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge-strong);color:var(--text-faint);cursor:text;border:0;font:inherit;width:100%;text-align:left}
-.addr .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 5px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--edge-strong)}
-.spaces{display:flex;gap:16px;padding:0 4px}
-.spaces button{font:inherit;background:none;border:0;padding:4px 0;color:var(--text-faint);cursor:pointer;border-bottom:1.5px solid transparent}
-.spaces button[aria-pressed="true"]{color:var(--text);border-bottom-color:var(--accent)}
-.pins{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
-.pin{height:36px;border-radius:6px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge);display:grid;place-items:center;font-size:12px;color:var(--text-dim);font-weight:600}
-.tabs{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow:auto}
-.tab{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:6px;color:var(--text-dim);cursor:pointer;border:0;background:none;font:inherit;text-align:left;width:100%}
-.tab:hover{background:var(--surface)}
-.tab.on{background:var(--surface);color:var(--text);font-weight:500;box-shadow:inset 0 0 0 1px var(--edge)}
-.tab .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tab .mem{font-size:11px;color:var(--text-faint);font-variant-numeric:tabular-nums;opacity:0}
-.memon .tab:hover .mem{opacity:1}
+.ibtn{font:inherit;border:0;background:none;color:var(--text-dim);cursor:pointer;display:grid;place-items:center;border-radius:8px;width:32px;height:32px;font-size:14px;line-height:1}
+.ibtn:hover{background:rgba(255,255,255,.08);color:var(--text)}
+kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--edge-strong)}
 .lamp{width:8px;height:8px;border-radius:50%;flex:none;background:var(--accent)}
 .lamp.bg{opacity:.6}.lamp.frozen{opacity:.3}
 .lamp.asleep{background:none;box-shadow:inset 0 0 0 1.5px var(--text-faint)}
+.dot{width:8px;flex:none;text-align:center}
+
+/* 왼쪽: 레일(접힘) / 사이드바(펼침) */
+.side{position:absolute;z-index:4;left:8px;top:8px;bottom:8px;width:var(--side);border-radius:14px;display:flex;flex-direction:column;min-width:0;overflow:hidden;transition:width 200ms cubic-bezier(.23,1,.32,1)}
+.win.top .side{display:none}
+.mini,.full{display:flex;flex-direction:column;min-height:0;flex:1}
+.mini{align-items:center;padding:12px 0;gap:16px}
+.full{padding:12px;gap:16px;min-width:224px}
+.win.expanded .mini,.win:not(.expanded) .full{display:none}
+.spdots{display:flex;flex-direction:column;align-items:center;gap:8px}
+.spdot{width:24px;height:24px;border-radius:8px;border:0;background:none;cursor:pointer;display:grid;place-items:center;padding:0}
+.spdot i{width:8px;height:8px;border-radius:50%;background:var(--text-faint)}
+.spdot[aria-pressed="true"] i{width:10px;height:10px;background:var(--accent);box-shadow:0 0 0 3px rgba(var(--bg-rgb),.9),0 0 0 4px var(--accent)}
+.mtabs{display:flex;flex-direction:column;align-items:center;gap:8px;flex:1;min-height:0;overflow:auto;width:100%}
+.mtab{position:relative;width:40px;height:40px;border-radius:10px;border:0;cursor:pointer;display:grid;place-items:center;font:inherit;font-weight:600;font-size:13px;color:var(--text-dim);background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px var(--edge);flex:none}
+.mtab:hover{color:var(--text);background:rgba(255,255,255,.1)}
+.mtab.on{color:var(--text);background:rgba(255,255,255,.14);box-shadow:inset 0 0 0 1px var(--edge-strong)}
+.mtab .lamp{position:absolute;left:-10px;top:16px;width:6px;height:6px}
+.mtab.add{background:none;box-shadow:inset 0 0 0 1px var(--edge-strong);color:var(--text-faint);font-weight:400;font-size:16px}
+.mfoot{display:flex;flex-direction:column;align-items:center;gap:4px}
+.memmini{font-size:10px;color:var(--text-faint);font-variant-numeric:tabular-nums;visibility:hidden}
+.memon .memmini{visibility:visible}
+.toprow{display:flex;align-items:center;justify-content:space-between;height:24px}
+.nav{display:flex;gap:4px}
+.nav button{width:24px;height:24px;border:0;border-radius:6px;background:none;color:var(--text-faint);cursor:pointer;font:inherit;font-size:13px;line-height:1;display:grid;place-items:center}
+.nav button:hover{background:rgba(255,255,255,.08);color:var(--text)}
+.nav button:disabled{opacity:.4;cursor:default;background:none}
+.addr{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px var(--edge-strong);color:var(--text-faint);cursor:text;border:0;font:inherit;width:100%;text-align:left}
+.addr .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spaces{display:flex;gap:16px;padding:0 4px}
+.spaces button{font:inherit;background:none;border:0;padding:4px 0;color:var(--text-faint);cursor:pointer;border-bottom:1.5px solid transparent}
+.spaces button[aria-pressed="true"]{color:var(--text);border-bottom-color:var(--accent)}
+.tabs{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow:auto}
+.tab{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;color:var(--text-dim);cursor:pointer;border:0;background:none;font:inherit;text-align:left;width:100%}
+.tab:hover{background:rgba(255,255,255,.07)}
+.tab.on{background:rgba(255,255,255,.12);color:var(--text);font-weight:500;box-shadow:inset 0 0 0 1px var(--edge)}
+.tab .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab .mem{font-size:11px;color:var(--text-faint);font-variant-numeric:tabular-nums;opacity:0}
+.memon .tab:hover .mem{opacity:1}
 .tab.asleep .t{color:var(--text-faint)}
 .newtab{color:var(--text-faint)}
-.dot{width:8px;flex:none;text-align:center}
-.foot{display:flex;justify-content:space-between;align-items:center;color:var(--text-faint);font-size:11px;font-variant-numeric:tabular-nums;min-height:28px;margin:0 -4px 0 4px}
-.foot .total{visibility:hidden;border:0;background:none;font:inherit;color:inherit;cursor:pointer;padding:2px 0}
+.foot{display:flex;justify-content:space-between;align-items:center;color:var(--text-faint);font-size:11px;font-variant-numeric:tabular-nums;min-height:32px}
+.foot .total{visibility:hidden;border:0;background:none;font:inherit;color:inherit;cursor:pointer;padding:4px}
 .memon .foot .total{visibility:visible}
-.iconbtn{font:inherit;border:0;background:none;color:var(--text-dim);cursor:pointer;display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:6px;min-height:28px}
-.iconbtn:hover{background:var(--surface);color:var(--text)}
-/* 상단 모드 줄 */
-.strip{display:none;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--edge);min-width:0;background:var(--chrome);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.foot .acts{display:flex;gap:4px}
+/* 상단 모드 */
+.strip{position:absolute;z-index:4;left:8px;right:8px;top:8px;height:44px;border-radius:14px;display:none;align-items:center;gap:8px;padding:0 12px;min-width:0}
 .win.top .strip{display:flex}
 .strip .space{color:var(--text);font-weight:500;padding:0 8px;white-space:nowrap}
 .strip .sep{width:1px;height:18px;background:var(--edge-strong)}
-.strip .tabs{flex-direction:row;overflow:hidden;gap:2px}
-.strip .tab{width:auto;min-width:120px;max-width:190px;height:30px}
-.strip .tools{margin-left:auto;display:flex;align-items:center;gap:4px;white-space:nowrap}
-.strip .memtxt{font-size:11px;color:var(--text-faint);font-variant-numeric:tabular-nums;visibility:hidden;margin-right:6px}
+.strip .tabs{flex-direction:row;overflow:hidden;gap:4px;flex:1}
+.strip .tab{width:auto;min-width:120px;max-width:190px;height:32px}
+.strip .tools{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.strip .memtxt{font-size:11px;color:var(--text-faint);font-variant-numeric:tabular-nums;visibility:hidden;margin-right:4px}
 .memon .strip .memtxt{visibility:visible}
-/* 페이지 영역 */
-.view{padding:8px;display:grid;gap:6px;min-width:0;min-height:0}
+/* 콘텐츠 영역 */
+.view{position:absolute;z-index:1;left:calc(var(--side) + 16px);top:var(--top);right:8px;bottom:8px;display:grid;gap:8px;min-width:0;min-height:0;transition:left 200ms cubic-bezier(.23,1,.32,1)}
+.win.top .view{left:8px}
 .view.tile{grid-template-columns:1.15fr 1fr;grid-template-rows:1fr 1fr}
-.sheet{background:var(--sheet);color:var(--sheet-ink);border-radius:10px;overflow:hidden;padding:32px;min-width:0;min-height:0;position:relative;line-height:1.65}
-.view.tile .sheet.a{grid-row:1/3}
+.sheet{background:var(--sheet);color:var(--sheet-ink);border-radius:12px;overflow:hidden;padding:32px;min-width:0;min-height:0;position:relative;line-height:1.65;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+.view.tile .sheet.a,.view.tile .newpage{grid-row:1/3}
 .view:not(.tile) .sheet.b,.view:not(.tile) .sheet.c{display:none}
-.view.tile .sheet.focus{box-shadow:0 0 0 1px var(--accent)}
-.sheet h2{font-size:22px;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
-.sheet .meta{color:var(--sheet-dim);font-size:12px;margin-bottom:14px}
+.view.tile .sheet.focus{box-shadow:0 0 0 2px var(--accent),0 12px 40px rgba(0,0,0,.3)}
+.sheet h2{font-size:22px;margin:0 0 8px;letter-spacing:-.01em;text-wrap:balance}
+.sheet .meta{color:var(--sheet-dim);font-size:12px;margin-bottom:16px}
 .sheet p{margin:0 0 12px;max-width:60ch;color:#34384A}
 .sheet a{color:#2F5BD3;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .sheet .bar{height:10px;border-radius:4px;background:var(--sheet-line);margin:8px 0}
-/* 새 탭 화면: 배경이 그대로 보이는 곳 */
-.newpage{display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;border-radius:10px;min-height:0;color:var(--text)}
-.view.blank .sheet.a{display:none}.view.blank .newpage{display:flex}
-.view.blank.tile .newpage{grid-row:1/3}
-.clock{font-size:44px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;text-shadow:0 1px 12px rgba(0,0,0,.25)}
-.npsearch{width:min(420px,80%);height:42px;border-radius:21px;background:var(--chrome);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px var(--edge-strong);display:flex;align-items:center;gap:10px;padding:0 16px;color:var(--text-faint);border:0;font:inherit;cursor:text}
-.recent{display:flex;gap:12px}
-.recent span{width:56px;height:56px;border-radius:10px;background:var(--chrome);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px var(--edge);display:grid;place-items:center;font-weight:600;color:var(--text-dim)}
+.view.blank .sheet.a{display:none}
+.view:not(.blank) .newpage{display:none}
+/* 새 탭: 배경 위에 떠 있는 위젯 */
+.newpage{position:relative;min-height:0}
+.w-date{position:absolute;left:16px;top:16px;width:152px;height:152px;border-radius:16px;padding:16px;display:flex;flex-direction:column;justify-content:space-between}
+.w-date .wd{font-size:12px;color:var(--text-dim)}
+.w-date .dd{font-size:52px;font-weight:600;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.w-date .mm{font-size:12px;color:var(--text-dim);font-variant-numeric:tabular-nums}
+.w-search{position:absolute;left:16px;bottom:16px;width:min(560px,calc(100% - 300px));border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.greet{display:flex;align-items:center;gap:8px;padding:0 4px;color:var(--text-dim);font-size:13px}
+.greet b{font-weight:500;color:var(--text)}
+.sbox{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;border-radius:10px;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px var(--edge-strong);border:0;font:inherit;color:var(--text-faint);cursor:text;width:100%;text-align:left}
+.sbox .grow{flex:1}
+.w-fav{position:absolute;right:16px;bottom:16px;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.w-fav h3{margin:0;font-size:13px;font-weight:500;color:var(--text)}
+.favs{display:grid;grid-template-columns:repeat(3,48px);gap:12px}
+.fav{width:48px;height:48px;border-radius:12px;border:0;cursor:pointer;display:grid;place-items:center;font:inherit;font-weight:600;font-size:16px;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15),0 2px 6px rgba(0,0,0,.2);transition:transform 120ms}
+.fav:hover{transform:translateY(-2px)}
+.fav:active{transform:scale(.96)}
+.hint{position:absolute;z-index:3;left:50%;bottom:16px;transform:translateX(-50%);color:var(--text-dim);font-size:12px;padding:8px 12px;border-radius:999px;display:none;white-space:nowrap}
 /* 집중 모드 */
-.win.focus{grid-template-columns:0 1fr}
-.win.focus.top{grid-template-rows:0 1fr}
-.win.focus .side,.win.focus .strip{position:absolute;z-index:5;box-shadow:0 0 0 1px var(--edge-strong),0 12px 30px rgba(0,0,0,.35);transition:transform 160ms cubic-bezier(.23,1,.32,1)}
-.win.focus .side{top:0;bottom:0;left:0;width:240px;transform:translateX(-102%)}
-.win.focus.top .strip{top:0;left:0;right:0;height:40px;transform:translateY(-102%)}
+.win.focus .side{transform:translateX(calc(-100% - 12px));transition:transform 160ms cubic-bezier(.23,1,.32,1)}
+.win.focus .strip{transform:translateY(calc(-100% - 12px));transition:transform 160ms cubic-bezier(.23,1,.32,1)}
 .win.focus.reveal .side,.win.focus.reveal .strip{transform:none}
-.win.focus .view{padding:0}.win.focus .sheet{border-radius:0}
-.hot{display:none;position:absolute;z-index:4}
+.win.focus .view{left:0;top:0;right:0;bottom:0}
+.win.focus .sheet{border-radius:0}
+.win.focus .hint{display:block}
+.hot{display:none;position:absolute;z-index:5}
 .win.focus .hot{display:block;left:0;top:0;bottom:0;width:6px}
 .win.focus.top .hot{right:0;bottom:auto;width:auto;height:6px}
-.hint{position:absolute;z-index:3;left:50%;bottom:14px;transform:translateX(-50%);background:var(--float);color:var(--text-dim);font-size:12px;padding:6px 12px;border-radius:999px;box-shadow:0 0 0 1px var(--edge-strong);display:none;white-space:nowrap}
-.win.focus .hint{display:block}
 /* 오버레이 */
-.scrim{position:absolute;inset:0;background:rgba(8,9,14,.5);z-index:10;display:flex;justify-content:center;align-items:flex-start}
+.scrim{position:absolute;inset:0;background:rgba(8,9,14,.45);z-index:10;display:flex;justify-content:center;align-items:flex-start}
 .palette{margin-top:12%;width:min(560px,90%);background:var(--float);border-radius:14px;box-shadow:0 0 0 1px var(--edge-strong),0 24px 60px rgba(0,0,0,.4);overflow:hidden}
-.palette input{width:100%;font:inherit;font-size:15px;color:var(--text);background:none;border:0;border-bottom:1px solid var(--edge);padding:14px 16px;outline:none}
+.palette input{width:100%;font:inherit;font-size:15px;color:var(--text);background:none;border:0;border-bottom:1px solid var(--edge);padding:16px;outline:none}
 .palette input::placeholder{color:var(--text-faint)}
-.plist{padding:6px;max-height:300px;overflow:auto}
+.plist{padding:8px;max-height:300px;overflow:auto}
 .ph{font-size:11px;color:var(--text-faint);padding:12px 12px 4px}
-.prow{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:6px;cursor:pointer;color:var(--text-dim);border:0;background:none;font:inherit;width:100%;text-align:left}
+.prow{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:8px;cursor:pointer;color:var(--text-dim);border:0;background:none;font:inherit;width:100%;text-align:left}
 .prow.sel,.prow:hover{background:var(--surface);color:var(--text)}
 .prow .r{margin-left:auto;font-size:11px;color:var(--text-faint)}
-.empty{padding:14px 10px;color:var(--text-faint)}
-.peek{position:relative;margin-top:5%;width:80%;height:82%;background:var(--sheet);color:var(--sheet-ink);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.45);padding:28px 32px;line-height:1.65;animation:peek 200ms cubic-bezier(.23,1,.32,1)}
+.empty{padding:16px 12px;color:var(--text-faint)}
+.peek{position:relative;margin-top:5%;width:80%;height:82%;background:var(--sheet);color:var(--sheet-ink);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.45);padding:32px;line-height:1.65;animation:peek 200ms cubic-bezier(.23,1,.32,1)}
 @keyframes peek{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
-.peek .acts{position:absolute;top:12px;right:12px;display:flex;gap:6px}
-.peek .acts button{font:inherit;font-size:12px;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;background:#E9EAF0;color:#2A2E40}
+.peek .acts{position:absolute;top:12px;right:12px;display:flex;gap:8px}
+.peek .acts button{font:inherit;font-size:12px;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;background:#E9EAF0;color:#2A2E40}
 .memp{margin-top:10%;width:min(420px,90%);background:var(--float);border-radius:14px;box-shadow:0 0 0 1px var(--edge-strong),0 24px 60px rgba(0,0,0,.4);padding:16px}
-.memp h3{margin:0 0 10px;font-size:15px;font-weight:600}
+.memp h3{margin:0 0 8px;font-size:15px;font-weight:600}
 .mrow{display:flex;align-items:center;gap:8px;height:32px;color:var(--text-dim);font-variant-numeric:tabular-nums}
 .mrow .r{margin-left:auto;color:var(--text-faint)}
-.wbtn{font:inherit;border:0;border-radius:6px;padding:8px 12px;cursor:pointer;background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge-strong);min-height:34px}
+.wbtn{font:inherit;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge-strong);min-height:36px}
 .wbtn:hover{background:var(--float)}
 .wbtn.primary{background:var(--accent);color:var(--on-accent);box-shadow:none;font-weight:500}
-/* ---------- 테마 서랍 ---------- */
-.drawer{position:absolute;z-index:9;top:0;right:0;bottom:0;width:340px;background:var(--float);box-shadow:0 0 0 1px var(--edge-strong),-16px 0 40px rgba(0,0,0,.3);display:flex;flex-direction:column;transform:translateX(104%);transition:transform 220ms cubic-bezier(.23,1,.32,1)}
+/* 테마 서랍 */
+.drawer{position:absolute;z-index:9;top:8px;right:8px;bottom:8px;width:340px;border-radius:14px;background:var(--float);box-shadow:0 0 0 1px var(--edge-strong),0 24px 60px rgba(0,0,0,.4);display:flex;flex-direction:column;transform:translateX(calc(100% + 16px));transition:transform 220ms cubic-bezier(.23,1,.32,1)}
 .drawer.open{transform:none}
-.dhead{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--edge)}
+.dhead{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 16px;border-bottom:1px solid var(--edge)}
 .dhead h3{margin:0;font-size:15px;font-weight:600}
 .dbody{flex:1;overflow:auto;padding:16px 16px 24px;display:flex;flex-direction:column;gap:24px}
 .dsec h4{margin:0 0 8px;font-size:12px;font-weight:500;color:var(--text-dim)}
 .tgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.tcard{border:0;padding:0;background:none;cursor:pointer;font:inherit;color:var(--text-dim);display:flex;flex-direction:column;gap:4px;text-align:left;border-radius:6px;min-width:0}
-.tcard .pv{height:52px;border-radius:6px;background-size:cover;background-position:center;box-shadow:inset 0 0 0 1px var(--edge-strong);position:relative;overflow:hidden}
-.tcard .pv i{position:absolute;left:8px;height:5px;border-radius:3px}
-.tcard .pv b{position:absolute;right:8px;bottom:8px;width:10px;height:10px;border-radius:50%}
-.tcard[aria-pressed="true"] .pv{box-shadow:0 0 0 2px var(--accent)}
+.tcard{border:0;padding:0;background:none;cursor:pointer;font:inherit;color:var(--text-dim);display:flex;flex-direction:column;gap:4px;text-align:left;min-width:0}
+.tcard .pv{height:56px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--edge-strong);background-size:cover;background-position:center}
+.tcard[aria-pressed="true"] .pv{box-shadow:0 0 0 2px var(--float),0 0 0 4px var(--accent)}
 .tcard[aria-pressed="true"]{color:var(--text)}
 .tcard span{font-size:12px}
-.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.colorpick{display:flex;align-items:center;gap:10px;cursor:pointer;color:var(--text-dim)}
-.colorpick input{width:36px;height:30px;border:0;border-radius:6px;padding:0;background:none;cursor:pointer}
-.mseg{display:inline-flex;background:var(--bg);border-radius:6px;padding:2px;box-shadow:inset 0 0 0 1px var(--edge)}
-.mseg button{font:inherit;font-size:12px;border:0;background:none;color:var(--text-faint);padding:5px 10px;border-radius:6px;cursor:pointer}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.colorpick{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text-dim)}
+.colorpick input{width:36px;height:32px;border:0;border-radius:6px;padding:0;background:none;cursor:pointer}
+.mseg{display:inline-flex;background:var(--bg);border-radius:8px;padding:2px;box-shadow:inset 0 0 0 1px var(--edge)}
+.mseg button{font:inherit;font-size:12px;border:0;background:none;color:var(--text-faint);padding:4px 12px;border-radius:6px;cursor:pointer;min-height:28px}
 .mseg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge-strong)}
-.pickfile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:64px;border-radius:6px;border:1px dashed var(--edge-strong);color:var(--text-dim);cursor:pointer;text-align:center;padding:6px}
+.pickfile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:64px;border-radius:8px;border:1px dashed var(--edge-strong);color:var(--text-dim);cursor:pointer;text-align:center;padding:8px}
 .pickfile:hover{background:var(--surface);color:var(--text)}
 .pickfile small{color:var(--text-faint);font-size:11px}
 .swatches{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
 .swatch{border:0;padding:0;background:none;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;font:inherit;font-size:11px;color:var(--text-faint);font-variant-numeric:tabular-nums}
-.swatch i{width:100%;aspect-ratio:1;max-width:100%;border-radius:6px;box-shadow:inset 0 0 0 1px var(--edge-strong)}
+.swatch i{width:100%;aspect-ratio:1;border-radius:6px;box-shadow:inset 0 0 0 1px var(--edge-strong)}
 .swatch[aria-pressed="true"] i{box-shadow:0 0 0 2px var(--float),0 0 0 4px var(--accent)}
 .swatch[aria-pressed="true"]{color:var(--text)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{font:inherit;font-size:12px;border:0;border-radius:999px;padding:6px 12px;cursor:pointer;background:var(--bg);color:var(--text-faint);box-shadow:inset 0 0 0 1px var(--edge-strong);min-height:30px}
+.chip[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--accent)}
 .facts{display:flex;flex-direction:column;gap:4px;color:var(--text-faint);font-size:12px;font-variant-numeric:tabular-nums}
 .facts b{color:var(--text-dim);font-weight:500}
-.range{display:flex;align-items:center;gap:10px;color:var(--text-dim)}
+.range{display:flex;align-items:center;gap:8px;color:var(--text-dim)}
 .range input{flex:1;accent-color:var(--accent)}
-.msg{font-size:12px;color:var(--text-dim);min-height:16px}
-@media (prefers-reduced-motion: reduce){.win.focus .side,.win.focus .strip,.drawer{transition:opacity 160ms}.peek{animation:none}}
+.msg{font-size:12px;color:var(--text-dim);margin-top:8px}
+.msg:empty{display:none}
+@media (prefers-reduced-motion: reduce){.side,.view,.win.focus .side,.win.focus .strip,.drawer{transition:none}.peek{animation:none}.fav{transition:none}}
 </style>
 
 <div class="wrap">
   <header>
     <h1>Eve 화면 시안</h1>
-    <p class="lede">테마를 고르거나, 원하는 색을 정하거나, 이미지·GIF·영상을 배경으로 넣어 보세요. 배경을 넣으면 그 안의 색을 분석해 테마 색이 자동으로 바뀌고, 글자는 항상 읽을 수 있는 대비로 맞춰집니다.</p>
+    <p class="lede">배경 그림이 창 전체를 덮고, 브라우저 UI는 그 위에 떠 있는 유리 카드로만 보입니다. 기본 테마 6개는 각자 배경 그림을 갖고 있고, 내 사진·GIF·영상으로 바꾸면 UI 색과 유리 투명도가 그 배경에 맞춰 자동으로 바뀝니다.</p>
   </header>
 
   <div class="controls" role="toolbar" aria-label="시안 조작">
     <button class="obtn" id="openTheme">테마 꾸미기</button>
+    <div class="group"><span>화면</span>
+      <div class="seg"><button id="p-new" aria-pressed="true">새 탭</button><button id="p-page" aria-pressed="false">웹 페이지</button></div></div>
     <div class="group"><span>탭 위치</span>
       <div class="seg"><button id="m-side" aria-pressed="true">세로</button><button id="m-top" aria-pressed="false">상단</button></div></div>
+    <div class="group"><span>사이드바</span>
+      <div class="seg"><button id="s-mini" aria-pressed="true">접기</button><button id="s-full" aria-pressed="false">펼치기</button></div></div>
     <div class="group"><span>집중 모드</span>
       <div class="seg"><button id="f-off" aria-pressed="true">끔</button><button id="f-on" aria-pressed="false">켬</button></div></div>
-    <div class="group"><span>화면</span>
-      <div class="seg"><button id="p-page" aria-pressed="true">웹 페이지</button><button id="p-new" aria-pressed="false">새 탭</button></div></div>
     <div class="group"><span>타일</span>
       <div class="seg"><button id="t-off" aria-pressed="true">한 화면</button><button id="t-on" aria-pressed="false">3분할</button></div></div>
     <div class="group"><span>메모리 표시</span>
@@ -212,36 +246,51 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 5px;b
     <div class="bgm" id="bgm"></div>
     <div class="hot" id="hot" aria-hidden="true"></div>
 
-    <aside class="side" id="side" aria-label="사이드바">
-      <div class="toprow">
+    <aside class="side glass" id="side" aria-label="사이드바">
+      <div class="mini">
         <div class="lights" aria-label="창 버튼">
-          <button class="light c" aria-label="닫기"><i>×</i></button>
-          <button class="light m" aria-label="최소화"><i>−</i></button>
-          <button class="light x" aria-label="최대화"><i>+</i></button>
+          <button class="light c" aria-label="닫기"><i>×</i></button><button class="light m" aria-label="최소화"><i>−</i></button><button class="light x" aria-label="최대화"><i>+</i></button>
         </div>
-        <div class="nav" aria-label="탐색"><button aria-label="뒤로">←</button><button aria-label="앞으로" disabled>→</button><button aria-label="새로고침">↻</button></div>
+        <div class="spdots" role="group" aria-label="공간"><button class="spdot" aria-pressed="true" aria-label="업무 공간"><i></i></button><button class="spdot" aria-pressed="false" aria-label="개인 공간"><i></i></button></div>
+        <div class="mtabs" id="miniTabs"></div>
+        <div class="mfoot">
+          <button class="ibtn" data-open="theme" aria-label="테마 꾸미기">◐</button>
+          <button class="ibtn" data-expand="1" aria-label="사이드바 펼치기">»</button>
+          <button class="memmini" data-open="mem" style="border:0;background:none;font:inherit;font-size:10px;cursor:pointer;color:var(--text-faint)">1.2G</button>
+        </div>
       </div>
-      <button class="addr" data-open="palette"><span aria-hidden="true">⌕</span><span class="grow">book.servo.org/embedding</span><kbd>⌘K</kbd></button>
-      <div class="spaces" role="group" aria-label="공간">
-        <button aria-pressed="true">업무</button><button aria-pressed="false">개인</button><button aria-pressed="false" aria-label="공간 추가">+</button>
+      <div class="full">
+        <div class="toprow">
+          <div class="lights" aria-label="창 버튼">
+            <button class="light c" aria-label="닫기"><i>×</i></button><button class="light m" aria-label="최소화"><i>−</i></button><button class="light x" aria-label="최대화"><i>+</i></button>
+          </div>
+          <div class="nav" aria-label="탐색"><button aria-label="뒤로">←</button><button aria-label="앞으로" disabled>→</button><button aria-label="새로고침">↻</button></div>
+        </div>
+        <button class="addr" data-open="palette"><span aria-hidden="true">⌕</span><span class="grow">검색 또는 주소 입력</span><kbd>⌘K</kbd></button>
+        <div class="spaces" role="group" aria-label="공간"><button aria-pressed="true">업무</button><button aria-pressed="false">개인</button><button aria-pressed="false" aria-label="공간 추가">+</button></div>
+        <div class="tabs" id="sideTabs"></div>
+        <div class="foot"><button class="total" data-open="mem">Eve 전체 1.2 GB</button><div class="acts"><button class="ibtn" data-open="theme" aria-label="테마 꾸미기">◐</button><button class="ibtn" data-expand="0" aria-label="사이드바 접기">«</button></div></div>
       </div>
-      <div class="pins" aria-label="고정 탭"><div class="pin">M</div><div class="pin">C</div><div class="pin">N</div><div class="pin">D</div></div>
-      <div class="tabs" id="sideTabs"></div>
-      <div class="foot"><button class="total" data-open="mem">Eve 전체 1.2 GB</button><button class="iconbtn" data-open="theme" aria-label="테마 꾸미기">◐ 테마</button></div>
     </aside>
 
-    <div class="strip" id="strip">
+    <div class="strip glass" id="strip">
       <div class="lights" aria-label="창 버튼">
-        <button class="light c" aria-label="닫기"><i>×</i></button>
-        <button class="light m" aria-label="최소화"><i>−</i></button>
-        <button class="light x" aria-label="최대화"><i>+</i></button>
+        <button class="light c" aria-label="닫기"><i>×</i></button><button class="light m" aria-label="최소화"><i>−</i></button><button class="light x" aria-label="최대화"><i>+</i></button>
       </div>
       <span class="space">업무 ▾</span><span class="sep"></span>
       <div class="tabs" id="topTabs"></div>
-      <div class="tools"><span class="memtxt">1.2 GB</span><button class="iconbtn" data-open="theme" aria-label="테마 꾸미기">◐</button><button class="iconbtn" data-open="palette"><span aria-hidden="true">⌕</span><kbd>⌘K</kbd></button></div>
+      <div class="tools"><span class="memtxt">1.2 GB</span><button class="ibtn" data-open="theme" aria-label="테마 꾸미기">◐</button><button class="ibtn" data-open="palette" aria-label="커맨드 팔레트">⌕</button></div>
     </div>
 
-    <main class="view" id="view">
+    <main class="view blank" id="view">
+      <section class="newpage" aria-label="새 탭">
+        <div class="w-date glass" id="wDate"><div class="wd" id="wd">수요일</div><div class="dd" id="dd">19</div><div class="mm" id="mm">8월 · 21:30</div></div>
+        <div class="w-search glass" id="wSearch">
+          <div class="greet" id="greet"><b id="greetText">좋은 저녁이에요</b></div>
+          <button class="sbox" data-open="palette"><span aria-hidden="true">⌕</span><span class="grow">검색하거나 주소를 입력하세요</span><kbd>⌘K</kbd></button>
+        </div>
+        <div class="w-fav glass" id="wFav"><h3>즐겨찾기</h3><div class="favs" id="favs"></div></div>
+      </section>
       <article class="sheet a focus">
         <h2>Servo 임베딩 가이드</h2>
         <div class="meta">book.servo.org · 읽는 시간 6분</div>
@@ -249,45 +298,32 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 5px;b
         <p>임베더는 <a data-open="peek">WebView 생성 API</a>로 페이지를 띄우고, 입력 이벤트를 전달하며, 합성된 화면을 자신의 창에 그립니다. 자세한 내용은 <a data-open="peek">아키텍처 문서</a>를 참고하세요.</p>
         <div class="bar" style="width:92%"></div><div class="bar" style="width:84%"></div><div class="bar" style="width:88%"></div><div class="bar" style="width:60%"></div>
       </article>
-      <section class="newpage" aria-label="새 탭">
-        <div class="clock" id="clock">21:30</div>
-        <button class="npsearch" data-open="palette"><span aria-hidden="true">⌕</span>검색 또는 주소 입력</button>
-        <div class="recent"><span>G</span><span>S</span><span>N</span><span>Y</span></div>
-      </section>
-      <article class="sheet b"><h2>eve / docs</h2><div class="meta">github.com</div><div class="bar" style="width:80%"></div><div class="bar" style="width:70%"></div><div class="bar" style="width:76%"></div></article>
+      <article class="sheet b"><h2>eve / docs</h2><div class="meta">github.com</div><div class="bar" style="width:80%"></div><div class="bar" style="width:70%"></div></article>
       <article class="sheet c"><h2>오늘 할 일</h2><div class="meta">메모</div><div class="bar" style="width:66%"></div><div class="bar" style="width:72%"></div></article>
-      <div class="hint" id="hint">왼쪽 가장자리에 마우스를 잠시 두면 UI가 나타납니다</div>
+      <div class="hint glass" id="hint">왼쪽 가장자리에 마우스를 잠시 두면 UI가 나타납니다</div>
     </main>
 
     <aside class="drawer" id="drawer" aria-label="테마 꾸미기" aria-hidden="true">
-      <div class="dhead"><h3>테마 꾸미기</h3><button class="iconbtn" id="closeDrawer" aria-label="닫기">✕</button></div>
+      <div class="dhead"><h3>테마 꾸미기</h3><button class="ibtn" id="closeDrawer" aria-label="닫기">✕</button></div>
       <div class="dbody">
         <section class="dsec"><h4>기본 테마</h4><div class="tgrid" id="tgrid"></div></section>
-
-        <section class="dsec"><h4>내 색으로 만들기</h4>
-          <div class="row">
-            <label class="colorpick"><input type="color" id="seed" value="#6A8CFF">강조색 고르기</label>
-            <div class="mseg" role="group" aria-label="밝기"><button data-mode="auto" aria-pressed="true">자동</button><button data-mode="dark" aria-pressed="false">어둡게</button><button data-mode="light" aria-pressed="false">밝게</button></div>
-          </div>
-        </section>
-
-        <section class="dsec"><h4>배경 (이미지 · GIF · 영상)</h4>
-          <label class="pickfile" for="file">이미지, GIF, 영상 파일 선택<small>고르면 배경에 맞춰 테마 색이 자동으로 바뀝니다</small></label>
+        <section class="dsec"><h4>내 배경 (이미지 · GIF · 영상)</h4>
+          <label class="pickfile" for="file">파일 선택<small>배경에 맞춰 색과 유리 투명도가 자동으로 바뀝니다</small></label>
           <input type="file" id="file" accept="image/*,video/*,.gif" hidden>
-          <div class="tgrid" id="samples" style="margin-top:8px"></div>
-          <div class="msg" id="msg" role="status" style="margin-top:8px"></div>
+          <div class="msg" id="msg" role="status"></div>
         </section>
-
-        <section class="dsec" id="mediaSec" hidden>
-          <h4>배경에서 찾은 색 — 눌러서 대표색 바꾸기</h4>
-          <div class="swatches" id="swatches"></div>
-          <div class="range"><span>흐림</span><input type="range" id="blur" min="0" max="40" value="12"><span id="blurv">12px</span></div>
-          <div class="row" style="margin-top:12px"><button class="wbtn" id="clearBg">배경 없애기</button></div>
+        <section class="dsec"><h4>내 색으로 만들기</h4>
+          <label class="colorpick"><input type="color" id="seed" value="#6A8CFF">색을 고르면 그 색으로 배경과 UI를 만듭니다</label>
         </section>
-
-        <section class="dsec"><h4>현재 상태</h4>
-          <div class="facts" id="facts"></div>
+        <section class="dsec" id="swSec" hidden><h4>배경에서 찾은 색 — 눌러서 강조색 바꾸기</h4><div class="swatches" id="swatches"></div></section>
+        <section class="dsec"><h4>밝기</h4>
+          <div class="mseg" role="group" aria-label="밝기"><button data-mode="auto" aria-pressed="true">배경 따라</button><button data-mode="dark" aria-pressed="false">어둡게</button><button data-mode="light" aria-pressed="false">밝게</button></div>
         </section>
+        <section class="dsec"><h4>배경 흐림</h4><div class="range"><input type="range" id="blur" min="0" max="30" value="0" aria-label="배경 흐림"><span id="blurv">0px</span></div></section>
+        <section class="dsec"><h4>새 탭 위젯</h4>
+          <div class="chips"><button class="chip" data-widget="date" aria-pressed="true">날짜</button><button class="chip" data-widget="greet" aria-pressed="true">인사말</button><button class="chip" data-widget="fav" aria-pressed="true">즐겨찾기</button></div>
+        </section>
+        <section class="dsec"><h4>현재 상태</h4><div class="facts" id="facts"></div></section>
       </div>
     </aside>
 
@@ -296,167 +332,165 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 5px;b
   </div>
 
   <section class="notes">
-    <div class="note"><h3>배경에서 색을 고르는 방법</h3>
+    <div class="note"><h3>배경과 색이 맞춰지는 방법</h3>
       <ol>
-        <li>배경을 작게 줄여 픽셀을 뽑습니다. 영상은 여러 장면을 고르게 뽑습니다.</li>
-        <li>사람 눈에 가까운 색 공간(OKLab)에서 비슷한 색끼리 6묶음으로 나눕니다.</li>
+        <li>배경을 작게 줄여 색을 6묶음으로 나눕니다. 영상은 여러 장면을 봅니다.</li>
         <li>가장 넓은 색은 바탕, 넓으면서 선명한 색은 강조색이 됩니다.</li>
-        <li>배경이 밝으면 밝은 테마, 어두우면 어두운 테마를 고릅니다.</li>
-        <li>글자 대비가 4.5 : 1 이상이 될 때까지 색과 UI 불투명도를 자동 보정합니다.</li>
+        <li>유리 카드마다 <b>바로 뒤에 있는 배경</b>의 밝기를 따로 재서, 글자가 읽히는 가장 투명한 값을 고릅니다. 어두운 곳의 카드는 더 투명해집니다.</li>
       </ol></div>
-    <div class="note"><h3>메모리를 아끼는 배경 처리</h3>
+    <div class="note"><h3>메모리와 성능</h3>
       <ul>
-        <li>이미지는 창 크기로 줄여서 한 장만 메모리에 둡니다.</li>
-        <li>GIF는 가져올 때 영상으로 바꿔 하드웨어 디코더로 재생합니다.</li>
-        <li>영상은 창이 가려지거나 비활성일 때, 절전 모드일 때 멈춥니다.</li>
-        <li>배경 색 분석은 고를 때 한 번만 하고, 재생 중에는 하지 않습니다.</li>
+        <li>배경은 창 크기로 줄인 한 장만 GPU에 둡니다.</li>
+        <li>정지 그림이면 유리 뒤 흐림 결과를 한 번만 만들어 재사용합니다.</li>
+        <li>영상은 하드웨어 디코더로 재생하고, 창이 가려지면 멈춥니다.</li>
+        <li>웹 페이지를 보는 동안은 배경이 거의 가려지므로 영상 프레임 수를 낮춥니다.</li>
       </ul></div>
     <div class="note"><h3>시안의 한계</h3>
       <ul>
-        <li>GIF는 이 시안에서 첫 장면만 분석합니다. 실제 구현은 여러 장면을 분석합니다.</li>
+        <li>기본 배경 6개는 코드로 그린 임시 그림입니다. 실제 배포판에는 같은 방식의 고해상도 원본을 넣습니다.</li>
+        <li>GIF는 이 시안에서 첫 장면만 분석합니다.</li>
         <li>고른 파일은 이 페이지 안에서만 쓰이고 어디로도 보내지 않습니다.</li>
       </ul></div>
   </section>
 </div>
 
 <script src="theme-engine.js"></script>
+<script src="wallpapers.js"></script>
 <script>
 (function(){
 'use strict';
-const T=window.EveTheme;
+const T=window.EveTheme, WP=window.EveWallpapers;
 const $=id=>document.getElementById(id);
 const win=$('win'),view=$('view'),scrim=$('scrim'),drawer=$('drawer'),bgm=$('bgm');
 
-/* ---------- 탭 ---------- */
+/* ---------- 탭·즐겨찾기 ---------- */
 const TABS=[
-  {t:'Servo 임베딩 가이드',s:'',m:'182 MB',on:true},
-  {t:'eve / docs — GitHub',s:'bg',m:'96 MB'},
-  {t:'오늘의 뉴스',s:'frozen',m:'31 MB'},
-  {t:'쇼핑 목록',s:'asleep',m:'0 MB'}];
+  {t:'Servo 임베딩 가이드',l:'S',s:'',m:'182 MB',on:true},
+  {t:'eve / docs — GitHub',l:'G',s:'bg',m:'96 MB'},
+  {t:'오늘의 뉴스',l:'N',s:'frozen',m:'31 MB'},
+  {t:'쇼핑 목록',l:'쇼',s:'asleep',m:'0 MB'}];
+const FAVS=[['YouTube','Y','#E5484D'],['Gmail','M','#D9473B'],['GitHub','G','#24292F'],['Notion','N','#3A3A3A'],['Figma','F','#A259FF'],['Spotify','S','#1DB954'],['네이버','N','#03C75A'],['지도','지','#3B82F6'],['날씨','날','#F59E0B']];
+$('favs').innerHTML=FAVS.map(([n,l,c])=>`<button class="fav" style="background:${c}" aria-label="${n}" title="${n}">${l}</button>`).join('');
 function renderTabs(){
   const row=(x,i)=>`<button class="tab${x.on?' on':''}${x.s==='asleep'?' asleep':''}" data-i="${i}"><span class="lamp ${x.s}"></span><span class="t">${x.t}</span><span class="mem">${x.m}</span></button>`;
   $('sideTabs').innerHTML=TABS.map(row).join('')+'<button class="tab newtab" data-new="1"><span class="dot">+</span><span class="t">새 탭</span></button>';
-  $('topTabs').innerHTML=TABS.map(row).join('')+'<button class="iconbtn" data-new="1" aria-label="새 탭">+</button>';
+  $('topTabs').innerHTML=TABS.map(row).join('')+'<button class="ibtn" data-new="1" aria-label="새 탭">+</button>';
+  $('miniTabs').innerHTML=TABS.map((x,i)=>`<button class="mtab${x.on?' on':''}" data-i="${i}" aria-label="${x.t}" title="${x.t}"><span class="lamp ${x.s}"></span>${x.l}</button>`).join('')+'<button class="mtab add" data-new="1" aria-label="새 탭">+</button>';
 }
 renderTabs();
 
-/* ---------- 상단 조작 ---------- */
+/* ---------- 레이아웃 조작 ---------- */
 function seg(onId,offId,fn){
   const a=$(onId),b=$(offId);
   a.onclick=()=>{a.setAttribute('aria-pressed','true');b.setAttribute('aria-pressed','false');fn(true)};
   b.onclick=()=>{b.setAttribute('aria-pressed','true');a.setAttribute('aria-pressed','false');fn(false)};
 }
-seg('m-top','m-side',v=>{win.classList.toggle('top',v);$('hint').textContent=(v?'위쪽':'왼쪽')+' 가장자리에 마우스를 잠시 두면 UI가 나타납니다'});
-seg('f-on','f-off',v=>{win.classList.toggle('focus',v);win.classList.remove('reveal')});
-seg('t-on','t-off',v=>view.classList.toggle('tile',v));
+const relayout=()=>setTimeout(updateGlass,230);
+seg('p-new','p-page',v=>{view.classList.toggle('blank',v);relayout()});
+seg('m-top','m-side',v=>{win.classList.toggle('top',v);$('hint').textContent=(v?'위쪽':'왼쪽')+' 가장자리에 마우스를 잠시 두면 UI가 나타납니다';relayout()});
+seg('s-full','s-mini',v=>{win.classList.toggle('expanded',v);relayout()});
+seg('f-on','f-off',v=>{win.classList.toggle('focus',v);win.classList.remove('reveal');relayout()});
+seg('t-on','t-off',v=>{view.classList.toggle('tile',v);relayout()});
 seg('mem-on','mem-off',v=>win.classList.toggle('memon',v));
-seg('p-new','p-page',v=>view.classList.toggle('blank',v));
-function showPage(blank){(blank?$('p-new'):$('p-page')).click()}
-
+const showPage=blank=>(blank?$('p-new'):$('p-page')).click();
 let timer;const hot=$('hot');
-hot.addEventListener('mouseenter',()=>{timer=setTimeout(()=>win.classList.add('reveal'),150)});
+hot.addEventListener('mouseenter',()=>{timer=setTimeout(()=>{win.classList.add('reveal');relayout()},150)});
 hot.addEventListener('mouseleave',()=>clearTimeout(timer));
-hot.addEventListener('click',()=>win.classList.add('reveal'));
+hot.addEventListener('click',()=>{win.classList.add('reveal');relayout()});
 ['side','strip'].forEach(id=>$(id).addEventListener('mouseleave',()=>win.classList.remove('reveal')));
 view.addEventListener('click',e=>{const s=e.target.closest('.sheet');if(s&&view.classList.contains('tile')){view.querySelectorAll('.sheet').forEach(x=>x.classList.toggle('focus',x===s))}});
-function tick(){const d=new Date();$('clock').textContent=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+function tick(){
+  const d=new Date(),h=d.getHours();
+  $('wd').textContent=['일','월','화','수','목','금','토'][d.getDay()]+'요일';
+  $('dd').textContent=d.getDate();
+  $('mm').textContent=(d.getMonth()+1)+'월 · '+String(h).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  $('greetText').textContent=h>=5&&h<12?'좋은 아침이에요':h>=12&&h<18?'좋은 오후예요':'좋은 저녁이에요';
+}
 tick();setInterval(tick,30000);
 
 /* ---------- 테마 ---------- */
-const BUILTIN=[
-  {id:'dusk',name:'저녁',spec:{mode:'dark',nh:275,nc:.028,ah:75,ac:.12}},
-  {id:'dawn',name:'새벽',spec:{mode:'light',nh:260,nc:.015,ah:15,ac:.14}},
-  {id:'ink',name:'먹',spec:{mode:'dark',nh:0,nc:0,ah:0,ac:0}},
-  {id:'moss',name:'이끼',spec:{mode:'dark',nh:150,nc:.022,ah:105,ac:.12}},
-  {id:'paper',name:'종이',spec:{mode:'light',nh:85,nc:.012,ah:255,ac:.13}},
-  {id:'abyss',name:'심해',spec:{mode:'dark',nh:235,nc:.038,ah:195,ac:.11}}];
-const state={source:'builtin',builtin:'dusk',seed:'#6A8CFF',mode:'auto',media:null,analysis:null,accentIndex:null,alpha:1,theme:null,mediaKind:'',mediaMB:0};
-
-function cssVars(t,alpha){
-  const h=T.hex,r=win.style;
-  r.setProperty('--bg',h(t.bg));r.setProperty('--surface',h(t.surface));r.setProperty('--float',h(t.float));
-  r.setProperty('--text',h(t.text));r.setProperty('--text-dim',h(t.textDim));r.setProperty('--text-faint',h(t.textFaint));
-  r.setProperty('--accent',h(t.accent));r.setProperty('--on-accent',h(t.onAccent));
-  r.setProperty('--edge',t.edge);r.setProperty('--edge-strong',t.edgeStrong);
-  r.setProperty('--chrome',`rgba(${t.bg[0]},${t.bg[1]},${t.bg[2]},${alpha})`);
-}
-function currentSpec(){
-  if(state.source==='media'&&state.analysis) return T.specFromMedia(state.analysis,{mode:state.mode,accentIndex:state.accentIndex});
-  if(state.source==='color'){
-    const l=T.toLch(T.parseHex(state.seed));
-    const mode=state.mode==='auto'?(state.theme?state.theme.mode:'dark'):state.mode;
-    return {mode,nh:l.h,nc:Math.min(l.C*.25,.03),ah:l.h,ac:Math.max(l.C,.06)};
-  }
-  const b=BUILTIN.find(x=>x.id===state.builtin)||BUILTIN[0];
-  return state.mode==='auto'?b.spec:Object.assign({},b.spec,{mode:state.mode});
-}
-function apply(){
-  const t=T.generate(currentSpec());
-  state.theme=t;
-  state.alpha=state.analysis&&state.media?T.overlayAlpha(t,state.analysis):1;
-  cssVars(t,state.alpha);
-  renderDrawer();
-  try{localStorage.setItem('eve-theme',JSON.stringify({builtin:state.builtin,mode:state.mode}))}catch(e){}
-}
-function preview(spec){const t=T.generate(spec);return {bg:T.hex(t.bg),s:T.hex(t.surface),tx:T.hex(t.text),d:T.hex(t.textFaint),a:T.hex(t.accent)}}
-function renderDrawer(){
-  $('tgrid').innerHTML=BUILTIN.map(b=>{const p=preview(b.spec);const on=state.source==='builtin'&&state.builtin===b.id;
-    return `<button class="tcard" data-theme="${b.id}" aria-pressed="${on}"><div class="pv" style="background:${p.bg}"><i style="top:10px;width:58%;background:${p.tx}"></i><i style="top:21px;width:40%;background:${p.d}"></i><i style="top:32px;width:48%;background:${p.s}"></i><b style="background:${p.a}"></b></div><span>${b.name}</span></button>`}).join('');
-  document.querySelectorAll('.mseg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===state.mode)));
-  const sw=$('swatches');
-  if(state.analysis&&state.media){
-    $('mediaSec').hidden=false;
-    const spec=T.specFromMedia(state.analysis,{mode:state.mode,accentIndex:state.accentIndex});
-    sw.innerHTML=state.analysis.clusters.map((c,i)=>{const chosen=state.accentIndex!=null?i===state.accentIndex:Math.abs(c.h-spec.ah)<.001&&c.C>=.03;
-      return `<button class="swatch" data-sw="${i}" aria-pressed="${chosen}" aria-label="대표색 ${T.hex(c.rgb)}, 면적 ${Math.round(c.share*100)}%"><i style="background:${T.hex(c.rgb)}"></i>${Math.round(c.share*100)}%</button>`}).join('');
-  } else { $('mediaSec').hidden=true; sw.innerHTML=''; }
-  const t=state.theme, al=state.alpha;
-  let worst=t.bg;
-  if(state.analysis&&state.media){const w=T.oklch(t.mode==='dark'?state.analysis.highL:state.analysis.lowL,0,0);worst=T.mix(t.bg,w,al)}
-  const c=Math.min(T.contrast(t.textFaint,worst),T.contrast(t.textFaint,t.float));
-  const src=state.source==='builtin'?`기본 테마 · ${(BUILTIN.find(x=>x.id===state.builtin)||{}).name}`:state.source==='color'?'내 색':`배경에서 자동 생성 (${state.mediaKind})`;
-  $('facts').innerHTML=`<div>테마: <b>${src}</b> · ${t.mode==='dark'?'어두운':'밝은'} 모드</div>`+
-    `<div>가장 옅은 글자의 대비: <b>${c.toFixed(1)} : 1</b> ${c>=4.5?'(기준 4.5 통과)':'(기준 미달)'}</div>`+
-    (state.media?`<div>UI 면 불투명도: <b>${Math.round(al*100)}%</b> (배경 위에서도 읽히도록 자동 계산)</div><div>배경 추가 메모리 예상: <b>약 ${state.mediaMB} MB</b></div>`:'<div>배경: <b>없음</b></div>');
-}
-
-/* ---------- 배경 미디어 ---------- */
-let objURL=null;
-function setMsg(s){$('msg').textContent=s}
-function clearMedia(){
-  bgm.innerHTML='';if(objURL){URL.revokeObjectURL(objURL);objURL=null}
-  state.media=null;state.analysis=null;state.accentIndex=null;state.mediaKind='';state.mediaMB=0;
-  if(state.source==='media')state.source='builtin';
-  document.querySelectorAll('.sample').forEach(b=>b.setAttribute('aria-pressed','false'));
-  win.style.setProperty('--blur','0px');
-}
-function sampleEl(el,w,h,ctx){ // 화면 비율을 유지하며 가운데를 잘라 그림 (cover)
+const state={source:'builtin',id:'ink',seed:'#6A8CFF',mode:'auto',analysis:null,grid:null,accentIndex:null,theme:null,kind:'',mb:0,widgets:{date:true,greet:true,fav:true},alphas:[]};
+try{const s=JSON.parse(localStorage.getItem('eve-theme2')||'null');if(s){if(WP.list.some(x=>x.id===s.id))state.id=s.id;state.mode=s.mode||'auto';if(s.widgets)Object.assign(state.widgets,s.widgets)}}catch(e){}
+const GW=64;
+function gridH(){const r=win.getBoundingClientRect();return Math.max(24,Math.round(GW*r.height/r.width))}
+function sampleEl(el,w,h){
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;const ctx=cv.getContext('2d',{willReadFrequently:true});
   const iw=el.videoWidth||el.naturalWidth||el.width, ih=el.videoHeight||el.naturalHeight||el.height;
-  const s=Math.max(w/iw,h/ih), dw=iw*s, dh=ih*s;
-  ctx.drawImage(el,(w-dw)/2,(h-dh)/2,dw,dh);
+  const s=Math.max(w/iw,h/ih),dw=iw*s,dh=ih*s;ctx.drawImage(el,(w-dw)/2,(h-dh)/2,dw,dh);
   return ctx.getImageData(0,0,w,h).data;
 }
-function estimateMB(iw,ih,video){
-  const ww=Math.min(iw,1920), hh=Math.round(ih*(ww/iw));
-  return video?Math.round(ww*hh*1.5*4/1048576):Math.round(ww*hh*4/1048576);
+function setAnalysis(px,gh,frames){state.analysis=T.analyze(px,6);state.grid=T.lumaGrid(px,GW,gh,frames);state.accentIndex=null}
+function estimateMB(iw,ih,video){const ww=Math.min(iw,1920),hh=Math.round(ih*(ww/iw));return Math.max(1,Math.round(ww*hh*(video?6:4)/1048576))}
+let objURL=null;
+function clearMedia(){bgm.innerHTML='';if(objURL){URL.revokeObjectURL(objURL);objURL=null}}
+function canvasWallpaper(draw){
+  clearMedia();const r=win.getBoundingClientRect();const cw=1600,ch=Math.round(1600*r.height/r.width);
+  const c=document.createElement('canvas');c.width=cw;c.height=ch;draw(c.getContext('2d'),cw,ch);bgm.appendChild(c);
+  const gh=gridH();setAnalysis(sampleEl(c,GW,gh),gh,1);state.mb=estimateMB(cw,ch,false);
 }
-function useAnalysis(pixels,kind,mb){
-  const a=T.analyze(pixels,6);
-  if(!a){setMsg('색을 분석하지 못했습니다. 다른 파일을 선택하세요.');return}
-  state.analysis=a;state.source='media';state.accentIndex=null;state.mediaKind=kind;state.mediaMB=mb;state.media=true;
-  win.style.setProperty('--blur',$('blur').value+'px');
-  apply();setMsg(`${kind} 배경에서 색 ${a.clusters.length}개를 찾아 테마를 만들었습니다.`);
+function useBuiltin(id){state.source='builtin';state.id=id;canvasWallpaper((g,w,h)=>WP.draw(id,g,w,h));state.kind=(WP.list.find(x=>x.id===id)||{}).name;apply()}
+function useColor(hex){state.source='color';state.seed=hex;const dark=state.mode!=='light';canvasWallpaper((g,w,h)=>WP.fromColor(g,w,h,hex,dark));state.kind='내 색';apply()}
+function currentSpec(){
+  if(state.source==='color'){const l=T.toLch(T.parseHex(state.seed));return {mode:state.mode==='light'?'light':'dark',nh:l.h,nc:Math.min(l.C*.25,.03),ah:l.h,ac:Math.max(l.C,.08)}}
+  return T.specFromMedia(state.analysis,{mode:state.mode,accentIndex:state.accentIndex});
 }
+function cssVars(t){
+  const h=T.hex,r=win.style,dark=t.mode==='dark';
+  [['--bg',h(t.bg)],['--surface',h(t.surface)],['--float',h(t.float)],['--text',h(t.text)],['--text-dim',h(t.textDim)],['--text-faint',h(t.textFaint)],
+   ['--accent',h(t.accent)],['--on-accent',h(t.onAccent)],['--edge',t.edge],['--edge-strong',t.edgeStrong],['--bg-rgb',t.bg.join(',')],
+   ['--glass-edge',dark?'rgba(255,255,255,.14)':'rgba(255,255,255,.65)'],['--glass-hi',dark?'rgba(255,255,255,.08)':'rgba(255,255,255,.7)']].forEach(([k,v])=>r.setProperty(k,v));
+}
+// 유리 카드마다 바로 뒤 배경의 밝기로 불투명도 계산
+function updateGlass(){
+  if(!state.grid||!state.theme)return;
+  const wr=win.getBoundingClientRect(),t=state.theme;const al=[];
+  win.querySelectorAll('.glass').forEach(el=>{
+    const r=el.getBoundingClientRect();if(!r.width||!r.height)return;
+    let x=(r.left-wr.left)/wr.width,y=(r.top-wr.top)/wr.height,w=r.width/wr.width,h=r.height/wr.height;
+    if(x<0){w+=x;x=0}if(y<0){h+=y;y=0}w=Math.min(w,1-x);h=Math.min(h,1-y);if(w<=0.005||h<=0.005)return;
+    const worst=T.regionWorst(state.grid,{x,y,w,h},t.mode),a=T.alphaFor(t,worst,4.5,.3);
+    el.style.setProperty('--ga',a);
+    const surf=T.mix(t.bg,T.oklch(worst,0,0),a);al.push({a,c:T.contrast(t.textFaint,surf)});
+  });
+  state.alphas=al;renderFacts();
+}
+function apply(){
+  state.theme=T.generate(currentSpec());cssVars(state.theme);
+  requestAnimationFrame(updateGlass);renderDrawer();
+  try{localStorage.setItem('eve-theme2',JSON.stringify({id:state.id,mode:state.mode,widgets:state.widgets}))}catch(e){}
+}
+const thumbs={};
+WP.list.forEach(x=>{const c=document.createElement('canvas');c.width=192;c.height=120;WP.draw(x.id,c.getContext('2d'),192,120);thumbs[x.id]=c.toDataURL('image/jpeg',.85)});
+function renderDrawer(){
+  $('tgrid').innerHTML=WP.list.map(x=>`<button class="tcard" data-theme="${x.id}" aria-pressed="${state.source==='builtin'&&state.id===x.id}"><div class="pv" style="background-image:url(${thumbs[x.id]})"></div><span>${x.name}</span></button>`).join('');
+  document.querySelectorAll('.mseg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===state.mode)));
+  document.querySelectorAll('[data-widget]').forEach(b=>b.setAttribute('aria-pressed',String(state.widgets[b.dataset.widget])));
+  $('wDate').hidden=!state.widgets.date;$('wFav').hidden=!state.widgets.fav;$('greet').hidden=!state.widgets.greet;
+  const sw=$('swatches');
+  if(state.source!=='color'&&state.analysis){
+    $('swSec').hidden=false;
+    const spec=T.specFromMedia(state.analysis,{mode:state.mode,accentIndex:state.accentIndex});
+    sw.innerHTML=state.analysis.clusters.map((c,i)=>{const on=state.accentIndex!=null?i===state.accentIndex:Math.abs(c.h-spec.ah)<.001&&c.C>=.03;
+      return `<button class="swatch" data-sw="${i}" aria-pressed="${on}" aria-label="강조색 ${T.hex(c.rgb)}, 면적 ${Math.round(c.share*100)}%"><i style="background:${T.hex(c.rgb)}"></i>${Math.round(c.share*100)}%</button>`}).join('');
+  }else{$('swSec').hidden=true;sw.innerHTML=''}
+  renderFacts();
+}
+function renderFacts(){
+  const t=state.theme;if(!t)return;
+  const src=state.source==='builtin'?`기본 테마 · ${state.kind}`:state.source==='color'?'내 색':`내 배경 (${state.kind})`;
+  const al=state.alphas, minC=al.length?Math.min(...al.map(x=>x.c)):0, aMin=al.length?Math.min(...al.map(x=>x.a)):0, aMax=al.length?Math.max(...al.map(x=>x.a)):0;
+  $('facts').innerHTML=`<div>테마: <b>${src}</b> · ${t.mode==='dark'?'어두운':'밝은'} UI</div>`+
+    (al.length?`<div>유리 카드 불투명도: <b>${Math.round(aMin*100)}~${Math.round(aMax*100)}%</b> (카드마다 뒤 배경에 맞춰 계산)</div><div>가장 옅은 글자의 최소 대비: <b>${minC.toFixed(1)} : 1</b> ${minC>=4.5?'(기준 4.5 통과)':'(기준 미달)'}</div>`:'')+
+    `<div>배경 메모리 예상: <b>약 ${state.mb} MB</b></div>`;
+}
+
+/* ---------- 내 배경 (파일) ---------- */
+function setMsg(s){$('msg').textContent=s}
 function loadImage(src,kind){
   const img=new Image();
-  img.onload=()=>{
-    try{
-      const cv=document.createElement('canvas');cv.width=64;cv.height=40;
-      const px=sampleEl(img,64,40,cv.getContext('2d',{willReadFrequently:true}));
-      bgm.innerHTML='';img.alt='';bgm.appendChild(img);
-      useAnalysis(px,kind,estimateMB(img.naturalWidth,img.naturalHeight,false));
-    }catch(e){setMsg('이 이미지의 색을 읽지 못했습니다. 다른 파일을 선택하세요.')}
-  };
+  img.onload=()=>{try{clearMedia();objURL=src;img.alt='';bgm.appendChild(img);const gh=gridH();setAnalysis(sampleEl(img,GW,gh),gh,1);
+      state.source='media';state.kind=kind;state.mb=estimateMB(img.naturalWidth,img.naturalHeight,false);apply();setMsg(`${kind} 배경으로 테마를 만들었습니다.`)}
+    catch(e){setMsg('이 이미지의 색을 읽지 못했습니다. 다른 파일을 선택하세요.')}};
   img.onerror=()=>setMsg('이 파일을 열지 못했습니다. 이미지·GIF·영상 파일인지 확인하세요.');
   img.src=src;
 }
@@ -466,72 +500,41 @@ async function loadVideo(url){
   const probe=document.createElement('video');probe.muted=true;probe.preload='auto';probe.playsInline=true;probe.src=url;
   try{
     await new Promise((res,rej)=>{probe.onloadeddata=res;probe.onerror=rej;setTimeout(()=>rej(new Error('timeout')),8000)});
-    const cv=document.createElement('canvas');cv.width=48;cv.height=27;const ctx=cv.getContext('2d',{willReadFrequently:true});
-    const dur=isFinite(probe.duration)&&probe.duration>0?probe.duration:1, N=8, all=new Uint8ClampedArray(48*27*4*N);
-    for(let i=0;i<N;i++){await seekTo(probe,dur*(i+.5)/N);all.set(sampleEl(probe,48,27,ctx),i*48*27*4)}
-    const v=document.createElement('video');v.muted=true;v.loop=true;v.autoplay=true;v.playsInline=true;v.src=url;
-    bgm.innerHTML='';bgm.appendChild(v);v.play().catch(()=>{});
-    useAnalysis(all,'영상',estimateMB(probe.videoWidth,probe.videoHeight,true));
-  }catch(e){setMsg('이 영상을 열지 못했습니다. 다른 형식(MP4, WebM)으로 시도하세요.')}
+    const gh=gridH(),N=8,all=new Uint8ClampedArray(GW*gh*4*N),dur=isFinite(probe.duration)&&probe.duration>0?probe.duration:1;
+    for(let i=0;i<N;i++){await seekTo(probe,dur*(i+.5)/N);all.set(sampleEl(probe,GW,gh),i*GW*gh*4)}
+    clearMedia();objURL=url;
+    const v=document.createElement('video');v.muted=true;v.loop=true;v.autoplay=true;v.playsInline=true;v.src=url;bgm.appendChild(v);v.play().catch(()=>{});
+    setAnalysis(all,gh,N);state.source='media';state.kind='영상';state.mb=estimateMB(probe.videoWidth,probe.videoHeight,true);apply();setMsg('영상 배경으로 테마를 만들었습니다.');
+  }catch(e){URL.revokeObjectURL(url);setMsg('이 영상을 열지 못했습니다. MP4나 WebM 파일로 시도하세요.')}
   probe.removeAttribute('src');probe.load();
 }
 $('file').addEventListener('change',e=>{
-  const f=e.target.files&&e.target.files[0];if(!f)return;
-  clearMedia();objURL=URL.createObjectURL(f);
-  if(f.type.startsWith('video/'))loadVideo(objURL);
-  else loadImage(objURL,f.type==='image/gif'?'GIF':'이미지');
+  const f=e.target.files&&e.target.files[0];if(!f)return;const url=URL.createObjectURL(f);
+  if(f.type.startsWith('video/'))loadVideo(url);else loadImage(url,f.type==='image/gif'?'GIF':'이미지');
   e.target.value='';
 });
-// 창이 가려지면 영상 배경을 멈춤 (실제 브라우저의 정책을 흉내 냄)
 document.addEventListener('visibilitychange',()=>{const v=bgm.querySelector('video');if(v){document.hidden?v.pause():v.play().catch(()=>{})}});
-$('blur').addEventListener('input',e=>{$('blurv').textContent=e.target.value+'px';win.style.setProperty('--blur',e.target.value+'px')});
-$('clearBg').onclick=()=>{clearMedia();apply();setMsg('배경을 없앴습니다.')};
-
-// 예시 배경 (직접 그린 그림, 파일이 없어도 자동 색을 시험할 수 있게)
-function makeSample(kind){
-  const c=document.createElement('canvas');c.width=640;c.height=400;const g=c.getContext('2d');
-  if(kind==='sunset'){
-    let gr=g.createLinearGradient(0,0,0,400);gr.addColorStop(0,'#2B1E4F');gr.addColorStop(.45,'#B44D6B');gr.addColorStop(.75,'#F29B5C');gr.addColorStop(1,'#FCD38A');g.fillStyle=gr;g.fillRect(0,0,640,400);
-    g.fillStyle='#FFE3A3';g.beginPath();g.arc(420,300,46,0,7);g.fill();
-    g.fillStyle='#3A2140';g.beginPath();g.moveTo(0,340);g.quadraticCurveTo(200,290,380,340);g.quadraticCurveTo(520,380,640,330);g.lineTo(640,400);g.lineTo(0,400);g.fill();
-  }else if(kind==='forest'){
-    let gr=g.createLinearGradient(0,0,0,400);gr.addColorStop(0,'#CFE3D0');gr.addColorStop(1,'#7FA889');g.fillStyle=gr;g.fillRect(0,0,640,400);
-    for(let i=0;i<26;i++){const x=(i*53)%680-20,h=140+((i*37)%120),y=400;g.fillStyle=i%3?'#2F5D43':'#4B7A52';g.beginPath();g.moveTo(x,y);g.lineTo(x+40,y-h);g.lineTo(x+80,y);g.fill()}
-    g.fillStyle='#E9C46A';g.beginPath();g.arc(110,80,26,0,7);g.fill();
-  }else{
-    let gr=g.createLinearGradient(0,0,0,400);gr.addColorStop(0,'#050A1E');gr.addColorStop(.6,'#0B2547');gr.addColorStop(1,'#0E3B5C');g.fillStyle=gr;g.fillRect(0,0,640,400);
-    for(let i=0;i<90;i++){g.fillStyle='rgba(255,255,255,'+(.3+(i%5)/8)+')';g.fillRect((i*97)%640,(i*61)%220,2,2)}
-    g.fillStyle='#E8F1FF';g.beginPath();g.arc(500,90,30,0,7);g.fill();
-    g.fillStyle='rgba(120,220,230,.35)';for(let y=280;y<400;y+=14){g.fillRect(380+((y*7)%40),y,180-(y-280),3)}
-  }
-  return c.toDataURL('image/jpeg',.85);
-}
-const SAMPLES=[{k:'sunset',n:'노을'},{k:'forest',n:'숲'},{k:'night',n:'밤바다'}].map(s=>Object.assign(s,{url:makeSample(s.k)}));
-$('samples').innerHTML=SAMPLES.map(s=>`<button class="tcard sample" data-sample="${s.k}" aria-pressed="false"><div class="pv" style="background-image:url(${s.url})"></div><span>${s.n}</span></button>`).join('');
+$('blur').addEventListener('input',e=>{$('blurv').textContent=e.target.value+'px';win.style.setProperty('--blur',e.target.value+'px');win.style.setProperty('--bgscale',e.target.value>0?1.06:1)});
+$('seed').addEventListener('input',e=>useColor(e.target.value));
 
 /* ---------- 이벤트 ---------- */
 document.addEventListener('click',e=>{
-  const tab=e.target.closest('.tab[data-i]');
+  const tab=e.target.closest('[data-i]');
   if(tab){TABS.forEach((x,i)=>{x.on=i==tab.dataset.i;if(x.on&&x.s==='asleep'){x.s='';x.m='140 MB'}});renderTabs();showPage(false);return}
   if(e.target.closest('[data-new]')){showPage(true);return}
-  const th=e.target.closest('[data-theme]');
-  if(th){clearMedia();state.source='builtin';state.builtin=th.dataset.theme;state.mode='auto';apply();setMsg('');return}
-  const md=e.target.closest('[data-mode]');
-  if(md){state.mode=md.dataset.mode;apply();return}
-  const sp=e.target.closest('[data-sample]');
-  if(sp){clearMedia();const s=SAMPLES.find(x=>x.k===sp.dataset.sample);loadImage(s.url,'예시 이미지 · '+s.n);
-    setTimeout(()=>document.querySelectorAll('.sample').forEach(b=>b.setAttribute('aria-pressed',String(b===sp))),0);return}
-  const sw=e.target.closest('[data-sw]');
-  if(sw){state.accentIndex=+sw.dataset.sw;apply();return}
+  const ex=e.target.closest('[data-expand]');if(ex){(ex.dataset.expand==='1'?$('s-full'):$('s-mini')).click();return}
+  const th=e.target.closest('[data-theme]');if(th){useBuiltin(th.dataset.theme);setMsg('');return}
+  const md=e.target.closest('[data-mode]');if(md){state.mode=md.dataset.mode;if(state.source==='color')useColor(state.seed);else apply();return}
+  const wd=e.target.closest('[data-widget]');if(wd){state.widgets[wd.dataset.widget]=!state.widgets[wd.dataset.widget];apply();return}
+  const sw=e.target.closest('[data-sw]');if(sw){state.accentIndex=+sw.dataset.sw;apply();return}
   const o=e.target.closest('[data-open]');if(!o)return;
-  const k=o.dataset.open;
-  if(k==='palette')openPalette();else if(k==='peek')openPeek();else if(k==='mem')openMem();else if(k==='theme')openDrawer();
+  const k=o.dataset.open;if(k==='palette')openPalette();else if(k==='peek')openPeek();else if(k==='mem')openMem();else if(k==='theme')openDrawer();
 });
-$('seed').addEventListener('input',e=>{clearMedia();state.source='color';state.seed=e.target.value;apply()});
 function openDrawer(){closeOverlay();drawer.classList.add('open');drawer.setAttribute('aria-hidden','false');$('closeDrawer').focus()}
 function closeDrawer(){drawer.classList.remove('open');drawer.setAttribute('aria-hidden','true')}
 $('openTheme').onclick=()=>{drawer.classList.contains('open')?closeDrawer():openDrawer()};
 $('closeDrawer').onclick=closeDrawer;
+window.addEventListener('resize',()=>{clearTimeout(timer);timer=setTimeout(updateGlass,150)});
 
 /* ---------- 오버레이 ---------- */
 const ITEMS=[
@@ -539,8 +542,8 @@ const ITEMS=[
   {g:'탭',t:'eve / docs — GitHub',r:'업무 공간',lamp:'bg'},
   {g:'기록',t:'github.com/servo/servo',r:'3일 전'},
   {g:'명령',t:'테마 꾸미기',r:'',act:openDrawer},
+  {g:'명령',t:'사이드바 펼치기',r:'⌘\\',act:()=>$('s-full').click()},
   {g:'명령',t:'상단 탭으로 전환',r:'⌘⇧V',act:()=>$('m-top').click()},
-  {g:'명령',t:'세로 탭으로 전환',r:'⌘⇧V',act:()=>$('m-side').click()},
   {g:'명령',t:'집중 모드 켜기',r:'⌘⇧F',act:()=>$('f-on').click()},
   {g:'명령',t:'안 쓰는 탭 모두 재우기',r:'',act:sleepAll}];
 let sel=0,list=[];
@@ -563,17 +566,16 @@ function openPalette(){
 }
 function run(i){const x=list[i];closeOverlay();if(x&&x.act)x.act()}
 function openPeek(){
-  scrim.innerHTML=`<div class="peek" role="dialog" aria-label="링크 미리보기"><div class="acts"><button id="pk-tab">탭으로 열기</button><button id="pk-tile">옆에 타일로 열기</button><button id="pk-x">닫기</button></div><h2 style="margin:0 0 6px;font-size:22px">WebView 생성 API</h2><div style="color:#5A5E72;font-size:12px;margin-bottom:14px">book.servo.org · 미리보기</div><p style="max-width:60ch;color:#34384A">새 탭을 만들지 않고 링크 내용을 확인합니다. Esc를 누르거나 바깥을 클릭하면 닫힙니다.</p><div class="bar" style="width:86%"></div><div class="bar" style="width:78%"></div></div>`;
+  scrim.innerHTML=`<div class="peek" role="dialog" aria-label="링크 미리보기"><div class="acts"><button id="pk-tab">탭으로 열기</button><button id="pk-tile">옆에 타일로 열기</button><button id="pk-x">닫기</button></div><h2 style="margin:0 0 8px;font-size:22px">WebView 생성 API</h2><div style="color:#5A5E72;font-size:12px;margin-bottom:16px">book.servo.org · 미리보기</div><p style="max-width:60ch;color:#34384A">새 탭을 만들지 않고 링크 내용을 확인합니다. Esc를 누르거나 바깥을 클릭하면 닫힙니다.</p><div class="bar" style="width:86%"></div><div class="bar" style="width:78%"></div></div>`;
   scrim.hidden=false;
   $('pk-x').onclick=closeOverlay;
-  $('pk-tab').onclick=()=>{TABS.forEach(x=>{x.on=false});TABS.splice(1,0,{t:'WebView 생성 API',s:'',m:'64 MB',on:true});renderTabs();closeOverlay()};
+  $('pk-tab').onclick=()=>{TABS.forEach(x=>{x.on=false});TABS.splice(1,0,{t:'WebView 생성 API',l:'W',s:'',m:'64 MB',on:true});renderTabs();closeOverlay()};
   $('pk-tile').onclick=()=>{closeOverlay();$('t-on').click()};
 }
 function sleepAll(){TABS.forEach(x=>{if(!x.on){x.s='asleep';x.m='0 MB'}});renderTabs()}
 function openMem(){
   const rows=TABS.map(x=>`<div class="mrow"><span class="lamp ${x.s}"></span>${x.t}<span class="r">${x.m}</span></div>`).join('');
-  const bg=state.media?`<div class="mrow"><span class="dot"></span>배경 (${state.mediaKind})<span class="r">${state.mediaMB} MB</span></div>`:'';
-  scrim.innerHTML=`<div class="memp" role="dialog" aria-label="메모리 사용량"><h3>메모리 사용량</h3>${rows}${bg}<div class="mrow"><span class="dot"></span>확장 호스트 (확장 2개)<span class="r">24 MB</span></div><div class="mrow"><span class="dot"></span>AI (사용 안 함)<span class="r">0 MB</span></div><button class="wbtn primary" id="sleepAll" style="width:100%;margin-top:12px">안 쓰는 탭 지금 재우기</button></div>`;
+  scrim.innerHTML=`<div class="memp" role="dialog" aria-label="메모리 사용량"><h3>메모리 사용량</h3>${rows}<div class="mrow"><span class="dot"></span>배경 (${state.kind})<span class="r">${state.mb} MB</span></div><div class="mrow"><span class="dot"></span>확장 호스트 (확장 2개)<span class="r">24 MB</span></div><div class="mrow"><span class="dot"></span>AI (사용 안 함)<span class="r">0 MB</span></div><button class="wbtn primary" id="sleepAll" style="width:100%;margin-top:12px">안 쓰는 탭 지금 재우기</button></div>`;
   scrim.hidden=false;
   $('sleepAll').onclick=()=>{sleepAll();closeOverlay()};
 }
@@ -584,7 +586,6 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='Escape'){if(!scrim.hidden)closeOverlay();else if(drawer.classList.contains('open'))closeDrawer()}});
 
 /* ---------- 시작 ---------- */
-try{const s=JSON.parse(localStorage.getItem('eve-theme')||'null');if(s&&BUILTIN.some(b=>b.id===s.builtin)){state.builtin=s.builtin;state.mode=s.mode||'auto'}}catch(e){}
-apply();
+useBuiltin(state.id);
 })();
 </script>
