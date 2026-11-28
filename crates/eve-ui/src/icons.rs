@@ -15,6 +15,12 @@ pub enum Icon {
     Collapse,
     LayoutTop,
     LayoutSide,
+    /// 집중 모드: 네 모서리 괄호
+    Focus,
+    /// 테마: 반쯤 채운 원
+    Theme,
+    /// 공간: 겹친 두 카드
+    Spaces,
 }
 
 /// 24×24 좌표를 `rect` 안으로 옮긴다.
@@ -84,6 +90,37 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 egui::StrokeKind::Middle,
             );
             poly(p, rect, &[(9.0, 5.0), (9.0, 19.0)], stroke);
+        }
+        Icon::Focus => {
+            for (a, b, c) in [
+                ((4.0, 9.0), (4.0, 4.0), (9.0, 4.0)),
+                ((15.0, 4.0), (20.0, 4.0), (20.0, 9.0)),
+                ((20.0, 15.0), (20.0, 20.0), (15.0, 20.0)),
+                ((9.0, 20.0), (4.0, 20.0), (4.0, 15.0)),
+            ] {
+                poly(p, rect, &[a, b, c], stroke);
+            }
+        }
+        Icon::Theme => {
+            let c = map(rect, 12.0, 12.0);
+            let r = 8.0 * s;
+            p.circle_stroke(c, r, stroke);
+            let half: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let a = (-90.0 + i as f32 * 180.0 / 16.0_f32).to_radians();
+                    pos2(c.x + r * a.cos(), c.y + r * a.sin())
+                })
+                .collect();
+            p.add(Shape::convex_polygon(half, color, Stroke::NONE));
+        }
+        Icon::Spaces => {
+            p.rect_stroke(
+                Rect::from_min_max(map(rect, 8.0, 4.0), map(rect, 20.0, 15.0)),
+                2.5 * s,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            poly(p, rect, &[(16.0, 18.0), (16.0, 20.0), (4.0, 20.0), (4.0, 9.0), (6.0, 9.0)], stroke);
         }
     }
 }

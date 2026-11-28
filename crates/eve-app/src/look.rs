@@ -1,0 +1,53 @@
+//! 공간의 모양: 배경 그림 → 텍스처, 그림에 맞춘 색 (`docs/design.md` 8·9장)
+
+use std::time::Instant;
+
+use eve_theme::{ModeChoice, analyze, builtin, generate, spec_from_media};
+use eve_ui::wallpaper::{self, Image};
+use eve_ui::{Backdrop, Palette};
+
+/// 기본 배경을 그릴 크기. 화면을 꽉 채우게 늘려 그리므로 비율만 맞으면 된다
+const WALL: (u32, u32) = (1920, 1200);
+/// 사용자 그림은 이 폭보다 크면 줄인다 (GPU 메모리 절약)
+const MAX_W: u32 = 2560;
+
+/// `theme`이 "file"이면 `file`을 읽어 색을 뽑고, 아니면 기본 테마 그림을 그린다
+pub fn build(ctx: &egui::Context, theme: &str, file: Option<&str>) -> Result<(Palette, Backdrop), String> {
+    let t0 = Instant::now();
+    let (img, theme) = match (theme, file) {
+        ("file", Some(path)) => {
+            let img = load_image(path)?;
+            let a = analyze(&img.rgba, 6).ok_or("그림에서 색을 찾지 못했습니다")?;
+            (img, generate(&spec_from_media(&a, ModeChoice::FollowBackground, None)))
+        }
+        (name, _) => {
+            let name = if builtin(name).is_some() { name } else { "ink" };
+            let spec = builtin(name).expect("기본 테마");
+            (wallpaper::render(name, WALL.0, WALL.1), generate(&spec))
+        }
+    };
+    let palette = Palette::from_theme(&theme);
+    let bd = Backdrop::new(ctx, &img, theme);
+    eprintln!("배경 준비: {:?} ({}×{})", t0.elapsed(), img.width, img.height);
+    Ok((palette, bd))
+}
+
+fn load_image(path: &str) -> Result<Image, String> {
+    let img = image::open(path).map_err(|e| format!("그림을 열 수 없습니다 ({path}): {e}"))?;
+    let img = if img.width() > MAX_W { img.thumbnail(MAX_W, u32::MAX) } else { img };
+    let rgba = img.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return Err("빈 그림입니다".into());
+    }
+    // 투명한 부분은 검정 위에 얹는다 (배경은 불투명해야 한다)
+    let mut px = rgba.into_raw();
+    for p in px.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        for c in &mut p[..3] {
+            *c = (*c as u32 * a / 255) as u8;
+        }
+        p[3] = 255;
+    }
+    Ok(Image { width, height, rgba: px })
+}

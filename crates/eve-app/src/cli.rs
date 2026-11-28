@@ -11,13 +11,22 @@ pub const USAGE: &str = "사용법:
   --size <가로>x<세로>    렌더링 크기 (기본 1280x800)
   --timeout <초>          페이지를 기다리는 최대 시간 (기본 30)
   --single-process        웹 콘텐츠를 별도 프로세스 없이 실행
-  --lean                  스레드와 메모리 캐시를 줄인 절약 모드";
+  --lean                  스레드와 메모리 캐시를 줄인 절약 모드
+  --profile <폴더>        설정·세션·기록을 저장할 폴더 (기본: OS 설정 폴더)";
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
-    Window { url: String },
-    Screenshot { url: String, out: PathBuf },
-    Measure { url: String },
+    /// 주소가 없으면 지난 세션을 이어서 연다
+    Window {
+        url: Option<String>,
+    },
+    Screenshot {
+        url: String,
+        out: PathBuf,
+    },
+    Measure {
+        url: String,
+    },
     Help,
 }
 
@@ -28,6 +37,7 @@ pub struct Args {
     pub timeout_secs: u64,
     pub single_process: bool,
     pub lean: bool,
+    pub profile: Option<PathBuf>,
 }
 
 pub const DEFAULT_URL: &str = "https://servo.org";
@@ -37,6 +47,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let (mut screenshot, mut measure, mut help) = (None, false, false);
     let (mut size, mut timeout_secs, mut single_process, mut lean) = ((1280, 800), 30, false, false);
     let mut url = None;
+    let mut profile = None;
     while let Some(a) = it.next() {
         match a.as_str() {
             "-h" | "--help" => help = true,
@@ -46,6 +57,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--measure" => measure = true,
             "--single-process" => single_process = true,
             "--lean" => lean = true,
+            "--profile" => profile = Some(PathBuf::from(it.next().ok_or("--profile 뒤에 폴더가 필요합니다")?)),
             "--size" => {
                 let v = it.next().ok_or("--size 뒤에 1280x800 같은 크기가 필요합니다")?;
                 let (w, h) = v.split_once('x').ok_or(format!("크기 형식이 잘못됐습니다: {v}"))?;
@@ -73,9 +85,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     } else if measure {
         Command::Measure { url: url.ok_or("--measure에는 주소가 필요합니다")? }
     } else {
-        Command::Window { url: url.unwrap_or_else(|| DEFAULT_URL.to_string()) }
+        Command::Window { url }
     };
-    Ok(Args { command, size, timeout_secs, single_process, lean })
+    Ok(Args { command, size, timeout_secs, single_process, lean, profile })
 }
 
 #[cfg(test)]
@@ -88,8 +100,9 @@ mod tests {
 
     #[test]
     fn window_is_default() {
-        assert_eq!(p("").unwrap().command, Command::Window { url: DEFAULT_URL.into() });
-        assert_eq!(p("example.com").unwrap().command, Command::Window { url: "https://example.com".into() });
+        assert_eq!(p("").unwrap().command, Command::Window { url: None });
+        assert_eq!(p("example.com").unwrap().command, Command::Window { url: Some("https://example.com".into()) });
+        assert_eq!(p("--profile /tmp/x").unwrap().profile, Some(PathBuf::from("/tmp/x")));
     }
 
     #[test]

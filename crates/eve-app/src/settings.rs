@@ -1,0 +1,220 @@
+//! 설정과 세션 저장: 사람이 읽을 수 있는 `키=값` 텍스트 파일.
+//!
+//! - `settings.txt`: 탭 위치, 사이드바, 집중 모드, 유리 효과, 공간(이름·테마·열린 탭)
+//! - `history.tsv`: 방문 기록 (최근 것이 위, 300개까지)
+//!
+//! 위치: Windows `%APPDATA%\Eve`, macOS `~/Library/Application Support/Eve`, 그 밖 `~/.config/eve`.
+//! `--profile <폴더>`로 바꿀 수 있다. 쓸 때는 임시 파일에 쓴 뒤 이름을 바꿔, 도중에 꺼져도 파일이 깨지지 않는다.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use eve_ui::{HistoryView, TabLayout};
+
+pub const HISTORY_MAX: usize = 300;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpaceCfg {
+    pub name: String,
+    /// 기본 테마 이름, 그림 파일이면 "file"
+    pub theme: String,
+    pub file: Option<String>,
+    pub tabs: Vec<String>,
+    pub active: usize,
+}
+
+impl SpaceCfg {
+    pub fn new(name: &str, theme: &str) -> Self {
+        SpaceCfg { name: name.into(), theme: theme.into(), file: None, tabs: Vec::new(), active: 0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub layout: TabLayout,
+    pub sidebar: bool,
+    pub focus: bool,
+    pub glass: bool,
+    pub spaces: Vec<SpaceCfg>,
+    pub active_space: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            layout: TabLayout::Vertical,
+            sidebar: false,
+            focus: false,
+            glass: true,
+            spaces: vec![SpaceCfg::new("개인", "ink")],
+            active_space: 0,
+        }
+    }
+}
+
+fn flag(v: &str) -> bool {
+    matches!(v.trim(), "true" | "1" | "yes" | "on")
+}
+
+impl Settings {
+    /// 모르는 키와 잘못된 값은 건너뛴다 (예전·새 버전 파일도 읽히게)
+    pub fn parse(text: &str) -> Settings {
+        let mut s = Settings { spaces: Vec::new(), ..Settings::default() };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line == "[space]" {
+                s.spaces.push(SpaceCfg::new("공간", "ink"));
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let (k, v) = (k.trim(), v.trim());
+            match (s.spaces.last_mut(), k) {
+                (Some(sp), "name") if !v.is_empty() => sp.name = v.to_string(),
+                (Some(sp), "theme") if !v.is_empty() => sp.theme = v.to_string(),
+                (Some(sp), "file") => sp.file = (!v.is_empty()).then(|| v.to_string()),
+                (Some(sp), "tab") if !v.is_empty() => sp.tabs.push(v.to_string()),
+                (Some(sp), "active") => sp.active = v.parse().unwrap_or(0),
+                (None, "layout") => s.layout = if v == "top" { TabLayout::Top } else { TabLayout::Vertical },
+                (None, "sidebar") => s.sidebar = flag(v),
+                (None, "focus") => s.focus = flag(v),
+                (None, "glass") => s.glass = flag(v),
+                (None, "active_space") => s.active_space = v.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        if s.spaces.is_empty() {
+            s.spaces = Settings::default().spaces;
+        }
+        for sp in &mut s.spaces {
+            if sp.theme == "file" && sp.file.is_none() {
+                sp.theme = "ink".into();
+            }
+            sp.active = sp.active.min(sp.tabs.len().saturating_sub(1));
+        }
+        s.active_space = s.active_space.min(s.spaces.len() - 1);
+        s
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut o = String::from("# Eve 설정. 직접 고쳐도 됩니다 (브라우저를 끈 상태에서).\n");
+        let b = |v: bool| if v { "true" } else { "false" };
+        o += &format!("layout={}\n", if self.layout == TabLayout::Top { "top" } else { "vertical" });
+        o += &format!("sidebar={}\nfocus={}\nglass={}\n", b(self.sidebar), b(self.focus), b(self.glass));
+        o += &format!("active_space={}\n", self.active_space);
+        for sp in &self.spaces {
+            // 줄바꿈이 들어가면 파일 구조가 깨지므로 지운다
+            let clean = |v: &str| v.replace(['\n', '\r'], " ");
+            o += &format!("\n[space]\nname={}\ntheme={}\n", clean(&sp.name), clean(&sp.theme));
+            if let Some(f) = &sp.file {
+                o += &format!("file={}\n", clean(f));
+            }
+            o += &format!("active={}\n", sp.active);
+            for t in &sp.tabs {
+                o += &format!("tab={}\n", clean(t));
+            }
+        }
+        o
+    }
+}
+
+pub fn parse_history(text: &str) -> Vec<HistoryView> {
+    text.lines()
+        .filter_map(|l| {
+            let (url, title) = l.split_once('\t').unwrap_or((l, ""));
+            (!url.trim().is_empty()).then(|| HistoryView { url: url.trim().into(), title: title.trim().into() })
+        })
+        .take(HISTORY_MAX)
+        .collect()
+}
+
+pub fn history_text(h: &[HistoryView]) -> String {
+    h.iter()
+        .take(HISTORY_MAX)
+        .map(|v| format!("{}\t{}\n", v.url.replace(['\t', '\n'], " "), v.title.replace(['\t', '\n'], " ")))
+        .collect()
+}
+
+/// 방문 기록에 넣는다: 같은 주소는 맨 위로 옮긴다
+pub fn remember(h: &mut Vec<HistoryView>, url: &str, title: &str) {
+    if url.is_empty() || url == "about:blank" {
+        return;
+    }
+    h.retain(|v| v.url != url);
+    h.insert(0, HistoryView { url: url.into(), title: title.into() });
+    h.truncate(HISTORY_MAX);
+}
+
+/// 설정 폴더
+pub fn default_dir() -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(target_os = "windows") {
+        env("APPDATA").map(|d| d.join("Eve"))
+    } else if cfg!(target_os = "macos") {
+        env("HOME").map(|d| d.join("Library/Application Support/Eve"))
+    } else {
+        env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|h| h.join(".config"))).map(|d| d.join("eve"))
+    }
+}
+
+pub fn read(dir: &Path, name: &str) -> Option<String> {
+    fs::read_to_string(dir.join(name)).ok()
+}
+
+pub fn write(dir: &Path, name: &str, text: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("{name}.tmp"));
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, dir.join(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip() {
+        let mut s = Settings { layout: TabLayout::Top, glass: false, active_space: 1, ..Settings::default() };
+        let mut work = SpaceCfg::new("업무", "file");
+        work.file = Some("C:\\사진\\산.jpg".into());
+        work.tabs = vec!["https://github.com/".into(), "https://servo.org/".into()];
+        work.active = 1;
+        s.spaces.push(work);
+        assert_eq!(Settings::parse(&s.to_text()), s);
+    }
+
+    #[test]
+    fn tolerates_bad_files() {
+        let s = Settings::parse("garbage\nlayout=sideways\nactive_space=9\n[space]\ntheme=file\nactive=5\nfuture=1\n");
+        assert_eq!(s.layout, TabLayout::Vertical);
+        assert_eq!(s.spaces.len(), 1);
+        assert_eq!(s.active_space, 0);
+        assert_eq!(s.spaces[0].theme, "ink", "파일 없는 file 테마는 기본으로");
+        assert_eq!(s.spaces[0].active, 0);
+        assert_eq!(Settings::parse(""), Settings::default());
+    }
+
+    #[test]
+    fn history_moves_repeats_to_top() {
+        let mut h = parse_history("https://a.test/\tA\nhttps://b.test/\tB\n\n");
+        assert_eq!(h.len(), 2);
+        remember(&mut h, "https://b.test/", "B2");
+        remember(&mut h, "about:blank", "");
+        assert_eq!(h[0].title, "B2");
+        assert_eq!(h.len(), 2);
+        assert_eq!(parse_history(&history_text(&h))[1].url, "https://a.test/");
+    }
+
+    #[test]
+    fn writes_atomically() {
+        let dir = std::env::temp_dir().join(format!("eve-settings-test-{}", std::process::id()));
+        write(&dir, "settings.txt", "a=1\n").unwrap();
+        write(&dir, "settings.txt", "a=2\n").unwrap();
+        assert_eq!(read(&dir, "settings.txt").unwrap(), "a=2\n");
+        assert!(!dir.join("settings.txt.tmp").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+}

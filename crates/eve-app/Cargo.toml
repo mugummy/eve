@@ -22,3 +22,4 @@ egui-winit = { workspace = true }
 winit = { workspace = true }
 euclid = { workspace = true }
 url = { workspace = true }
+image = { workspace = true }

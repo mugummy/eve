@@ -10,6 +10,8 @@
 
 mod cli;
 mod keyutils;
+mod look;
+mod settings;
 mod window;
 
 use std::process::ExitCode;
@@ -49,7 +51,7 @@ fn main() -> ExitCode {
             println!("{}", cli::USAGE);
             ExitCode::SUCCESS
         }
-        cli::Command::Window { url } => match window::run(url, options) {
+        cli::Command::Window { url } => match window::run(url, args.profile.clone(), options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("창을 열지 못했습니다: {e}");

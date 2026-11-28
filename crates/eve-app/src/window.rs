@@ -7,6 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use egui_glow::{CallbackFn, EguiGlow};
 use euclid::{Point2D, Rect as ERect, Scale, Size2D};
 use eve_engine::servo_backend::{self, servo};
 use eve_engine::{EngineOptions, resolve_input};
-use eve_ui::{Action, ChromeState, Frame, Lamp, Palette, TabView, WindowAction};
+use eve_ui::{Action, Backdrop, ChromeState, Command, Frame, HistoryView, Lamp, Palette, TabView, WindowAction};
 use servo::{
     CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DevicePoint, EventLoopWaker, ImeEvent,
     InputEvent, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
@@ -31,26 +32,29 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::keyutils::keyboard_event_from_winit;
+use crate::settings::{self, Settings, SpaceCfg};
+use crate::{cli, look};
 
-pub fn run(url: String, options: EngineOptions) -> Result<(), Box<dyn Error>> {
+pub fn run(url: Option<String>, profile: Option<PathBuf>, options: EngineOptions) -> Result<(), Box<dyn Error>> {
     servo_backend::install_crypto_provider();
-    let url = Url::parse(&url)?;
+    let url = url.map(|u| Url::parse(&u)).transpose()?;
     let event_loop = EventLoop::with_user_event().build()?;
-    let mut app = App::Starting { waker: Waker(event_loop.create_proxy()), url, options };
+    let dir = profile.or_else(settings::default_dir);
+    let mut app = App::Starting { waker: Waker(event_loop.create_proxy()), url, dir, options };
     event_loop.run_app(&mut app)?;
     Ok(())
 }
 
 enum App {
-    Starting { waker: Waker, url: Url, options: EngineOptions },
+    Starting { waker: Waker, url: Option<Url>, dir: Option<PathBuf>, options: EngineOptions },
     Running(Box<Browser>),
     Done,
 }
 
 impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let App::Starting { waker, url, options } = self else { return };
-        match Browser::new(event_loop, waker.clone(), url.clone(), options) {
+        let App::Starting { waker, url, dir, options } = self else { return };
+        match Browser::new(event_loop, waker.clone(), url.clone(), dir.clone(), options) {
             Ok(b) => *self = App::Running(Box::new(b)),
             Err(e) => {
                 eprintln!("창을 준비하지 못했습니다: {e}");
@@ -69,6 +73,7 @@ impl ApplicationHandler<Wake> for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let App::Running(b) = self else { return };
         if b.on_window_event(event) == Flow::Exit {
+            b.save();
             *self = App::Done;
             event_loop.exit();
         }
@@ -87,6 +92,8 @@ struct Delegate {
     offscreen: Rc<OffscreenRenderingContext>,
     created: RefCell<Vec<WebView>>,
     closed: RefCell<Vec<WebViewId>>,
+    /// 다 불러온 페이지 (주소, 제목) → 방문 기록
+    visited: RefCell<Vec<(String, String)>>,
     cursor: Cell<Cursor>,
 }
 
@@ -100,7 +107,12 @@ impl WebViewDelegate for Delegate {
     fn notify_url_changed(&self, _: WebView, _: Url) {
         self.window.request_redraw();
     }
-    fn notify_load_status_changed(&self, _: WebView, _: LoadStatus) {
+    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+        if status == LoadStatus::Complete
+            && let Some(url) = webview.url()
+        {
+            self.visited.borrow_mut().push((url.to_string(), webview.page_title().unwrap_or_default()));
+        }
         self.window.request_redraw();
     }
     fn notify_history_changed(&self, _: WebView, _: Vec<Url>, _: usize) {
@@ -122,6 +134,17 @@ impl WebViewDelegate for Delegate {
     }
 }
 
+/// 공간: 탭 묶음과 그 모양. 쿠키·로그인 분리는 엔진 지원이 필요해 아직이다 (`docs/phase2.md`)
+struct Space {
+    name: String,
+    theme: String,
+    file: Option<String>,
+    tabs: Vec<WebView>,
+    active: usize,
+    /// 아직 열지 않은 저장된 탭 (처음 들어갈 때 연다: 안 쓰는 공간은 메모리를 쓰지 않는다)
+    pending: Vec<Url>,
+}
+
 struct Browser {
     window: Rc<Window>,
     window_ctx: Rc<WindowRenderingContext>,
@@ -131,10 +154,23 @@ struct Browser {
     palette: Palette,
     chrome: ChromeState,
     delegate: Rc<Delegate>,
+    /// 지금 공간의 탭. 다른 공간의 탭은 `spaces[i].tabs`에 숨겨 둔다
     tabs: Vec<WebView>,
     active: usize,
+    spaces: Vec<Space>,
+    cur_space: usize,
+    backdrop: Option<Backdrop>,
+    /// 지금 배경을 만든 재료 (같으면 다시 만들지 않는다)
+    look_key: String,
+    history: Vec<HistoryView>,
+    dir: Option<PathBuf>,
+    /// 마지막으로 저장한 설정 (바뀌었을 때만 쓴다)
+    saved: String,
+    history_dirty: bool,
     /// 웹 페이지 영역 (논리 픽셀)
     content: egui::Rect,
+    /// 페이지 위에 떠 있는 UI
+    covers: Vec<egui::Rect>,
     cursor_pos: PhysicalPosition<f64>,
     modifiers: ModifiersState,
     resize_dir: Option<ResizeDirection>,
@@ -146,7 +182,8 @@ impl Browser {
     fn new(
         event_loop: &ActiveEventLoop,
         waker: Waker,
-        url: Url,
+        url: Option<Url>,
+        dir: Option<PathBuf>,
         options: &EngineOptions,
     ) -> Result<Self, Box<dyn Error>> {
         let attrs = Window::default_attributes()
@@ -178,8 +215,36 @@ impl Browser {
             offscreen: offscreen.clone(),
             created: RefCell::default(),
             closed: RefCell::default(),
+            visited: RefCell::default(),
             cursor: Cell::new(Cursor::Default),
         });
+        let cfg = dir
+            .as_deref()
+            .and_then(|d| settings::read(d, "settings.txt"))
+            .map(|t| Settings::parse(&t))
+            .unwrap_or_default();
+        let history = dir
+            .as_deref()
+            .and_then(|d| settings::read(d, "history.tsv"))
+            .map(|t| settings::parse_history(&t))
+            .unwrap_or_default();
+        let mut chrome = ChromeState::default();
+        chrome.layout = cfg.layout;
+        chrome.sidebar_expanded = cfg.sidebar;
+        chrome.focus = cfg.focus;
+        chrome.glass = cfg.glass;
+        let spaces = cfg
+            .spaces
+            .iter()
+            .map(|sp| Space {
+                name: sp.name.clone(),
+                theme: sp.theme.clone(),
+                file: sp.file.clone(),
+                tabs: Vec::new(),
+                active: sp.active,
+                pending: sp.tabs.iter().filter_map(|t| Url::parse(t).ok()).collect(),
+            })
+            .collect();
         let mut b = Browser {
             window,
             window_ctx,
@@ -187,18 +252,35 @@ impl Browser {
             servo,
             egui,
             palette,
-            chrome: ChromeState::default(),
+            chrome,
             delegate,
             tabs: Vec::new(),
             active: 0,
+            spaces,
+            cur_space: usize::MAX,
+            backdrop: None,
+            look_key: String::new(),
+            history_dirty: false,
+            history,
+            dir,
+            saved: String::new(),
             content: egui::Rect::NOTHING,
+            covers: Vec::new(),
             cursor_pos: PhysicalPosition::new(0.0, 0.0),
             modifiers: ModifiersState::empty(),
             resize_dir: None,
             ime_for_page: true,
             title: String::new(),
         };
-        b.new_tab(url);
+        b.enter_space(cfg.active_space);
+        if let Some(url) = url {
+            b.new_tab(url);
+        } else if b.tabs.iter().all(|w| w.url().is_none_or(|u| u.as_str() == "about:blank")) && b.tabs.len() <= 1 {
+            b.tabs.clear();
+            b.chrome.close_address();
+            b.new_tab(Url::parse(cli::DEFAULT_URL).expect("고정 주소"));
+        }
+        b.saved = b.settings().to_text();
         Ok(b)
     }
 
@@ -206,14 +288,161 @@ impl Browser {
         self.window.scale_factor() as f32
     }
 
-    fn new_tab(&mut self, url: Url) {
+    fn build_webview(&self, url: Url) -> WebView {
         let webview = WebViewBuilder::new(&self.servo, self.offscreen.clone() as Rc<dyn RenderingContext>)
             .url(url)
             .hidpi_scale_factor(Scale::new(self.scale()))
             .delegate(self.delegate.clone())
             .build();
+        webview.hide();
+        webview
+    }
+
+    fn new_tab(&mut self, url: Url) {
+        let webview = self.build_webview(url);
         self.tabs.push(webview);
         self.activate(self.tabs.len() - 1);
+    }
+
+    /// 공간 `i`로 들어간다. 지금 탭은 먼저 `spaces[cur_space]`에 넣어 두어야 한다 (`switch_space`가 한다)
+    fn enter_space(&mut self, i: usize) {
+        let i = i.min(self.spaces.len() - 1);
+        self.cur_space = i;
+        let pending = std::mem::take(&mut self.spaces[i].pending);
+        let mut tabs = std::mem::take(&mut self.spaces[i].tabs);
+        for url in pending {
+            tabs.push(self.build_webview(url));
+        }
+        self.tabs = tabs;
+        let want = self.spaces[i].active.min(self.tabs.len().saturating_sub(1));
+        if self.tabs.is_empty() {
+            self.active = 0;
+            self.new_tab(Url::parse("about:blank").expect("고정 주소"));
+            self.open_address();
+        } else {
+            self.active = usize::MAX;
+            self.activate(want);
+        }
+        self.refresh_look();
+    }
+
+    fn switch_space(&mut self, i: usize) {
+        if i == self.cur_space || i >= self.spaces.len() {
+            return;
+        }
+        if let Some(w) = self.tabs.get(self.active) {
+            w.set_focused(false);
+            w.hide();
+        }
+        let cur = &mut self.spaces[self.cur_space];
+        cur.tabs = std::mem::take(&mut self.tabs);
+        cur.active = self.active;
+        self.enter_space(i);
+    }
+
+    fn new_space(&mut self) {
+        let n = self.spaces.len() + 1;
+        // 다음 기본 테마로 (공간마다 다른 색이면 지금 어느 공간인지 바로 보인다)
+        let used: Vec<&str> = self.spaces.iter().map(|s| s.theme.as_str()).collect();
+        let theme = eve_ui::wallpaper::BUILTIN.iter().map(|(id, _)| *id).find(|id| !used.contains(id)).unwrap_or("ink");
+        self.spaces.push(Space {
+            name: format!("공간 {n}"),
+            theme: theme.into(),
+            file: None,
+            tabs: Vec::new(),
+            active: 0,
+            pending: Vec::new(),
+        });
+        self.switch_space(self.spaces.len() - 1);
+    }
+
+    fn close_space(&mut self) {
+        if self.spaces.len() < 2 {
+            return;
+        }
+        self.tabs.clear();
+        self.spaces.remove(self.cur_space);
+        let next = self.cur_space.saturating_sub(1);
+        self.enter_space(next);
+    }
+
+    /// 지금 공간의 배경과 색을 맞춘다 (바뀐 경우만)
+    fn refresh_look(&mut self) {
+        let sp = &self.spaces[self.cur_space];
+        let key = format!("{}|{}", sp.theme, sp.file.clone().unwrap_or_default());
+        if key == self.look_key {
+            return;
+        }
+        match look::build(&self.egui.egui_ctx, &sp.theme, sp.file.as_deref()) {
+            Ok((pal, bd)) => {
+                self.palette = pal;
+                pal.apply(&self.egui.egui_ctx);
+                self.backdrop = Some(bd);
+                self.look_key = key;
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                // 그림을 못 열면 기본 테마로 되돌린다
+                let sp = &mut self.spaces[self.cur_space];
+                if sp.theme == "file" {
+                    sp.theme = "ink".into();
+                    sp.file = None;
+                    self.refresh_look();
+                }
+            }
+        }
+        self.window.request_redraw();
+    }
+
+    fn settings(&self) -> Settings {
+        let spaces = self
+            .spaces
+            .iter()
+            .enumerate()
+            .map(|(i, sp)| {
+                let (tabs, active): (Vec<String>, usize) = if i == self.cur_space {
+                    (self.tabs.iter().filter_map(|w| w.url()).map(|u| u.to_string()).collect(), self.active)
+                } else if !sp.pending.is_empty() {
+                    (sp.pending.iter().map(|u| u.to_string()).collect(), sp.active)
+                } else {
+                    (sp.tabs.iter().filter_map(|w| w.url()).map(|u| u.to_string()).collect(), sp.active)
+                };
+                let tabs: Vec<String> = tabs.into_iter().filter(|u| u != "about:blank").collect();
+                SpaceCfg {
+                    name: sp.name.clone(),
+                    theme: sp.theme.clone(),
+                    file: sp.file.clone(),
+                    active: active.min(tabs.len().saturating_sub(1)),
+                    tabs,
+                }
+            })
+            .collect();
+        Settings {
+            layout: self.chrome.layout,
+            sidebar: self.chrome.sidebar_expanded,
+            focus: self.chrome.focus,
+            glass: self.chrome.glass,
+            spaces,
+            active_space: self.cur_space,
+        }
+    }
+
+    /// 바뀐 것만 저장한다
+    fn save(&mut self) {
+        let Some(dir) = self.dir.clone() else { return };
+        let text = self.settings().to_text();
+        if text != self.saved {
+            match settings::write(&dir, "settings.txt", &text) {
+                Ok(()) => self.saved = text,
+                Err(e) => eprintln!("설정을 저장하지 못했습니다 ({}): {e}", dir.display()),
+            }
+        }
+        if self.history_dirty {
+            if let Err(e) = settings::write(&dir, "history.tsv", &settings::history_text(&self.history)) {
+                eprintln!("기록을 저장하지 못했습니다: {e}");
+            }
+            self.history_dirty = false;
+        }
     }
 
     /// 탭을 바꾼다. 안 보이는 탭은 숨겨서 Servo가 그리기와 타이머를 줄이게 한다.
@@ -238,7 +467,14 @@ impl Browser {
         }
         self.tabs.remove(index);
         if self.tabs.is_empty() {
-            return Flow::Exit;
+            if self.spaces.len() == 1 {
+                return Flow::Exit;
+            }
+            // 공간이 여럿이면 창을 닫지 않고 빈 탭을 연다
+            self.active = 0;
+            self.new_tab(Url::parse("about:blank").expect("고정 주소"));
+            self.open_address();
+            return Flow::Continue;
         }
         let next = if index < self.active || self.active >= self.tabs.len() {
             self.active.saturating_sub(1)
@@ -261,7 +497,8 @@ impl Browser {
 
     fn in_content(&self, p: PhysicalPosition<f64>) -> bool {
         let s = self.scale();
-        !self.chrome.address_open() && self.content.contains(egui::pos2(p.x as f32 / s, p.y as f32 / s))
+        let p = egui::pos2(p.x as f32 / s, p.y as f32 / s);
+        !self.chrome.address_open() && self.content.contains(p) && !self.covers.iter().any(|c| c.contains(p))
     }
 
     fn to_page_point(&self, p: PhysicalPosition<f64>) -> DevicePoint {
@@ -395,6 +632,13 @@ impl Browser {
             }
             KeyCode::KeyW if cmd => return Some(self.close_tab(self.active)),
             KeyCode::KeyL if cmd => self.open_address(),
+            KeyCode::KeyK if cmd => {
+                self.chrome.open_palette();
+                if let Some(wv) = &wv {
+                    wv.set_focused(false);
+                }
+            }
+            KeyCode::KeyF if cmd && m.shift_key() => self.chrome.focus = !self.chrome.focus,
             KeyCode::KeyR if cmd => wv?.reload(),
             KeyCode::F5 => wv?.reload(),
             KeyCode::Tab if m.control_key() => {
@@ -496,6 +740,11 @@ impl Browser {
         self.servo.spin_event_loop();
         self.absorb_servo_requests();
         let Some(webview) = self.active_webview() else { return Flow::Exit };
+        let visited: Vec<(String, String)> = self.delegate.visited.borrow_mut().drain(..).collect();
+        for (url, title) in visited {
+            settings::remember(&mut self.history, &url, &title);
+            self.history_dirty = true;
+        }
 
         let tabs: Vec<TabView> = self
             .tabs
@@ -517,6 +766,7 @@ impl Browser {
         self.chrome.maximized = self.window.is_maximized();
 
         let scale = self.scale();
+        let space_names: Vec<String> = self.spaces.iter().map(|s| s.name.clone()).collect();
         let frame = Frame {
             tabs: &tabs,
             active: self.active,
@@ -524,11 +774,17 @@ impl Browser {
             can_go_forward: webview.can_go_forward(),
             loading: tabs[self.active].loading,
             url: &url,
+            history: &self.history,
+            spaces: &space_names,
+            active_space: self.cur_space,
+            theme: &self.spaces[self.cur_space].theme,
+            backdrop: self.backdrop.as_ref(),
         };
         let _ = self.offscreen.make_current();
         let (egui, palette, chrome, offscreen) = (&mut self.egui, &self.palette, &mut self.chrome, &self.offscreen);
         let mut actions = Vec::new();
         let mut content = egui::Rect::NOTHING;
+        let mut covers = Vec::new();
         egui.run(&self.window, |ui| {
             let mut paint_page = |ui: &mut egui::Ui, rect: egui::Rect| {
                 let size =
@@ -554,11 +810,13 @@ impl Browser {
                     });
                 }
             };
-            let (a, c) = eve_ui::chrome::draw(ui, palette, chrome, &frame, &mut paint_page);
-            actions = a;
-            content = c;
+            let drawn = eve_ui::chrome::draw(ui, palette, chrome, &frame, &mut paint_page);
+            actions = drawn.actions;
+            content = drawn.content;
+            covers = drawn.covers;
         });
         self.content = content;
+        self.covers = covers;
 
         // 페이지 위에서는 페이지가 원하는 커서, 한글 입력도 페이지로
         if self.resize_dir.is_none() && self.in_content(self.cursor_pos) {
@@ -575,6 +833,7 @@ impl Browser {
                 return Flow::Exit;
             }
         }
+        self.save();
 
         let _ = self.offscreen.make_current();
         self.window_ctx.prepare_for_rendering();
@@ -630,6 +889,44 @@ impl Browser {
             Action::DragWindow => {
                 let _ = self.window.drag_window();
             }
+            Action::Command(c) => return self.command(c),
+        }
+        self.window.request_redraw();
+        Flow::Continue
+    }
+}
+
+impl Browser {
+    fn command(&mut self, c: Command) -> Flow {
+        match c {
+            Command::CloseTab => return self.close_tab(self.active),
+            Command::SetLayout(l) => self.chrome.layout = l,
+            Command::ToggleSidebar => self.chrome.sidebar_expanded = !self.chrome.sidebar_expanded,
+            Command::ToggleFocus => self.chrome.focus = !self.chrome.focus,
+            Command::ToggleGlass => self.chrome.glass = !self.chrome.glass,
+            Command::Theme(t) => {
+                let sp = &mut self.spaces[self.cur_space];
+                sp.theme = t;
+                sp.file = None;
+                self.refresh_look();
+            }
+            Command::WallpaperFile(path) => {
+                let sp = &mut self.spaces[self.cur_space];
+                let old = (sp.theme.clone(), sp.file.clone());
+                sp.theme = "file".into();
+                sp.file = Some(path);
+                self.refresh_look();
+                // 못 열었으면 원래대로
+                let sp = &mut self.spaces[self.cur_space];
+                if sp.theme != "file" {
+                    (sp.theme, sp.file) = old;
+                    self.refresh_look();
+                }
+            }
+            Command::NewSpace => self.new_space(),
+            Command::SwitchSpace(i) => self.switch_space(i),
+            Command::RenameSpace(name) => self.spaces[self.cur_space].name = name,
+            Command::CloseSpace => self.close_space(),
         }
         self.window.request_redraw();
         Flow::Continue

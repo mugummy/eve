@@ -26,6 +26,8 @@ pub mod layout {
     pub const SIDEBAR: f32 = 248.0;
     pub const STRIP: f32 = 44.0;
     pub const TAB_ROW: f32 = 32.0;
+    /// 웹 페이지 카드의 모서리
+    pub const PAGE_RADIUS: f32 = 12.0;
 }
 
 /// 시간 (초) — `docs/design.md` 14.2

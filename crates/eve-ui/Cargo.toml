@@ -11,3 +11,4 @@ repository.workspace = true
 egui = { workspace = true }
 eve-theme = { workspace = true }
 memmap2 = { workspace = true }
+tiny-skia = { workspace = true }
