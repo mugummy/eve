@@ -206,7 +206,7 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         let it = Item {
             section: "탭",
             title: t.label().to_string(),
-            detail: crate::chrome::short_url(&t.url),
+            detail: if t.url == "about:blank" { String::new() } else { crate::chrome::short_url(&t.url) },
             hint: if i == f.active { "지금 탭".into() } else { String::new() },
             icon: None,
             run: Run::Act(Action::Activate(i)),
@@ -330,6 +330,17 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         count[k] += 1;
         count[k] <= caps[k]
     });
+    // 입력이 탭·공간·명령 이름의 앞부분과 맞으면 그것을 맨 위로 (Enter 한 번에 실행). 검색은 두 번째 줄로
+    if !q.is_empty()
+        && !looks_like_address(q)
+        && !is_image_path(q)
+        && let Some(best) = (0..items.len())
+            .filter(|&i| !items[i].section.is_empty() && items[i].score >= 1100)
+            .max_by_key(|&i| (items[i].score, std::cmp::Reverse(i)))
+    {
+        let it = items.remove(best);
+        items.insert(0, it);
+    }
     items.truncate(12);
     items
 }
@@ -562,9 +573,16 @@ mod tests {
         let f = frame(&tabs, &hist, &spaces);
 
         let r = build(&f, TabLayout::Vertical, false, false, true, "git");
-        assert_eq!(r[0].title, "'git' 검색");
-        assert_eq!(r[1].title, "GitHub");
-        assert!(matches!(r[1].run, Run::Act(Action::Activate(0))));
+        // 이름 앞부분이 맞는 탭이 먼저, 검색은 그 다음
+        assert_eq!(r[0].title, "GitHub");
+        assert!(matches!(r[0].run, Run::Act(Action::Activate(0))));
+        assert_eq!(r[1].title, "'git' 검색");
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "itsy");
+        assert_eq!(r[0].title, "'itsy' 검색");
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "새벽");
+        assert_eq!(r[0].title, "테마: 새벽");
 
         let r = build(&f, TabLayout::Vertical, false, false, true, "example.com");
         assert_eq!(r[0].title, "example.com 열기");
@@ -572,6 +590,8 @@ mod tests {
         let r = build(&f, TabLayout::Vertical, false, false, true, "업무");
         assert!(r.iter().any(|i| matches!(i.run, Run::Act(Action::Command(Command::SwitchSpace(1))))));
 
+        let r = build(&f, TabLayout::Vertical, false, false, true, "focus");
+        assert_eq!(r[0].title, "집중 모드 켜기");
         let r = build(&f, TabLayout::Vertical, false, false, true, "ㅈㅈ");
         assert!(r.iter().any(|i| i.title == "집중 모드 켜기"), "{:?}", r.iter().map(|i| &i.title).collect::<Vec<_>>());
 

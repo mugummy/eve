@@ -272,13 +272,20 @@ impl Browser {
             ime_for_page: true,
             title: String::new(),
         };
-        b.enter_space(cfg.active_space);
-        if let Some(url) = url {
-            b.new_tab(url);
-        } else if b.tabs.iter().all(|w| w.url().is_none_or(|u| u.as_str() == "about:blank")) && b.tabs.len() <= 1 {
-            b.tabs.clear();
-            b.chrome.close_address();
-            b.new_tab(Url::parse(cli::DEFAULT_URL).expect("고정 주소"));
+        // 지난 세션의 탭을 열고, 주소를 받았으면 새 탭으로 더한다. 아무것도 없으면 기본 페이지
+        let first = cfg.active_space.min(b.spaces.len() - 1);
+        let empty = b.spaces[first].pending.is_empty();
+        let start = url.or_else(|| empty.then(|| Url::parse(cli::DEFAULT_URL).expect("고정 주소")));
+        if let Some(u) = start.clone()
+            && empty
+        {
+            b.spaces[first].pending.push(u);
+        }
+        b.enter_space(first);
+        if let Some(u) = start
+            && !empty
+        {
+            b.new_tab(u);
         }
         b.saved = b.settings().to_text();
         Ok(b)
