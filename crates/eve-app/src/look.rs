@@ -42,7 +42,7 @@ fn load_image(path: &str) -> Result<Image, String> {
     }
     // 투명한 부분은 검정 위에 얹는다 (배경은 불투명해야 한다)
     let mut px = rgba.into_raw();
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0.iter_mut() {
         let a = p[3] as u32;
         for c in &mut p[..3] {
             *c = (*c as u32 * a / 255) as u8;

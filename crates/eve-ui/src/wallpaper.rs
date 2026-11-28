@@ -452,7 +452,7 @@ mod tests {
         for (id, _) in BUILTIN {
             let img = render(id, 160, 100);
             assert_eq!(img.rgba.len(), 160 * 100 * 4);
-            let mean: u64 = img.rgba.chunks_exact(4).map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum();
+            let mean: u64 = img.rgba.as_chunks::<4>().0.iter().map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum();
             means.push((id, mean / (160 * 100)));
         }
         // 밝은 테마(새벽·종이·이끼)는 어두운 테마(먹·저녁·도시)보다 밝다
@@ -468,8 +468,10 @@ mod tests {
         // 인접 픽셀 차이가 원본보다 작다
         let rough = |im: &Image| -> u64 {
             im.rgba
-                .chunks_exact(4)
-                .zip(im.rgba.chunks_exact(4).skip(1))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(im.rgba.as_chunks::<4>().0.iter().skip(1))
                 .map(|(a, b)| (a[0] as i32 - b[0] as i32).unsigned_abs() as u64)
                 .sum::<u64>()
                 / (im.width as u64 * im.height as u64)

@@ -172,7 +172,7 @@ fn white(a: f32) -> Color32 {
 
 /// 채도를 `k`배로 (흐린 유리 뒤가 탁해 보이지 않게)
 fn saturate(rgba: &mut [u8], k: f32) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0.iter_mut() {
         let l = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
         for c in &mut px[..3] {
             *c = (l + (*c as f32 - l) * k).round().clamp(0.0, 255.0) as u8;
