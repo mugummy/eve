@@ -33,7 +33,6 @@ h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
 .seg button:hover,.obtn:hover{color:var(--o-text)}
 .controls button:focus-visible{outline:2px solid var(--o-focus);outline-offset:2px}
 .win button:focus-visible,.win input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.stage{overflow-x:auto;border-radius:14px}
 .notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
 .note{background:var(--o-panel);border:1px solid var(--o-line);border-radius:12px;padding:16px;min-width:0;line-height:1.6;color:var(--o-dim)}
 .note h3{margin:0 0 8px;font-size:13px;color:var(--o-text)}
@@ -179,18 +178,10 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
 .view:not(.blank) .newpage{display:none}
 /* 새 탭: 배경 위에 떠 있는 위젯 */
 .newpage{position:relative;min-height:0}
-.w-date{position:absolute;left:16px;top:16px;width:152px;height:152px;border-radius:16px;padding:16px;display:flex;flex-direction:column;justify-content:space-between}
-.w-date .wd{font-size:12px;color:var(--text-dim)}
-.w-date .dd{font-size:52px;font-weight:600;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
-.w-date .mm{font-size:12px;color:var(--text-dim);font-variant-numeric:tabular-nums}
-.w-search{position:absolute;left:16px;bottom:16px;width:min(560px,calc(100% - 300px));border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px}
 .greet{display:flex;align-items:center;gap:8px;padding:0 4px;color:var(--text-dim);font-size:13px}
 .greet b{font-weight:500;color:var(--text)}
 .sbox{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;border-radius:10px;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px var(--edge-strong);border:0;font:inherit;color:var(--text-faint);cursor:text;width:100%;text-align:left}
 .sbox .grow{flex:1}
-.w-fav{position:absolute;right:16px;bottom:16px;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px}
-.w-fav h3{margin:0;font-size:13px;font-weight:500;color:var(--text)}
-.favs{display:grid;grid-template-columns:repeat(3,48px);gap:12px}
 .fav{width:48px;height:48px;border-radius:12px;border:0;cursor:pointer;display:grid;place-items:center;font:inherit;font-weight:600;font-size:16px;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15),0 2px 6px rgba(0,0,0,.2);transition:transform 120ms}
 .fav:hover{transform:translateY(-2px)}
 .fav:active{transform:scale(.96)}
@@ -224,7 +215,7 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
 .memp h3{margin:0 0 8px;font-size:15px;font-weight:600}
 .mrow{display:flex;align-items:center;gap:8px;height:32px;color:var(--text-dim);font-variant-numeric:tabular-nums}
 .mrow .r{margin-left:auto;color:var(--text-faint)}
-.wbtn{font:inherit;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge-strong);min-height:36px}
+.wbtn{font:inherit;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;white-space:nowrap;flex:none;background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge-strong);min-height:36px}
 .wbtn:hover{background:var(--float)}
 .wbtn.primary{background:var(--accent);color:var(--on-accent);box-shadow:none;font-weight:500}
 /* 테마 서랍 */
@@ -263,18 +254,131 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
 .range input{flex:1;accent-color:var(--accent)}
 .msg{font-size:12px;color:var(--text-dim);margin-top:8px}
 .msg:empty{display:none}
+/* ---------- 바탕화면(창 바깥)과 창 재질 ---------- */
+.stage{position:relative;overflow-x:auto;border-radius:16px;padding:28px 24px}
+.desk{position:absolute;left:0;top:0;z-index:0;pointer-events:none}
+.win.vibrant{background:transparent}
+.win.vibrant .bgm{display:none}
+.win.vibrant::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;background:rgba(var(--bg-rgb),var(--wa,.5));-webkit-backdrop-filter:blur(40px) saturate(170%);backdrop-filter:blur(40px) saturate(170%)}
+/* ---------- 대시보드 ---------- */
+.newpage{position:relative;height:100%;min-height:0}
+.dtools{position:absolute;top:12px;right:16px;display:flex;gap:8px;z-index:3}
+.tbtn{position:relative;display:flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;font:inherit;font-size:12px;color:var(--text);cursor:pointer}
+.tbtn.icon-only{width:32px;padding:0;justify-content:center}
+.tbtn.primary{background:var(--accent)!important;color:var(--on-accent);border-color:transparent}
+.dash{position:absolute;left:16px;right:16px;top:56px;bottom:16px;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));gap:12px}
+.cg{border-radius:10px;border:1px dashed var(--edge-strong);pointer-events:none}
+.widget{position:relative;border-radius:16px;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;color:var(--text)}
+.widget.wsolid{background:var(--surface);border:1px solid var(--edge-strong);box-shadow:0 1px 2px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.18)}
+.widget.wclear{text-shadow:0 1px 2px rgba(var(--bg-rgb),.7),0 0 12px rgba(var(--bg-rgb),.5)}
+.wbody{flex:1;min-height:0;padding:12px 16px;display:flex;flex-direction:column}
+.dash.editing .widget{cursor:grab;touch-action:none}
+.dash.editing .wbody{pointer-events:none;user-select:none}
+.dash.editing .widget::before{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--accent);opacity:.55;pointer-events:none;z-index:1}
+.widget.dragging{z-index:6;cursor:grabbing;box-shadow:0 20px 50px rgba(0,0,0,.45);opacity:.92}
+.widget:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wctl{position:absolute;top:8px;right:8px;display:none;gap:4px;z-index:3}
+.dash.editing .wctl{display:flex}
+.wctl button{width:28px;height:28px;border-radius:8px;border:1px solid var(--edge-strong);background:rgba(var(--bg-rgb),.9);color:var(--text);display:grid;place-items:center;cursor:pointer;padding:0}
+.wctl button:hover{background:var(--float)}
+.rz{position:absolute;right:5px;bottom:5px;width:14px;height:14px;display:none;cursor:nwse-resize;z-index:3;border-right:2px solid var(--accent);border-bottom:2px solid var(--accent);border-bottom-right-radius:6px}
+.rz::before{content:"";position:absolute;inset:-10px}
+.dash.editing .rz{display:block}
+.ghost{border-radius:16px;border:2px dashed var(--accent);background:rgba(var(--bg-rgb),.25);pointer-events:none;z-index:5}
+.ghost.bad{border-color:#E5484D;background:rgba(229,72,77,.12)}
+.widget h3{margin:0 0 8px;font-size:13px;font-weight:500;color:var(--text);display:flex;align-items:center;gap:8px}
+.wb-search{display:flex;flex-direction:column;justify-content:center;gap:8px;height:100%}
+.wb-date{display:flex;flex-direction:column;justify-content:space-between;height:100%}
+.wb-date .wd,.wb-date .mm{font-size:12px;color:var(--text-dim);font-variant-numeric:tabular-nums}
+.wb-date .dd{font-weight:600;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.wb-clock{height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px}
+.wb-clock .t{font-weight:600;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
+.wb-clock .t small{font-size:.4em;color:var(--text-dim);margin-left:2px}
+.wb-clock .sub{font-size:12px;color:var(--text-dim)}
+.wb-clock.analog svg{height:100%;max-width:100%}
+.wb-clock svg line{stroke:var(--text);stroke-linecap:round;stroke-width:2}
+.wb-clock svg .face{fill:rgba(255,255,255,.04);stroke:var(--edge-strong);stroke-width:1}
+.wb-clock svg .hh{stroke-width:4}.wb-clock svg .mh{stroke-width:3}.wb-clock svg .sh{stroke:var(--accent);stroke-width:1.5}.wb-clock svg .hub{fill:var(--accent)}
+.wb-fav{display:flex;flex-direction:column;height:100%;min-height:0}
+.favs2{flex:1;min-height:0;display:grid;gap:10px;align-content:start;justify-content:start;overflow:hidden}
+.favs2 .fav{width:100%;height:100%}
+.wb-notes,.wb-todo,.wb-mem,.wb-recent{display:flex;flex-direction:column;height:100%;min-height:0}
+.wb-notes textarea{flex:1;resize:none;border:0;background:none;color:var(--text);font:inherit;line-height:1.6;outline:none;padding:0}
+.wb-notes textarea::placeholder{color:var(--text-faint)}
+.wb-todo .cnt{font-size:11px;color:var(--text-faint);font-weight:400}
+.wb-todo ul,.wb-mem ul,.wb-recent ul{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.wb-todo li{display:flex;align-items:center;gap:8px;min-height:28px;font-size:13px}
+.wb-todo li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-todo li.done span{color:var(--text-faint);text-decoration:line-through}
+.wb-todo .emptyli{color:var(--text-faint);font-size:12px}
+.chk{width:16px;height:16px;border-radius:5px;border:1.5px solid var(--text-faint);background:none;padding:0;cursor:pointer;flex:none;display:grid;place-items:center}
+.chk[aria-checked="true"]{background:var(--accent);border-color:var(--accent)}
+.chk[aria-checked="true"]::after{content:"";width:8px;height:4px;border-left:2px solid var(--on-accent);border-bottom:2px solid var(--on-accent);transform:rotate(-45deg) translate(1px,-1px)}
+.wb-todo .del{opacity:0;border:0;background:none;color:var(--text-faint);cursor:pointer;font-size:16px;width:24px;height:24px}
+.wb-todo li:hover .del,.wb-todo .del:focus-visible{opacity:1}
+.tin{width:100%;font:inherit;font-size:12px;color:var(--text);background:rgba(255,255,255,.06);border:0;box-shadow:inset 0 0 0 1px var(--edge-strong);border-radius:8px;height:30px;padding:0 8px;outline:none}
+.tin:focus{box-shadow:inset 0 0 0 1px var(--accent)}
+.wb-todo form{margin-top:8px}
+.wb-cal .cgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+.wb-cal .cgrid span{height:22px;display:grid;place-items:center;border-radius:6px;color:var(--text-dim)}
+.wb-cal .cgrid .dn{color:var(--text-faint);font-size:11px}
+.wb-cal .cgrid .today{background:var(--accent);color:var(--on-accent);font-weight:600}
+.wb-timer{height:100%;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.wb-timer .tt{font-size:32px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1}
+.tbar{height:4px;border-radius:2px;background:var(--edge-strong);overflow:hidden}.tbar i{display:block;height:100%;background:var(--accent)}
+.tbtns{display:flex;gap:6px}
+.mini-btn{font:inherit;font-size:12px;border:0;border-radius:8px;padding:0 10px;height:28px;cursor:pointer;background:rgba(255,255,255,.08);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge-strong);display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.mini-btn:hover{background:rgba(255,255,255,.14)}
+.mini-btn.primary{background:var(--accent);color:var(--on-accent);box-shadow:none}
+.mini-btn.danger{width:100%;margin-top:4px}
+.wb-mem .big{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;margin-bottom:8px}
+.wb-mem li{display:flex;align-items:center;gap:8px;font-size:12px;min-height:22px}
+.wb-mem ul{margin-bottom:8px}
+.wb-mem .n,.wb-recent .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim)}
+.wb-mem .v,.wb-recent .v{color:var(--text-faint);font-size:11px;font-variant-numeric:tabular-nums}
+.wb-recent button{display:flex;align-items:center;gap:8px;width:100%;height:32px;border:0;background:none;border-radius:8px;padding:0 8px;font:inherit;font-size:13px;color:var(--text);cursor:pointer;text-align:left}
+.wb-recent button:hover{background:rgba(255,255,255,.08)}
+.wb-photo{position:absolute;inset:0;width:100%;height:100%}
+.wb-photo-empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--text-faint);font-size:11px;text-align:center}
+.wb-weather{position:relative;height:100%;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.wb-weather .row1{display:flex;align-items:center;gap:8px}.wb-weather .temp{font-size:32px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}
+.wb-weather .big{color:var(--accent)}.wb-weather .big svg{width:28px;height:28px}
+.wb-weather .place{font-size:13px}.wb-weather .hilo{font-size:12px;color:var(--text-dim);font-variant-numeric:tabular-nums}
+.wb-weather .sample{position:absolute;top:0;right:0;font-size:10px;color:var(--text-faint);padding:2px 6px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--edge-strong)}
+/* 위젯 꾸미기 팝오버 */
+.wpop{position:absolute;z-index:12;width:268px;background:var(--float);border-radius:12px;box-shadow:0 0 0 1px var(--edge-strong),0 16px 40px rgba(0,0,0,.45);padding:12px;display:flex;flex-direction:column;gap:8px;max-height:calc(100% - 16px);overflow:auto}
+.wpop h4{margin:0 0 4px;font-size:13px;font-weight:600}
+.prow2{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;font-size:12px;color:var(--text-dim)}
+.prow2 .tin{width:128px}
+.pfav{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-dim)}
+.pfav ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;max-height:132px;overflow:auto}
+.pfav li{display:flex;align-items:center;gap:8px;height:26px;color:var(--text)}
+.pfav li i{width:12px;height:12px;border-radius:4px}
+.pfav li button{margin-left:auto;border:0;background:none;color:var(--text-faint);cursor:pointer;width:24px;height:24px;font-size:15px}
+.warn{margin:0;font-size:12px;color:#F5B454;line-height:1.5}
+/* 위젯 갤러리 */
+.gal{z-index:11}
+.galgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.galcard{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px;border-radius:10px;border:0;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge);font:inherit;color:var(--text);cursor:pointer;text-align:left;min-height:96px}
+.galcard:hover{box-shadow:inset 0 0 0 1px var(--accent)}
+.galcard .gi{color:var(--accent);display:grid;margin-bottom:4px}
+.galcard b{font-size:13px;font-weight:500}.galcard small{font-size:11px;color:var(--text-faint);line-height:1.4}
+.galcard em{position:absolute;top:10px;right:10px;font-style:normal;font-size:10px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.galhint{margin:0;font-size:12px;color:var(--text-dim);line-height:1.6}
 @media (prefers-reduced-motion: reduce){.side,.view,.win.focus .side,.win.focus .strip,.drawer,.switch,.switch::before{transition:none}.peek{animation:none}.fav{transition:none}}
 </style>
 
 <div class="wrap">
   <header>
     <h1>Eve 화면 시안</h1>
-    <p class="lede">배경 그림이 창 전체를 덮고, 브라우저 UI는 그 위에 떠 있는 유리 카드로만 보입니다. 기본 테마 6개는 각자 배경 그림을 갖고 있고, 내 사진·GIF·영상으로 바꾸면 UI 색과 유리 투명도가 그 배경에 맞춰 자동으로 바뀝니다.</p>
+    <p class="lede">배경 그림이 창 전체를 덮고, 브라우저 UI는 그 위에 떠 있는 유리 카드로만 보입니다. 배경은 기본 테마 그림, 내 사진·영상, 또는 창 뒤 바탕화면이 비치는 반투명 창 중에서 고를 수 있습니다. 새 탭은 위젯 대시보드라서 오른쪽 위 연필 버튼으로 위젯을 추가하고, 끌어서 옮기고, 크기와 모양을 바꿀 수 있습니다.</p>
   </header>
 
   <div class="controls" role="toolbar" aria-label="시안 조작">
     <button class="obtn" id="openTheme">테마 꾸미기</button>
     <button class="obtn" id="openSettings">설정</button>
+    <div class="group"><span>창 재질</span>
+      <div class="seg"><button id="mat-wp" aria-pressed="true">배경 그림</button><button id="mat-vb" aria-pressed="false">바탕화면 비침</button></div></div>
     <div class="group"><span>화면</span>
       <div class="seg"><button id="p-new" aria-pressed="true">새 탭</button><button id="p-page" aria-pressed="false">웹 페이지</button></div></div>
     <div class="group"><span>탭 위치</span>
@@ -289,7 +393,7 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
       <div class="seg"><button id="mem-off" aria-pressed="false">끔</button><button id="mem-on" aria-pressed="true">켬</button></div></div>
   </div>
 
-  <div class="stage">
+  <div class="stage" id="stage"><canvas class="desk" id="desk" aria-hidden="true"></canvas>
   <div class="win memon" id="win">
     <div class="bgm" id="bgm"></div>
     <div class="hot" id="hot" aria-hidden="true"></div>
@@ -332,13 +436,10 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
     </div>
 
     <main class="view blank" id="view">
-      <section class="newpage" aria-label="새 탭">
-        <div class="w-date glass" id="wDate"><div class="wd" id="wd">수요일</div><div class="dd" id="dd">19</div><div class="mm" id="mm">8월 · 21:30</div></div>
-        <div class="w-search glass" id="wSearch">
-          <div class="greet" id="greet"><b id="greetText">좋은 저녁이에요</b></div>
-          <button class="sbox" data-open="palette"><span class="ic" data-icon="search"></span><span class="grow">검색하거나 주소를 입력하세요</span><kbd>⌘K</kbd></button>
-        </div>
-        <div class="w-fav glass" id="wFav"><h3>즐겨찾기</h3><div class="favs" id="favs"></div></div>
+      <section class="newpage" aria-label="대시보드">
+        <div class="dtools" id="dtools"></div>
+        <div class="dash" id="dash"></div>
+        <p id="dash-help" hidden>방향키로 옮기고, Shift+방향키로 크기를 바꾸고, Delete로 지웁니다</p>
       </section>
       <article class="sheet a focus">
         <h2>Servo 임베딩 가이드</h2>
@@ -369,14 +470,16 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
           <div class="mseg" role="group" aria-label="밝기"><button data-mode="auto" aria-pressed="true">배경 따라</button><button data-mode="dark" aria-pressed="false">어둡게</button><button data-mode="light" aria-pressed="false">밝게</button></div>
         </section>
         <section class="dsec"><h4>배경 흐림</h4><div class="range"><input type="range" id="blur" min="0" max="30" value="0" aria-label="배경 흐림"><span id="blurv">0px</span></div></section>
-        <section class="dsec"><h4>새 탭 위젯</h4>
-          <div class="chips"><button class="chip" data-widget="date" aria-pressed="true">날짜</button><button class="chip" data-widget="greet" aria-pressed="true">인사말</button><button class="chip" data-widget="fav" aria-pressed="true">즐겨찾기</button></div>
+        <section class="dsec"><h4>창 재질</h4>
+          <div class="mseg" role="group" aria-label="창 재질"><button data-material="wallpaper" aria-pressed="true">배경 그림</button><button data-material="vibrant" aria-pressed="false">바탕화면 비침</button></div>
         </section>
+        <section class="dsec"><button class="wbtn" data-goto2="dash" style="width:100%">대시보드 위젯 편집</button></section>
         <section class="dsec"><h4>현재 상태</h4><div class="facts" id="facts"></div></section>
         <section class="dsec"><button class="wbtn" data-open="settings" style="width:100%">유리 효과 설정 열기</button></section>
       </div>
     </aside>
 
+    <aside class="drawer gal" id="gallery" aria-label="위젯 추가" aria-hidden="true"></aside>
     <div class="tip" id="tip" hidden></div>
     <div class="scrim" id="scrim" hidden></div>
   </div>
@@ -407,6 +510,7 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
 
 <script src="theme-engine.js"></script>
 <script src="wallpapers.js"></script>
+<script src="dashboard.js"></script>
 <script>
 (function(){
 'use strict';
@@ -422,6 +526,20 @@ const ICON={
   close:'<path d="M6 6l12 12M18 6L6 18"/>',
   window:'<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17"/>',
   grid:'<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+  calendar:'<rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  clock:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.5"/>',
+  star:'<path d="M12 4.5l2.3 4.7 5.2.8-3.75 3.65.9 5.15L12 16.4l-4.65 2.4.9-5.15L4.5 10l5.2-.8z"/>',
+  note:'<path d="M6 4.5h9l3.5 3.5v11.5H6z"/><path d="M9 11h6M9 14.5h6"/>',
+  check:'<rect x="4.5" y="4.5" width="15" height="15" rx="3"/><path d="M8.5 12.3l2.4 2.4 4.6-5"/>',
+  timer:'<circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2 1.5M10 3.5h4"/>',
+  history:'<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v3.5H8M12 8.5V12l2.5 1.5"/>',
+  photo:'<rect x="4" y="5" width="16" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M5 17l4.5-4.5 3.5 3.5 2.5-2.5L19.5 17"/>',
+  cloud:'<path d="M7.5 18h9a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7.5 18z"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+  more:'<circle cx="6" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18" cy="12" r="1.3" fill="currentColor"/>',
+  trash:'<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
+  edit:'<path d="M5 19h4L19 9l-4-4L5 15z"/><path d="M13.5 6.5l4 4"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
   chip:'<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/>'};
 function icons(root){(root||document).querySelectorAll('[data-icon]').forEach(el=>{const d=ICON[el.dataset.icon];if(d&&!el.firstElementChild)el.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+d+'</svg>')})}
 icons(document);
@@ -434,8 +552,6 @@ const TABS=[
   {t:'eve / docs — GitHub',l:'G',s:'bg',m:'96 MB'},
   {t:'오늘의 뉴스',l:'N',s:'frozen',m:'31 MB'},
   {t:'쇼핑 목록',l:'쇼',s:'asleep',m:'0 MB'}];
-const FAVS=[['YouTube','Y','#E5484D'],['Gmail','M','#D9473B'],['GitHub','G','#24292F'],['Notion','N','#3A3A3A'],['Figma','F','#A259FF'],['Spotify','S','#1DB954'],['네이버','N','#03C75A'],['지도','지','#3B82F6'],['날씨','날','#F59E0B']];
-$('favs').innerHTML=FAVS.map(([n,l,c])=>`<button class="fav" style="background:${c}" aria-label="${n}" title="${n}">${l}</button>`).join('');
 function renderTabs(){
   const row=(x,i)=>`<button class="tab${x.on?' on':''}${x.s==='asleep'?' asleep':''}" data-i="${i}"><span class="lamp ${x.s}"></span><span class="t">${x.t}</span><span class="mem">${x.m}</span></button>`;
   $('sideTabs').innerHTML=TABS.map(row).join('')+'<button class="tab newtab" data-new="1"><span class="dot">+</span><span class="t">새 탭</span></button>';
@@ -464,18 +580,11 @@ hot.addEventListener('mouseleave',()=>clearTimeout(timer));
 hot.addEventListener('click',()=>{win.classList.add('reveal');relayout()});
 ['side','strip'].forEach(id=>$(id).addEventListener('mouseleave',()=>win.classList.remove('reveal')));
 view.addEventListener('click',e=>{const s=e.target.closest('.sheet');if(s&&view.classList.contains('tile')){view.querySelectorAll('.sheet').forEach(x=>x.classList.toggle('focus',x===s))}});
-function tick(){
-  const d=new Date(),h=d.getHours();
-  $('wd').textContent=['일','월','화','수','목','금','토'][d.getDay()]+'요일';
-  $('dd').textContent=d.getDate();
-  $('mm').textContent=(d.getMonth()+1)+'월 · '+String(h).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
-  $('greetText').textContent=h>=5&&h<12?'좋은 아침이에요':h>=12&&h<18?'좋은 오후예요':'좋은 저녁이에요';
-}
-tick();setInterval(tick,30000);
 
 /* ---------- 테마 ---------- */
-const state={source:'builtin',id:'ink',seed:'#6A8CFF',mode:'auto',analysis:null,grid:null,accentIndex:null,theme:null,kind:'',mb:0,widgets:{date:true,greet:true,fav:true},alphas:[],glass:{on:true,blur:24,extra:0,edge:true,grain:true,followOS:true},sleepAfter:'30',budget:25};
-try{const s=JSON.parse(localStorage.getItem('eve-theme2')||'null');if(s){if(WP.list.some(x=>x.id===s.id))state.id=s.id;state.mode=s.mode||'auto';if(s.widgets)Object.assign(state.widgets,s.widgets);if(s.glass)Object.assign(state.glass,s.glass);if(s.sleepAfter)state.sleepAfter=s.sleepAfter;if(s.budget)state.budget=s.budget}}catch(e){}
+const state={source:'builtin',id:'ink',seed:'#6A8CFF',mode:'auto',analysis:null,grid:null,accentIndex:null,theme:null,kind:'',mb:0,widgets:{date:true,greet:true,fav:true},alphas:[],glass:{on:true,blur:24,extra:0,edge:true,grain:true,followOS:true},sleepAfter:'30',budget:25,material:'wallpaper',wa:.5,desk:null};
+let dash=null;
+try{const s=JSON.parse(localStorage.getItem('eve-theme2')||'null');if(s){if(WP.list.some(x=>x.id===s.id))state.id=s.id;state.mode=s.mode||'auto';if(s.widgets)Object.assign(state.widgets,s.widgets);if(s.glass)Object.assign(state.glass,s.glass);if(s.sleepAfter)state.sleepAfter=s.sleepAfter;if(s.budget)state.budget=s.budget;if(s.material)state.material=s.material;if(s.wa)state.wa=s.wa}}catch(e){}
 const RT=window.matchMedia?window.matchMedia('(prefers-reduced-transparency: reduce)'):null;
 const osReduce=()=>!!(RT&&RT.media!=='not all'&&RT.matches);
 const glassOn=()=>state.glass.on&&!(state.glass.followOS&&osReduce());
@@ -499,9 +608,23 @@ function canvasWallpaper(draw){
 }
 function useBuiltin(id){state.source='builtin';state.id=id;canvasWallpaper((g,w,h)=>WP.draw(id,g,w,h));state.kind=(WP.list.find(x=>x.id===id)||{}).name;apply()}
 function useColor(hex){state.source='color';state.seed=hex;const dark=state.mode!=='light';canvasWallpaper((g,w,h)=>WP.fromColor(g,w,h,hex,dark));state.kind='내 색';apply()}
+const vib=()=>state.material==='vibrant'&&state.desk;
+const getAnalysis=()=>vib()?state.desk.analysis:state.analysis;
+// 바탕화면 비침: 실제 OS에서는 창 뒤 픽셀을 읽을 수 없으므로, 가장 나쁜 경우(흰색 또는 검은색 바탕화면)를 가정한다
+function worstAt(rect){
+  const t=state.theme;
+  if(vib())return T.toLch(T.mix(t.bg,t.mode==='dark'?[255,255,255]:[0,0,0],state.wa)).L;
+  return T.regionWorst(state.grid,rect,t.mode);
+}
+function contrastAt(el){
+  if(!el||!state.theme)return 99;const wr=win.getBoundingClientRect(),r=el.getBoundingClientRect();
+  let x=(r.left-wr.left)/wr.width,y=(r.top-wr.top)/wr.height,w=r.width/wr.width,h=r.height/wr.height;if(x<0){w+=x;x=0}if(y<0){h+=y;y=0}w=Math.min(w,1-x);h=Math.min(h,1-y);if(w<=0||h<=0||(!state.grid&&!vib()))return 99;
+  return T.contrast(state.theme.text,T.oklch(worstAt({x,y,w,h}),0,0));
+}
 function currentSpec(){
+  if(vib())return T.specFromMedia(state.desk.analysis,{mode:state.mode,accentIndex:state.accentIndex});
   if(state.source==='color'){const l=T.toLch(T.parseHex(state.seed));return {mode:state.mode==='light'?'light':'dark',nh:l.h,nc:Math.min(l.C*.25,.03),ah:l.h,ac:Math.max(l.C,.08)}}
-  return T.specFromMedia(state.analysis,{mode:state.mode,accentIndex:state.accentIndex});
+  return T.specFromMedia(getAnalysis(),{mode:state.mode,accentIndex:state.accentIndex});
 }
 function cssVars(t){
   const h=T.hex,r=win.style,dark=t.mode==='dark';
@@ -511,13 +634,13 @@ function cssVars(t){
 }
 // 유리 카드마다 바로 뒤 배경의 밝기로 불투명도 계산
 function updateGlass(){
-  if(!state.grid||!state.theme)return;
+  if(!state.theme||(!state.grid&&!vib()))return;
   const wr=win.getBoundingClientRect(),t=state.theme;const al=[];
   win.querySelectorAll('.glass').forEach(el=>{
     const r=el.getBoundingClientRect();if(!r.width||!r.height)return;
     let x=(r.left-wr.left)/wr.width,y=(r.top-wr.top)/wr.height,w=r.width/wr.width,h=r.height/wr.height;
     if(x<0){w+=x;x=0}if(y<0){h+=y;y=0}w=Math.min(w,1-x);h=Math.min(h,1-y);if(w<=0.005||h<=0.005)return;
-    const worst=T.regionWorst(state.grid,{x,y,w,h},t.mode),a=Math.min(.96,T.alphaFor(t,worst,4.5,.3)+state.glass.extra/100);
+    const worst=worstAt({x,y,w,h}),a=Math.min(.96,T.alphaFor(t,worst,4.5,.3)+state.glass.extra/100);
     el.style.setProperty('--ga',a);
     const surf=T.mix(t.bg,T.oklch(worst,0,0),a);al.push({a,c:T.contrast(t.textFaint,surf)});
   });
@@ -529,24 +652,26 @@ function glassVars(){
   win.classList.toggle('solid',!glassOn());
   win.style.setProperty('--gblur',state.glass.blur+'px');
   win.style.setProperty('--grain-o',state.glass.grain?.06:0);
+  win.style.setProperty('--wa',state.wa);
+  win.classList.toggle('vibrant',vib()?true:false);
 }
 function apply(){
   state.theme=T.generate(currentSpec());cssVars(state.theme);glassVars();
   requestAnimationFrame(updateGlass);renderDrawer();refreshSettings();
-  try{localStorage.setItem('eve-theme2',JSON.stringify({id:state.id,mode:state.mode,widgets:state.widgets,glass:state.glass,sleepAfter:state.sleepAfter,budget:state.budget}))}catch(e){}
+  try{localStorage.setItem('eve-theme2',JSON.stringify({id:state.id,mode:state.mode,widgets:state.widgets,glass:state.glass,sleepAfter:state.sleepAfter,budget:state.budget,material:state.material,wa:state.wa}))}catch(e){}
 }
 const thumbs={};
 WP.list.forEach(x=>{const c=document.createElement('canvas');c.width=192;c.height=120;WP.draw(x.id,c.getContext('2d'),192,120);thumbs[x.id]=c.toDataURL('image/jpeg',.85)});
 function renderDrawer(){
   $('tgrid').innerHTML=WP.list.map(x=>`<button class="tcard" data-theme="${x.id}" aria-pressed="${state.source==='builtin'&&state.id===x.id}"><div class="pv" style="background-image:url(${thumbs[x.id]})"></div><span>${x.name}</span></button>`).join('');
-  document.querySelectorAll('.mseg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===state.mode)));
-  document.querySelectorAll('[data-widget]').forEach(b=>b.setAttribute('aria-pressed',String(state.widgets[b.dataset.widget])));
-  $('wDate').hidden=!state.widgets.date;$('wFav').hidden=!state.widgets.fav;$('greet').hidden=!state.widgets.greet;
+  document.querySelectorAll('.mseg button[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===state.mode)));
+  document.querySelectorAll('[data-material]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.material===state.material)));
   const sw=$('swatches');
-  if(state.source!=='color'&&state.analysis){
+  const A=getAnalysis();
+  if((vib()||state.source!=='color')&&A){
     $('swSec').hidden=false;
-    const spec=T.specFromMedia(state.analysis,{mode:state.mode,accentIndex:state.accentIndex});
-    sw.innerHTML=state.analysis.clusters.map((c,i)=>{const on=state.accentIndex!=null?i===state.accentIndex:Math.abs(c.h-spec.ah)<.001&&c.C>=.03;
+    const spec=T.specFromMedia(A,{mode:state.mode,accentIndex:state.accentIndex});
+    sw.innerHTML=A.clusters.map((c,i)=>{const on=state.accentIndex!=null?i===state.accentIndex:Math.abs(c.h-spec.ah)<.001&&c.C>=.03;
       return `<button class="swatch" data-sw="${i}" aria-pressed="${on}" aria-label="강조색 ${T.hex(c.rgb)}, 면적 ${Math.round(c.share*100)}%"><i style="background:${T.hex(c.rgb)}"></i>${Math.round(c.share*100)}%</button>`}).join('');
   }else{$('swSec').hidden=true;sw.innerHTML=''}
   renderFacts();
@@ -555,7 +680,7 @@ function renderFacts(){
   const t=state.theme;if(!t)return;
   const src=state.source==='builtin'?`기본 테마 · ${state.kind}`:state.source==='color'?'내 색':`내 배경 (${state.kind})`;
   const al=state.alphas, minC=al.length?Math.min(...al.map(x=>x.c)):0, aMin=al.length?Math.min(...al.map(x=>x.a)):0, aMax=al.length?Math.max(...al.map(x=>x.a)):0;
-  $('facts').innerHTML=`<div>테마: <b>${src}</b> · ${t.mode==='dark'?'어두운':'밝은'} UI</div>`+
+  $('facts').innerHTML=`<div>테마: <b>${vib()?'바탕화면 색 따라':src}</b> · ${t.mode==='dark'?'어두운':'밝은'} UI</div>`+(vib()?`<div>창 재질: <b>바탕화면 비침</b> · 창 투명도 ${Math.round((1-state.wa)*100)}%</div>`:'')+
     (!glassOn()?`<div>유리 효과: <b>꺼짐</b> (불투명한 단색 카드)</div>`:al.length?`<div>유리 카드 불투명도: <b>${Math.round(aMin*100)}~${Math.round(aMax*100)}%</b> (카드마다 뒤 배경에 맞춰 계산)</div><div>가장 옅은 글자의 최소 대비: <b>${minC.toFixed(1)} : 1</b> ${minC>=4.5?'(기준 4.5 통과)':'(기준 미달)'}</div>`:'')+
     `<div>배경 메모리 예상: <b>약 ${state.mb} MB</b></div>`;
 }
@@ -596,8 +721,10 @@ $('seed').addEventListener('input',e=>useColor(e.target.value));
 /* ---------- 이벤트 ---------- */
 document.addEventListener('click',e=>{
   const tab=e.target.closest('[data-i]');
-  if(tab){TABS.forEach((x,i)=>{x.on=i==tab.dataset.i;if(x.on&&x.s==='asleep'){x.s='';x.m='140 MB'}});renderTabs();showPage(false);return}
+  if(tab){openTab(+tab.dataset.i);return}
   if(e.target.closest('[data-new]')){showPage(true);return}
+  const mt=e.target.closest('[data-material]');if(mt){setMaterial(mt.dataset.material);return}
+  if(e.target.closest('[data-goto2="dash"]')){closeDrawer();showPage(true);dash.setEditing(true);return}
   const ex=e.target.closest('[data-expand]');if(ex){(ex.dataset.expand==='1'?$('s-full'):$('s-mini')).click();return}
   const th=e.target.closest('[data-theme]');if(th){useBuiltin(th.dataset.theme);setMsg('');return}
   const md=e.target.closest('[data-mode]');if(md){state.mode=md.dataset.mode;if(state.source==='color')useColor(state.seed);else apply();return}
@@ -619,6 +746,8 @@ const ITEMS=[
   {g:'기록',t:'github.com/servo/servo',r:'3일 전'},
   {g:'명령',t:'테마 꾸미기',r:'',act:openDrawer},
   {g:'명령',t:'설정 열기',r:'⌘,',act:()=>openSettings('look')},
+  {g:'명령',t:'대시보드 위젯 편집',r:'',act:()=>{showPage(true);dash.setEditing(true)}},
+  {g:'명령',t:'창 재질 바꾸기 (배경 그림 / 바탕화면 비침)',r:'',act:()=>setMaterial(state.material==='vibrant'?'wallpaper':'vibrant')},
   {g:'명령',t:'유리 효과 켜기 / 끄기',r:'',act:()=>{state.glass.on=!state.glass.on;apply()}},
   {g:'명령',t:'사이드바 펼치기',r:'⌘\\',act:()=>$('s-full').click()},
   {g:'명령',t:'상단 탭으로 전환',r:'⌘⇧V',act:()=>$('m-top').click()},
@@ -650,7 +779,8 @@ function openPeek(){
   $('pk-tab').onclick=()=>{TABS.forEach(x=>{x.on=false});TABS.splice(1,0,{t:'WebView 생성 API',l:'W',s:'',m:'64 MB',on:true});renderTabs();closeOverlay()};
   $('pk-tile').onclick=()=>{closeOverlay();$('t-on').click()};
 }
-function sleepAll(){TABS.forEach(x=>{if(!x.on){x.s='asleep';x.m='0 MB'}});renderTabs()}
+function sleepAll(){TABS.forEach(x=>{if(!x.on){x.s='asleep';x.m='0 MB'}});renderTabs();if(dash)dash.render()}
+function openTab(i){TABS.forEach((x,k)=>{x.on=k===i;if(x.on&&x.s==='asleep'){x.s='';x.m='140 MB'}});renderTabs();showPage(false);if(dash)dash.render()}
 function openMem(){
   const rows=TABS.map(x=>`<div class="mrow"><span class="lamp ${x.s}"></span>${x.t}<span class="r">${x.m}</span></div>`).join('');
   scrim.innerHTML=`<div class="memp" role="dialog" aria-label="메모리 사용량"><h3>메모리 사용량</h3>${rows}<div class="mrow"><span class="dot"></span>배경 (${state.kind})<span class="r">${state.mb} MB</span></div><div class="mrow"><span class="dot"></span>확장 호스트 (확장 2개)<span class="r">24 MB</span></div><div class="mrow"><span class="dot"></span>AI (사용 안 함)<span class="r">0 MB</span></div><button class="wbtn primary" id="sleepAll" style="width:100%;margin-top:12px">안 쓰는 탭 지금 재우기</button></div>`;
@@ -672,6 +802,7 @@ function sw(key,on,label,desc,off){return `<div class="srow${off?' off':''}"><di
 function rangeRow(key,label,desc,min,max,val,txt,off){return `<div class="srow${off?' off':''}"><div class="lbl"><b id="l-${key}">${label}</b>${desc?`<small>${desc}</small>`:''}</div><div class="range"><input type="range" min="${min}" max="${max}" value="${val}" data-range="${key}" aria-labelledby="l-${key}"${off?' tabindex="-1"':''}><span id="v-${key}">${txt}</span></div></div>`}
 function segRow(label,desc,name,opts,cur,off){return `<div class="srow${off?' off':''}"><div class="lbl"><b>${label}</b>${desc?`<small>${desc}</small>`:''}</div><div class="mseg" role="group" aria-label="${label}">${opts.map(([v,t])=>`<button data-seg="${name}" data-v="${v}" aria-pressed="${v===cur}"${off?' tabindex="-1"':''}>${t}</button>`).join('')}</div></div>`}
 function wallpaperThumb(){
+  if(vib()){try{const d=$('desk'),c=document.createElement('canvas');c.width=520;c.height=Math.round(520*win.clientHeight/win.clientWidth);c.getContext('2d').drawImage(d,win.offsetLeft,win.offsetTop,win.clientWidth,win.clientHeight,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8)}catch(e){return ''}}
   const el=bgm.firstElementChild;if(!el)return '';
   try{const c=document.createElement('canvas');c.width=520;c.height=Math.round(520*win.clientHeight/win.clientWidth);
     const iw=el.videoWidth||el.naturalWidth||el.width,ih=el.videoHeight||el.naturalHeight||el.height,s=Math.max(c.width/iw,c.height/ih);
@@ -687,6 +818,10 @@ function panelHTML(cat){
       <div class="glass-demo gd1"><i></i><i></i><i></i></div>
       <div class="glass-demo gd2"><b>좋은 저녁이에요</b><span>⌕ 검색하거나 주소를 입력하세요</span></div>
       <div class="glass-demo gd3"><small>수요일</small><b>19</b></div>
+    </div>
+    <div class="sgroup"><h4>창 재질</h4>
+      ${segRow('창 배경','배경 그림을 깔거나, 창 뒤의 바탕화면이 흐리게 비치게 합니다','material',[['wallpaper','배경 그림'],['vibrant','바탕화면 비침']],state.material)}
+      ${rangeRow('wa','창 투명도','높일수록 바탕화면이 더 많이 비칩니다. 유리 카드는 글자를 지키도록 자동으로 진해집니다',20,80,Math.round((1-state.wa)*100),Math.round((1-state.wa)*100)+'%',state.material!=='vibrant')}
     </div>
     <div class="sgroup"><h4>유리 효과</h4>
       ${sw('on',g.on,'반투명 유리 효과','끄면 카드가 불투명한 단색이 되고, 흐림 계산이 없어져 GPU를 덜 씁니다')}
@@ -714,13 +849,12 @@ function panelHTML(cat){
     </div>`;
   }
   if(cat==='newtab'){
-    const w=state.widgets;
+    const cnt=dash?dash.count():0;
     return `<h3>새 탭</h3>
-    <div class="sgroup"><h4>위젯</h4>
-      ${sw('w-date',w.date,'날짜','왼쪽 위에 요일, 날짜, 시각을 보여줍니다')}
-      ${sw('w-greet',w.greet,'인사말','검색창 위에 시간대에 맞는 인사말을 보여줍니다')}
-      ${sw('w-fav',w.fav,'즐겨찾기','오른쪽 아래에 자주 가는 사이트 9개를 보여줍니다')}
-      <div class="srow"><div class="lbl"><b>검색창</b><small>새 탭의 기본 요소라서 끌 수 없습니다</small></div><span class="oschip">항상 표시</span></div>
+    <div class="sgroup"><h4>대시보드</h4>
+      <div class="srow"><div class="lbl"><b>위젯 편집</b><small>끌어서 옮기고, 오른쪽 아래 모서리를 끌어 크기를 바꾸고, 위젯마다 모양과 옵션을 바꿉니다. 지금 위젯 ${cnt}개</small></div><button class="wbtn" data-goto="dash-edit">편집 시작</button></div>
+      <div class="srow"><div class="lbl"><b>위젯 추가</b><small>시계, 메모, 할 일, 달력, 타이머, 사진 등 ${Object.keys(EveDash.TYPES).length}종</small></div><button class="wbtn" data-goto="dash-add">위젯 고르기</button></div>
+      <div class="srow"><div class="lbl"><b>기본 배치로 되돌리기</b><small>날짜·검색·즐겨찾기 3개로 처음 배치로 돌아갑니다. 메모와 할 일 내용도 지워집니다</small></div><button class="wbtn" data-goto="dash-reset">되돌리기</button></div>
     </div>`;
   }
   const sel=(v,t)=>`<option value="${v}"${state.sleepAfter===v?' selected':''}>${t}</option>`;
@@ -755,9 +889,10 @@ function onSettingsClick(e){
   const c=e.target.closest('[data-cat]');
   if(c){settingsCat=c.dataset.cat;scrim.querySelectorAll('.snav button').forEach(b=>b.toggleAttribute('aria-current',b===c));scrim.querySelectorAll('.snav button[aria-current]').forEach(b=>b.setAttribute('aria-current','page'));refreshSettings();return}
   const go=e.target.closest('[data-goto]');
-  if(go){closeOverlay();go.dataset.goto==='theme'?openDrawer():openMem();return}
+  if(go){const g=go.dataset.goto;closeOverlay();if(g==='theme')openDrawer();else if(g==='mem')openMem();else{showPage(true);if(g==='dash-reset')dash.reset();else{dash.setEditing(true);if(g==='dash-add')dash.openGallery()}}return}
   const sg=e.target.closest('[data-seg]');
   if(sg){const n=sg.dataset.seg,v=sg.dataset.v;
+    if(n==='material'){setMaterial(v);return}
     if(n==='mode'){state.mode=v;if(state.source==='color')useColor(state.seed);else apply();return}
     if(n==='tabpos')$(v==='top'?'m-top':'m-side').click();
     if(n==='sidebar')$(v==='full'?'s-full':'s-mini').click();
@@ -775,8 +910,9 @@ function onSettingsInput(e){
   if(r){const k=r.dataset.range,v=+r.value;
     if(k==='blur'){state.glass.blur=v;$('v-blur').textContent=v+'px';glassVars()}
     else if(k==='extra'){state.glass.extra=v;$('v-extra').textContent=extraTxt(v);updateGlass()}
+    else if(k==='wa'){state.wa=1-v/100;$('v-wa').textContent=v+'%';glassVars();updateGlass();renderFacts()}
     else if(k==='budget'){state.budget=v;$('v-budget').textContent=`시스템의 ${v}%`}
-    if(e.type==='change')try{localStorage.setItem('eve-theme2',JSON.stringify({id:state.id,mode:state.mode,widgets:state.widgets,glass:state.glass,sleepAfter:state.sleepAfter,budget:state.budget}))}catch(err){}
+    if(e.type==='change')try{localStorage.setItem('eve-theme2',JSON.stringify({id:state.id,mode:state.mode,widgets:state.widgets,glass:state.glass,sleepAfter:state.sleepAfter,budget:state.budget,material:state.material,wa:state.wa}))}catch(err){}
     return}
   const se=e.target.closest('[data-select]');
   if(se&&e.type==='change'){state.sleepAfter=se.value;apply()}
@@ -791,7 +927,39 @@ $('side').addEventListener('mouseover',e=>{
 });
 $('side').addEventListener('mouseleave',()=>{tip.hidden=true});
 
+/* ---------- 바탕화면 (창 바깥) ---------- */
+function drawDesk(){
+  const st=$('stage'),c=$('desk'),W=st.scrollWidth,H=st.scrollHeight;c.width=W;c.height=H;c.style.width=W+'px';c.style.height=H+'px';
+  const g=c.getContext('2d');
+  const gr=g.createLinearGradient(0,0,W,H);gr.addColorStop(0,'#1E3A5F');gr.addColorStop(.5,'#5B2A6E');gr.addColorStop(1,'#E0703E');g.fillStyle=gr;g.fillRect(0,0,W,H);
+  [[.18,.25,.42,'rgba(43,179,163,.85)'],[.72,.3,.38,'rgba(255,138,61,.8)'],[.45,.85,.45,'rgba(214,69,122,.75)'],[.9,.85,.3,'rgba(255,214,102,.7)']].forEach(([x,y,r,col])=>{const rg=g.createRadialGradient(x*W,y*H,0,x*W,y*H,r*W);rg.addColorStop(0,col);rg.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=rg;g.fillRect(0,0,W,H)});
+  // 뒤에 있는 다른 앱 창 (비침 효과를 보여주기 위한 예시)
+  g.fillStyle='rgba(250,250,252,.95)';g.beginPath();g.roundRect(W*.55,H*.12,W*.36,H*.5,12);g.fill();
+  g.fillStyle='#E4E6EC';g.fillRect(W*.55,H*.12+12,W*.36,24);
+  g.fillStyle='#2F5BD3';for(let i=0;i<6;i++)g.fillRect(W*.58,H*.12+60+i*26,W*(.14+((i*7)%5)*.03),10);
+  g.fillStyle='rgba(20,22,30,.9)';g.beginPath();g.roundRect(W*.06,H*.55,W*.3,H*.36,12);g.fill();
+  g.fillStyle='#7DF9A6';for(let i=0;i<5;i++)g.fillRect(W*.08,H*.55+40+i*22,W*(.08+((i*5)%4)*.04),8);
+}
+function sampleDesk(){
+  const c=$('desk'),gh=gridH(),cv=document.createElement('canvas');cv.width=GW;cv.height=gh;const ctx=cv.getContext('2d',{willReadFrequently:true});
+  ctx.drawImage(c,win.offsetLeft,win.offsetTop,win.clientWidth,win.clientHeight,0,0,GW,gh);
+  state.desk={analysis:T.analyze(ctx.getImageData(0,0,GW,gh).data,6)};
+}
+function setMaterial(m){
+  state.material=m;state.accentIndex=null;
+  if(m==='vibrant')sampleDesk();
+  $('mat-wp').setAttribute('aria-pressed',String(m!=='vibrant'));$('mat-vb').setAttribute('aria-pressed',String(m==='vibrant'));
+  apply();refreshSettings();
+}
+$('mat-wp').onclick=()=>setMaterial('wallpaper');
+$('mat-vb').onclick=()=>setMaterial('vibrant');
+window.addEventListener('resize',()=>{drawDesk();if(vib()){sampleDesk();apply()}});
+
 /* ---------- 시작 ---------- */
+drawDesk();
 useBuiltin(state.id);
+dash=EveDash.init({dash:$('dash'),tools:$('dtools'),gallery:$('gallery'),win,icons,onLayout:()=>requestAnimationFrame(updateGlass),contrastAt,
+  openPalette,tabs:()=>TABS,openTab,sleepAll,memTotal:()=>'1.2 GB'});
+if(state.material==='vibrant')setMaterial('vibrant');
 })();
 </script>
