@@ -41,14 +41,61 @@ h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
 
 /* ---------- 브라우저 창 ---------- */
 .win{position:relative;min-width:880px;height:600px;background:var(--bg);color:var(--text);border-radius:12px;overflow:hidden;isolation:isolate;
-  box-shadow:0 0 0 1px rgba(0,0,0,.2),0 24px 60px rgba(0,0,0,.35);--side:64px;--top:8px}
+  box-shadow:0 0 0 1px rgba(0,0,0,.2),0 24px 60px rgba(0,0,0,.35);--side:64px;--top:8px;--gblur:24px;--grain-o:.06;--grain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 .win.expanded{--side:248px}
 .win.top{--side:0px;--top:60px}
 .bgm{position:absolute;inset:0;z-index:0;overflow:hidden}
 .bgm>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(var(--blur));transform:scale(var(--bgscale,1))}
 /* 유리 카드: 바탕색 + 영역마다 자동 계산된 불투명도(--ga) + 흐림 */
-.glass{background:rgba(var(--bg-rgb),var(--ga,.6));-webkit-backdrop-filter:blur(24px) saturate(150%);backdrop-filter:blur(24px) saturate(150%);
-  border:1px solid var(--glass-edge);box-shadow:inset 0 1px 0 var(--glass-hi),0 10px 30px rgba(0,0,0,.22)}
+.glass,.glass-demo{background:rgba(var(--bg-rgb),var(--ga,.6));-webkit-backdrop-filter:blur(var(--gblur)) saturate(150%);backdrop-filter:blur(var(--gblur)) saturate(150%);
+  border:1px solid var(--glass-edge);box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 2px rgba(0,0,0,.12),0 12px 32px rgba(0,0,0,.22)}
+/* 유리 질감: 아주 옅은 입자 */
+.glass::after,.glass-demo::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background-image:var(--grain);opacity:var(--grain-o);mix-blend-mode:overlay}
+/* 유리 효과 끔: 불투명한 단색 카드, 흐림 계산 없음 */
+.win.solid .glass,.win.solid .glass-demo{background:var(--surface);-webkit-backdrop-filter:none;backdrop-filter:none;border-color:var(--edge-strong);box-shadow:0 1px 2px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.18)}
+.win.solid .glass::after,.win.solid .glass-demo::after{display:none}
+/* 스위치 */
+.switch{position:relative;width:36px;height:20px;border-radius:999px;border:0;background:var(--edge-strong);cursor:pointer;flex:none;padding:0;transition:background 150ms}
+.switch::before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform 150ms cubic-bezier(.23,1,.32,1)}
+.switch[aria-checked="true"]{background:var(--accent)}
+.switch[aria-checked="true"]::before{transform:translateX(16px)}
+/* 레일 툴팁 */
+.tip{position:absolute;z-index:8;pointer-events:none;padding:4px 8px;border-radius:6px;font-size:12px;background:var(--float);color:var(--text);box-shadow:0 0 0 1px var(--edge-strong),0 4px 12px rgba(0,0,0,.3);white-space:nowrap;transform:translateY(-50%)}
+/* 설정 창 */
+.settings{position:relative;margin-top:3%;width:min(760px,92%);height:min(520px,90%);background:var(--float);border-radius:14px;box-shadow:0 0 0 1px var(--edge-strong),0 24px 60px rgba(0,0,0,.45);display:grid;grid-template-columns:184px 1fr;overflow:hidden}
+.snav{background:var(--surface);border-right:1px solid var(--edge);padding:16px 8px;display:flex;flex-direction:column;gap:2px}
+.snav h2{font-size:15px;margin:0 8px 12px;font-weight:600}
+.snav button{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;border:0;background:none;font:inherit;color:var(--text-dim);cursor:pointer;text-align:left}
+.snav button:hover{background:rgba(255,255,255,.06);color:var(--text)}
+.snav button[aria-current="page"]{background:var(--float);color:var(--text);font-weight:500;box-shadow:inset 0 0 0 1px var(--edge)}
+.snav button i{width:16px;height:16px;display:grid;place-items:center;color:var(--text-faint)}
+.snav button[aria-current="page"] i{color:var(--accent)}
+.ic{display:inline-grid;place-items:center;color:var(--text-faint);flex:none}
+.ibtn svg,.nav button svg{display:block}
+.spanel{overflow:auto;padding:24px 24px 32px;display:flex;flex-direction:column;gap:24px;min-width:0}
+.spanel h3{font-size:18px;font-weight:600;margin:0;padding-right:40px}
+.sgroup h4{font-size:12px;color:var(--text-dim);font-weight:500;margin:0 0 4px}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;min-height:52px}
+.srow+.srow{border-top:1px solid var(--edge)}
+.srow .lbl{display:flex;flex-direction:column;gap:2px;min-width:0}
+.srow .lbl b{font-weight:500;color:var(--text)}
+.srow .lbl small{color:var(--text-faint);font-size:12px;line-height:1.5}
+.srow.off{opacity:.45}
+.srow.off input,.srow.off button{pointer-events:none}
+.srow .range{width:200px;flex:none}
+.srow .range span{min-width:64px;text-align:right;font-size:12px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.sclose{position:absolute;top:12px;right:12px}
+.sel{font:inherit;background:var(--bg);color:var(--text);border:0;box-shadow:inset 0 0 0 1px var(--edge-strong);border-radius:8px;padding:6px 8px;min-height:32px;cursor:pointer}
+.gpreview{position:relative;height:136px;border-radius:12px;background-size:cover;background-position:center;overflow:hidden;box-shadow:inset 0 0 0 1px var(--edge-strong);flex:none}
+.gpreview .glass-demo{position:absolute;border-radius:12px}
+.gpreview .gd1{left:12px;top:12px;bottom:12px;width:52px;display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:10px}
+.gpreview .gd1 i{width:28px;height:28px;border-radius:8px;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px var(--edge)}
+.gpreview .gd2{left:76px;bottom:12px;width:min(300px,52%);padding:10px 12px;display:flex;flex-direction:column;gap:6px;color:var(--text)}
+.gpreview .gd2 b{font-weight:500;font-size:12px}
+.gpreview .gd2 span{height:28px;border-radius:8px;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px var(--edge-strong);font-size:11px;color:var(--text-faint);display:flex;align-items:center;padding:0 8px}
+.gpreview .gd3{right:12px;top:12px;width:72px;height:72px;padding:8px;display:flex;flex-direction:column;justify-content:space-between;color:var(--text)}
+.gpreview .gd3 small{font-size:10px;color:var(--text-dim)}.gpreview .gd3 b{font-size:26px;font-weight:600;line-height:1}
+.oschip{font-size:11px;color:var(--text-faint);padding:2px 8px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--edge-strong);white-space:nowrap}
 .lights{display:flex;gap:8px;align-items:center;height:20px}
 .light{width:20px;height:20px;display:grid;place-items:center;border:0;background:none;padding:0;cursor:pointer;margin:0 -4px}
 .light i{width:12px;height:12px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:9px;line-height:1;color:transparent;font-weight:600}
@@ -216,7 +263,7 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
 .range input{flex:1;accent-color:var(--accent)}
 .msg{font-size:12px;color:var(--text-dim);margin-top:8px}
 .msg:empty{display:none}
-@media (prefers-reduced-motion: reduce){.side,.view,.win.focus .side,.win.focus .strip,.drawer{transition:none}.peek{animation:none}.fav{transition:none}}
+@media (prefers-reduced-motion: reduce){.side,.view,.win.focus .side,.win.focus .strip,.drawer,.switch,.switch::before{transition:none}.peek{animation:none}.fav{transition:none}}
 </style>
 
 <div class="wrap">
@@ -227,6 +274,7 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
 
   <div class="controls" role="toolbar" aria-label="시안 조작">
     <button class="obtn" id="openTheme">테마 꾸미기</button>
+    <button class="obtn" id="openSettings">설정</button>
     <div class="group"><span>화면</span>
       <div class="seg"><button id="p-new" aria-pressed="true">새 탭</button><button id="p-page" aria-pressed="false">웹 페이지</button></div></div>
     <div class="group"><span>탭 위치</span>
@@ -254,8 +302,9 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
         <div class="spdots" role="group" aria-label="공간"><button class="spdot" aria-pressed="true" aria-label="업무 공간"><i></i></button><button class="spdot" aria-pressed="false" aria-label="개인 공간"><i></i></button></div>
         <div class="mtabs" id="miniTabs"></div>
         <div class="mfoot">
-          <button class="ibtn" data-open="theme" aria-label="테마 꾸미기">◐</button>
-          <button class="ibtn" data-expand="1" aria-label="사이드바 펼치기">»</button>
+          <button class="ibtn" data-open="theme" aria-label="테마 꾸미기" data-icon="theme"></button>
+          <button class="ibtn" data-open="settings" aria-label="설정" data-icon="sliders"></button>
+          <button class="ibtn" data-expand="1" aria-label="사이드바 펼치기" data-icon="expand"></button>
           <button class="memmini" data-open="mem" style="border:0;background:none;font:inherit;font-size:10px;cursor:pointer;color:var(--text-faint)">1.2G</button>
         </div>
       </div>
@@ -264,12 +313,12 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
           <div class="lights" aria-label="창 버튼">
             <button class="light c" aria-label="닫기"><i>×</i></button><button class="light m" aria-label="최소화"><i>−</i></button><button class="light x" aria-label="최대화"><i>+</i></button>
           </div>
-          <div class="nav" aria-label="탐색"><button aria-label="뒤로">←</button><button aria-label="앞으로" disabled>→</button><button aria-label="새로고침">↻</button></div>
+          <div class="nav" aria-label="탐색"><button aria-label="뒤로" data-icon="back"></button><button aria-label="앞으로" disabled data-icon="forward"></button><button aria-label="새로고침" data-icon="reload"></button></div>
         </div>
-        <button class="addr" data-open="palette"><span aria-hidden="true">⌕</span><span class="grow">검색 또는 주소 입력</span><kbd>⌘K</kbd></button>
+        <button class="addr" data-open="palette"><span class="ic" data-icon="search"></span><span class="grow">검색 또는 주소 입력</span><kbd>⌘K</kbd></button>
         <div class="spaces" role="group" aria-label="공간"><button aria-pressed="true">업무</button><button aria-pressed="false">개인</button><button aria-pressed="false" aria-label="공간 추가">+</button></div>
         <div class="tabs" id="sideTabs"></div>
-        <div class="foot"><button class="total" data-open="mem">Eve 전체 1.2 GB</button><div class="acts"><button class="ibtn" data-open="theme" aria-label="테마 꾸미기">◐</button><button class="ibtn" data-expand="0" aria-label="사이드바 접기">«</button></div></div>
+        <div class="foot"><button class="total" data-open="mem">Eve 전체 1.2 GB</button><div class="acts"><button class="ibtn" data-open="theme" aria-label="테마 꾸미기" data-icon="theme"></button><button class="ibtn" data-open="settings" aria-label="설정" data-icon="sliders"></button><button class="ibtn" data-expand="0" aria-label="사이드바 접기" data-icon="collapse"></button></div></div>
       </div>
     </aside>
 
@@ -279,7 +328,7 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
       </div>
       <span class="space">업무 ▾</span><span class="sep"></span>
       <div class="tabs" id="topTabs"></div>
-      <div class="tools"><span class="memtxt">1.2 GB</span><button class="ibtn" data-open="theme" aria-label="테마 꾸미기">◐</button><button class="ibtn" data-open="palette" aria-label="커맨드 팔레트">⌕</button></div>
+      <div class="tools"><span class="memtxt">1.2 GB</span><button class="ibtn" data-open="theme" aria-label="테마 꾸미기" data-icon="theme"></button><button class="ibtn" data-open="settings" aria-label="설정" data-icon="sliders"></button><button class="ibtn" data-open="palette" aria-label="커맨드 팔레트" data-icon="search"></button></div>
     </div>
 
     <main class="view blank" id="view">
@@ -287,7 +336,7 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
         <div class="w-date glass" id="wDate"><div class="wd" id="wd">수요일</div><div class="dd" id="dd">19</div><div class="mm" id="mm">8월 · 21:30</div></div>
         <div class="w-search glass" id="wSearch">
           <div class="greet" id="greet"><b id="greetText">좋은 저녁이에요</b></div>
-          <button class="sbox" data-open="palette"><span aria-hidden="true">⌕</span><span class="grow">검색하거나 주소를 입력하세요</span><kbd>⌘K</kbd></button>
+          <button class="sbox" data-open="palette"><span class="ic" data-icon="search"></span><span class="grow">검색하거나 주소를 입력하세요</span><kbd>⌘K</kbd></button>
         </div>
         <div class="w-fav glass" id="wFav"><h3>즐겨찾기</h3><div class="favs" id="favs"></div></div>
       </section>
@@ -304,7 +353,7 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
     </main>
 
     <aside class="drawer" id="drawer" aria-label="테마 꾸미기" aria-hidden="true">
-      <div class="dhead"><h3>테마 꾸미기</h3><button class="ibtn" id="closeDrawer" aria-label="닫기">✕</button></div>
+      <div class="dhead"><h3>테마 꾸미기</h3><button class="ibtn" id="closeDrawer" aria-label="닫기" data-icon="close"></button></div>
       <div class="dbody">
         <section class="dsec"><h4>기본 테마</h4><div class="tgrid" id="tgrid"></div></section>
         <section class="dsec"><h4>내 배경 (이미지 · GIF · 영상)</h4>
@@ -324,9 +373,11 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
           <div class="chips"><button class="chip" data-widget="date" aria-pressed="true">날짜</button><button class="chip" data-widget="greet" aria-pressed="true">인사말</button><button class="chip" data-widget="fav" aria-pressed="true">즐겨찾기</button></div>
         </section>
         <section class="dsec"><h4>현재 상태</h4><div class="facts" id="facts"></div></section>
+        <section class="dsec"><button class="wbtn" data-open="settings" style="width:100%">유리 효과 설정 열기</button></section>
       </div>
     </aside>
 
+    <div class="tip" id="tip" hidden></div>
     <div class="scrim" id="scrim" hidden></div>
   </div>
   </div>
@@ -360,6 +411,20 @@ kbd{font-family:inherit;font-size:11px;color:var(--text-faint);padding:1px 4px;b
 (function(){
 'use strict';
 const T=window.EveTheme, WP=window.EveWallpapers;
+/* 선 아이콘: 24 격자, 굵기 1.75, 끝 둥글게 — 모든 아이콘을 같은 규칙으로 */
+const ICON={
+  theme:'<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/>',
+  sliders:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  expand:'<path d="M10 7l5 5-5 5"/>', collapse:'<path d="M14 7l-5 5 5 5"/>',
+  search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  back:'<path d="M19 12H5M11 6l-6 6 6 6"/>', forward:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  reload:'<path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 5v4h-4"/>',
+  close:'<path d="M6 6l12 12M18 6L6 18"/>',
+  window:'<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17"/>',
+  grid:'<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+  chip:'<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/>'};
+function icons(root){(root||document).querySelectorAll('[data-icon]').forEach(el=>{const d=ICON[el.dataset.icon];if(d&&!el.firstElementChild)el.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+d+'</svg>')})}
+icons(document);
 const $=id=>document.getElementById(id);
 const win=$('win'),view=$('view'),scrim=$('scrim'),drawer=$('drawer'),bgm=$('bgm');
 
@@ -375,7 +440,7 @@ function renderTabs(){
   const row=(x,i)=>`<button class="tab${x.on?' on':''}${x.s==='asleep'?' asleep':''}" data-i="${i}"><span class="lamp ${x.s}"></span><span class="t">${x.t}</span><span class="mem">${x.m}</span></button>`;
   $('sideTabs').innerHTML=TABS.map(row).join('')+'<button class="tab newtab" data-new="1"><span class="dot">+</span><span class="t">새 탭</span></button>';
   $('topTabs').innerHTML=TABS.map(row).join('')+'<button class="ibtn" data-new="1" aria-label="새 탭">+</button>';
-  $('miniTabs').innerHTML=TABS.map((x,i)=>`<button class="mtab${x.on?' on':''}" data-i="${i}" aria-label="${x.t}" title="${x.t}"><span class="lamp ${x.s}"></span>${x.l}</button>`).join('')+'<button class="mtab add" data-new="1" aria-label="새 탭">+</button>';
+  $('miniTabs').innerHTML=TABS.map((x,i)=>`<button class="mtab${x.on?' on':''}" data-i="${i}" aria-label="${x.t}"><span class="lamp ${x.s}"></span>${x.l}</button>`).join('')+'<button class="mtab add" data-new="1" aria-label="새 탭">+</button>';
 }
 renderTabs();
 
@@ -409,8 +474,12 @@ function tick(){
 tick();setInterval(tick,30000);
 
 /* ---------- 테마 ---------- */
-const state={source:'builtin',id:'ink',seed:'#6A8CFF',mode:'auto',analysis:null,grid:null,accentIndex:null,theme:null,kind:'',mb:0,widgets:{date:true,greet:true,fav:true},alphas:[]};
-try{const s=JSON.parse(localStorage.getItem('eve-theme2')||'null');if(s){if(WP.list.some(x=>x.id===s.id))state.id=s.id;state.mode=s.mode||'auto';if(s.widgets)Object.assign(state.widgets,s.widgets)}}catch(e){}
+const state={source:'builtin',id:'ink',seed:'#6A8CFF',mode:'auto',analysis:null,grid:null,accentIndex:null,theme:null,kind:'',mb:0,widgets:{date:true,greet:true,fav:true},alphas:[],glass:{on:true,blur:24,extra:0,edge:true,grain:true,followOS:true},sleepAfter:'30',budget:25};
+try{const s=JSON.parse(localStorage.getItem('eve-theme2')||'null');if(s){if(WP.list.some(x=>x.id===s.id))state.id=s.id;state.mode=s.mode||'auto';if(s.widgets)Object.assign(state.widgets,s.widgets);if(s.glass)Object.assign(state.glass,s.glass);if(s.sleepAfter)state.sleepAfter=s.sleepAfter;if(s.budget)state.budget=s.budget}}catch(e){}
+const RT=window.matchMedia?window.matchMedia('(prefers-reduced-transparency: reduce)'):null;
+const osReduce=()=>!!(RT&&RT.media!=='not all'&&RT.matches);
+const glassOn=()=>state.glass.on&&!(state.glass.followOS&&osReduce());
+if(RT&&RT.addEventListener)RT.addEventListener('change',()=>apply());
 const GW=64;
 function gridH(){const r=win.getBoundingClientRect();return Math.max(24,Math.round(GW*r.height/r.width))}
 function sampleEl(el,w,h){
@@ -438,7 +507,7 @@ function cssVars(t){
   const h=T.hex,r=win.style,dark=t.mode==='dark';
   [['--bg',h(t.bg)],['--surface',h(t.surface)],['--float',h(t.float)],['--text',h(t.text)],['--text-dim',h(t.textDim)],['--text-faint',h(t.textFaint)],
    ['--accent',h(t.accent)],['--on-accent',h(t.onAccent)],['--edge',t.edge],['--edge-strong',t.edgeStrong],['--bg-rgb',t.bg.join(',')],
-   ['--glass-edge',dark?'rgba(255,255,255,.14)':'rgba(255,255,255,.65)'],['--glass-hi',dark?'rgba(255,255,255,.08)':'rgba(255,255,255,.7)']].forEach(([k,v])=>r.setProperty(k,v));
+   ['--glass-edge',dark?'rgba(255,255,255,.14)':'rgba(255,255,255,.65)'],['--glass-hi',!state.glass.edge?'transparent':dark?'rgba(255,255,255,.1)':'rgba(255,255,255,.75)']].forEach(([k,v])=>r.setProperty(k,v));
 }
 // 유리 카드마다 바로 뒤 배경의 밝기로 불투명도 계산
 function updateGlass(){
@@ -448,16 +517,23 @@ function updateGlass(){
     const r=el.getBoundingClientRect();if(!r.width||!r.height)return;
     let x=(r.left-wr.left)/wr.width,y=(r.top-wr.top)/wr.height,w=r.width/wr.width,h=r.height/wr.height;
     if(x<0){w+=x;x=0}if(y<0){h+=y;y=0}w=Math.min(w,1-x);h=Math.min(h,1-y);if(w<=0.005||h<=0.005)return;
-    const worst=T.regionWorst(state.grid,{x,y,w,h},t.mode),a=T.alphaFor(t,worst,4.5,.3);
+    const worst=T.regionWorst(state.grid,{x,y,w,h},t.mode),a=Math.min(.96,T.alphaFor(t,worst,4.5,.3)+state.glass.extra/100);
     el.style.setProperty('--ga',a);
     const surf=T.mix(t.bg,T.oklch(worst,0,0),a);al.push({a,c:T.contrast(t.textFaint,surf)});
   });
   state.alphas=al;renderFacts();
+  const avg=al.length?al.reduce((m,x)=>m+x.a,0)/al.length:.6;
+  document.querySelectorAll('.glass-demo').forEach(d=>d.style.setProperty('--ga',avg.toFixed(2)));
+}
+function glassVars(){
+  win.classList.toggle('solid',!glassOn());
+  win.style.setProperty('--gblur',state.glass.blur+'px');
+  win.style.setProperty('--grain-o',state.glass.grain?.06:0);
 }
 function apply(){
-  state.theme=T.generate(currentSpec());cssVars(state.theme);
-  requestAnimationFrame(updateGlass);renderDrawer();
-  try{localStorage.setItem('eve-theme2',JSON.stringify({id:state.id,mode:state.mode,widgets:state.widgets}))}catch(e){}
+  state.theme=T.generate(currentSpec());cssVars(state.theme);glassVars();
+  requestAnimationFrame(updateGlass);renderDrawer();refreshSettings();
+  try{localStorage.setItem('eve-theme2',JSON.stringify({id:state.id,mode:state.mode,widgets:state.widgets,glass:state.glass,sleepAfter:state.sleepAfter,budget:state.budget}))}catch(e){}
 }
 const thumbs={};
 WP.list.forEach(x=>{const c=document.createElement('canvas');c.width=192;c.height=120;WP.draw(x.id,c.getContext('2d'),192,120);thumbs[x.id]=c.toDataURL('image/jpeg',.85)});
@@ -480,7 +556,7 @@ function renderFacts(){
   const src=state.source==='builtin'?`기본 테마 · ${state.kind}`:state.source==='color'?'내 색':`내 배경 (${state.kind})`;
   const al=state.alphas, minC=al.length?Math.min(...al.map(x=>x.c)):0, aMin=al.length?Math.min(...al.map(x=>x.a)):0, aMax=al.length?Math.max(...al.map(x=>x.a)):0;
   $('facts').innerHTML=`<div>테마: <b>${src}</b> · ${t.mode==='dark'?'어두운':'밝은'} UI</div>`+
-    (al.length?`<div>유리 카드 불투명도: <b>${Math.round(aMin*100)}~${Math.round(aMax*100)}%</b> (카드마다 뒤 배경에 맞춰 계산)</div><div>가장 옅은 글자의 최소 대비: <b>${minC.toFixed(1)} : 1</b> ${minC>=4.5?'(기준 4.5 통과)':'(기준 미달)'}</div>`:'')+
+    (!glassOn()?`<div>유리 효과: <b>꺼짐</b> (불투명한 단색 카드)</div>`:al.length?`<div>유리 카드 불투명도: <b>${Math.round(aMin*100)}~${Math.round(aMax*100)}%</b> (카드마다 뒤 배경에 맞춰 계산)</div><div>가장 옅은 글자의 최소 대비: <b>${minC.toFixed(1)} : 1</b> ${minC>=4.5?'(기준 4.5 통과)':'(기준 미달)'}</div>`:'')+
     `<div>배경 메모리 예상: <b>약 ${state.mb} MB</b></div>`;
 }
 
@@ -528,7 +604,7 @@ document.addEventListener('click',e=>{
   const wd=e.target.closest('[data-widget]');if(wd){state.widgets[wd.dataset.widget]=!state.widgets[wd.dataset.widget];apply();return}
   const sw=e.target.closest('[data-sw]');if(sw){state.accentIndex=+sw.dataset.sw;apply();return}
   const o=e.target.closest('[data-open]');if(!o)return;
-  const k=o.dataset.open;if(k==='palette')openPalette();else if(k==='peek')openPeek();else if(k==='mem')openMem();else if(k==='theme')openDrawer();
+  const k=o.dataset.open;if(k==='settings'){openSettings(o.dataset.cat||'look');return}if(k==='palette')openPalette();else if(k==='peek')openPeek();else if(k==='mem')openMem();else if(k==='theme')openDrawer();
 });
 function openDrawer(){closeOverlay();drawer.classList.add('open');drawer.setAttribute('aria-hidden','false');$('closeDrawer').focus()}
 function closeDrawer(){drawer.classList.remove('open');drawer.setAttribute('aria-hidden','true')}
@@ -542,6 +618,8 @@ const ITEMS=[
   {g:'탭',t:'eve / docs — GitHub',r:'업무 공간',lamp:'bg'},
   {g:'기록',t:'github.com/servo/servo',r:'3일 전'},
   {g:'명령',t:'테마 꾸미기',r:'',act:openDrawer},
+  {g:'명령',t:'설정 열기',r:'⌘,',act:()=>openSettings('look')},
+  {g:'명령',t:'유리 효과 켜기 / 끄기',r:'',act:()=>{state.glass.on=!state.glass.on;apply()}},
   {g:'명령',t:'사이드바 펼치기',r:'⌘\\',act:()=>$('s-full').click()},
   {g:'명령',t:'상단 탭으로 전환',r:'⌘⇧V',act:()=>$('m-top').click()},
   {g:'명령',t:'집중 모드 켜기',r:'⌘⇧F',act:()=>$('f-on').click()},
@@ -579,11 +657,139 @@ function openMem(){
   scrim.hidden=false;
   $('sleepAll').onclick=()=>{sleepAll();closeOverlay()};
 }
-function closeOverlay(){scrim.hidden=true;scrim.innerHTML=''}
+function closeOverlay(){scrim.hidden=true;scrim.innerHTML='';settingsCat=null}
 scrim.addEventListener('click',e=>{if(e.target===scrim)closeOverlay()});
 document.addEventListener('keydown',e=>{
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();scrim.hidden?openPalette():closeOverlay()}
+  else if((e.metaKey||e.ctrlKey)&&e.key===','){e.preventDefault();openSettings('look')}
   else if(e.key==='Escape'){if(!scrim.hidden)closeOverlay();else if(drawer.classList.contains('open'))closeDrawer()}});
+
+/* ---------- 설정 창 ---------- */
+let settingsCat=null;
+const CATS=[['look','theme','모양'],['tabs','window','탭과 창'],['newtab','grid','새 탭'],['memory','chip','메모리']];
+const pressed=id=>$(id).getAttribute('aria-pressed')==='true';
+function sw(key,on,label,desc,off){return `<div class="srow${off?' off':''}"><div class="lbl"><b id="l-${key}">${label}</b>${desc?`<small>${desc}</small>`:''}</div><button class="switch" role="switch" aria-checked="${on}" aria-labelledby="l-${key}" data-set="${key}"${off?' tabindex="-1"':''}></button></div>`}
+function rangeRow(key,label,desc,min,max,val,txt,off){return `<div class="srow${off?' off':''}"><div class="lbl"><b id="l-${key}">${label}</b>${desc?`<small>${desc}</small>`:''}</div><div class="range"><input type="range" min="${min}" max="${max}" value="${val}" data-range="${key}" aria-labelledby="l-${key}"${off?' tabindex="-1"':''}><span id="v-${key}">${txt}</span></div></div>`}
+function segRow(label,desc,name,opts,cur,off){return `<div class="srow${off?' off':''}"><div class="lbl"><b>${label}</b>${desc?`<small>${desc}</small>`:''}</div><div class="mseg" role="group" aria-label="${label}">${opts.map(([v,t])=>`<button data-seg="${name}" data-v="${v}" aria-pressed="${v===cur}"${off?' tabindex="-1"':''}>${t}</button>`).join('')}</div></div>`}
+function wallpaperThumb(){
+  const el=bgm.firstElementChild;if(!el)return '';
+  try{const c=document.createElement('canvas');c.width=520;c.height=Math.round(520*win.clientHeight/win.clientWidth);
+    const iw=el.videoWidth||el.naturalWidth||el.width,ih=el.videoHeight||el.naturalHeight||el.height,s=Math.max(c.width/iw,c.height/ih);
+    c.getContext('2d').drawImage(el,(c.width-iw*s)/2,(c.height-ih*s)/2,iw*s,ih*s);return c.toDataURL('image/jpeg',.8)}catch(e){return ''}
+}
+const extraTxt=v=>v>0?`자동 +${v}%`:'자동';
+function panelHTML(cat){
+  const g=state.glass,on=glassOn(),os=osReduce();
+  if(cat==='look'){
+    const thumb=wallpaperThumb();
+    return `<h3>모양</h3>
+    <div class="gpreview" style="${thumb?`background-image:url(${thumb})`:`background:var(--bg)`}" aria-label="유리 효과 미리보기" role="img">
+      <div class="glass-demo gd1"><i></i><i></i><i></i></div>
+      <div class="glass-demo gd2"><b>좋은 저녁이에요</b><span>⌕ 검색하거나 주소를 입력하세요</span></div>
+      <div class="glass-demo gd3"><small>수요일</small><b>19</b></div>
+    </div>
+    <div class="sgroup"><h4>유리 효과</h4>
+      ${sw('on',g.on,'반투명 유리 효과','끄면 카드가 불투명한 단색이 되고, 흐림 계산이 없어져 GPU를 덜 씁니다')}
+      ${rangeRow('blur','흐림 정도','유리 뒤로 비치는 배경을 얼마나 흐리게 할지 정합니다',8,40,g.blur,g.blur+'px',!on)}
+      ${rangeRow('extra','불투명도','글자가 읽히는 최소값은 항상 자동으로 지키고, 그보다 진하게만 조절할 수 있습니다',0,40,g.extra,extraTxt(g.extra),!on)}
+      ${sw('edge',g.edge,'가장자리 빛','카드 위쪽에 얇은 빛을 넣어 유리의 두께를 표현합니다',!on)}
+      ${sw('grain',g.grain,'유리 질감','아주 옅은 입자를 더해 실제 유리처럼 보이게 합니다',!on)}
+      <div class="srow"><div class="lbl"><b id="l-followOS">운영체제의 '투명도 줄이기' 따르기</b><small>OS 손쉬운 사용 설정에서 투명도 줄이기를 켜면 유리 효과를 자동으로 끕니다</small></div><div class="row" style="flex-wrap:nowrap"><span class="oschip">현재 OS: ${RT&&RT.media!=='not all'?(os?'켜짐':'꺼짐'):'알 수 없음'}</span><button class="switch" role="switch" aria-checked="${g.followOS}" aria-labelledby="l-followOS" data-set="followOS"></button></div></div>
+    </div>
+    <div class="sgroup"><h4>테마</h4>
+      <div class="srow"><div class="lbl"><b>현재 테마</b><small>${state.source==='builtin'?'기본 테마 · '+state.kind:state.source==='color'?'내 색':'내 배경 · '+state.kind}</small></div><button class="wbtn" data-goto="theme">테마 꾸미기 열기</button></div>
+      ${segRow('밝기','배경에 맞출지, 항상 어둡게 또는 밝게 할지 고릅니다','mode',[['auto','배경 따라'],['dark','어둡게'],['light','밝게']],state.mode)}
+    </div>`;
+  }
+  if(cat==='tabs'){
+    const top=pressed('m-top');
+    return `<h3>탭과 창</h3>
+    <div class="sgroup"><h4>탭</h4>
+      ${segRow('탭 위치','세로 탭은 레일·사이드바에, 상단 탭은 위쪽 떠 있는 줄에 표시합니다','tabpos',[['side','세로'],['top','상단']],top?'top':'side')}
+      ${segRow('사이드바','접으면 아이콘만 있는 얇은 레일이 됩니다','sidebar',[['mini','접기'],['full','펼치기']],pressed('s-full')?'full':'mini',top)}
+    </div>
+    <div class="sgroup"><h4>집중 모드</h4>
+      ${sw('focus',pressed('f-on'),'집중 모드','UI를 숨기고 웹 페이지만 보여줍니다. 가장자리에 마우스를 잠시 두면 UI가 나타납니다')}
+      <div class="srow"><div class="lbl"><b>단축키</b><small>집중 모드 켜고 끄기</small></div><kbd>⌘⇧F</kbd></div>
+    </div>`;
+  }
+  if(cat==='newtab'){
+    const w=state.widgets;
+    return `<h3>새 탭</h3>
+    <div class="sgroup"><h4>위젯</h4>
+      ${sw('w-date',w.date,'날짜','왼쪽 위에 요일, 날짜, 시각을 보여줍니다')}
+      ${sw('w-greet',w.greet,'인사말','검색창 위에 시간대에 맞는 인사말을 보여줍니다')}
+      ${sw('w-fav',w.fav,'즐겨찾기','오른쪽 아래에 자주 가는 사이트 9개를 보여줍니다')}
+      <div class="srow"><div class="lbl"><b>검색창</b><small>새 탭의 기본 요소라서 끌 수 없습니다</small></div><span class="oschip">항상 표시</span></div>
+    </div>`;
+  }
+  const sel=(v,t)=>`<option value="${v}"${state.sleepAfter===v?' selected':''}>${t}</option>`;
+  return `<h3>메모리</h3>
+  <div class="sgroup"><h4>표시</h4>
+    ${sw('mem',pressed('mem-on'),'메모리 사용량 표시','사이드바 아래에 전체 사용량을, 탭에 마우스를 올리면 탭별 사용량을 보여줍니다')}
+  </div>
+  <div class="sgroup"><h4>절약</h4>
+    <div class="srow"><div class="lbl"><b id="l-sleep">안 쓰는 탭 재우기</b><small>이 시간 동안 보지 않은 탭의 메모리를 비웁니다. 소리 재생·작성 중인 탭은 제외합니다</small></div><select class="sel" data-select="sleep" aria-labelledby="l-sleep">${sel('10','10분 후')}${sel('30','30분 후')}${sel('60','1시간 후')}${sel('never','재우지 않음')}</select></div>
+    ${rangeRow('budget','Eve 메모리 예산','이 값을 넘으면 오래된 탭부터 자동으로 재웁니다',10,50,state.budget,`시스템의 ${state.budget}%`)}
+    <div class="srow"><div class="lbl"><b>지금 사용량</b><small>탭·배경·확장·AI별 사용량과 바로 재우기</small></div><button class="wbtn" data-goto="mem">자세히 보기</button></div>
+  </div>`;
+}
+function openSettings(cat){
+  closeDrawer();settingsCat=cat;
+  scrim.innerHTML=`<div class="settings" role="dialog" aria-modal="true" aria-label="설정"><nav class="snav" aria-label="설정 항목"><h2>설정</h2>${CATS.map(([k,i,t])=>`<button data-cat="${k}"${k===cat?' aria-current="page"':''}><i data-icon="${i}"></i>${t}</button>`).join('')}</nav><div class="spanel" id="spanel">${panelHTML(cat)}</div><button class="ibtn sclose" id="sclose" aria-label="설정 닫기" data-icon="close"></button></div>`;
+  scrim.hidden=false;icons(scrim);updateGlass();
+  const box=scrim.querySelector('.settings');
+  box.addEventListener('click',onSettingsClick);
+  box.addEventListener('input',onSettingsInput);
+  box.addEventListener('change',onSettingsInput);
+  const cur=box.querySelector('[aria-current="page"]');if(cur)cur.focus();
+}
+function refreshSettings(){
+  if(!settingsCat||scrim.hidden)return;const p=$('spanel');if(!p)return;
+  const y=p.scrollTop;p.innerHTML=panelHTML(settingsCat);icons(p);p.scrollTop=y;updateGlassDemo();
+}
+function updateGlassDemo(){const al=state.alphas,avg=al.length?al.reduce((m,x)=>m+x.a,0)/al.length:.6;document.querySelectorAll('.glass-demo').forEach(d=>d.style.setProperty('--ga',avg.toFixed(2)))}
+function onSettingsClick(e){
+  e.stopPropagation();
+  if(e.target.closest('#sclose')){closeOverlay();return}
+  const c=e.target.closest('[data-cat]');
+  if(c){settingsCat=c.dataset.cat;scrim.querySelectorAll('.snav button').forEach(b=>b.toggleAttribute('aria-current',b===c));scrim.querySelectorAll('.snav button[aria-current]').forEach(b=>b.setAttribute('aria-current','page'));refreshSettings();return}
+  const go=e.target.closest('[data-goto]');
+  if(go){closeOverlay();go.dataset.goto==='theme'?openDrawer():openMem();return}
+  const sg=e.target.closest('[data-seg]');
+  if(sg){const n=sg.dataset.seg,v=sg.dataset.v;
+    if(n==='mode'){state.mode=v;if(state.source==='color')useColor(state.seed);else apply();return}
+    if(n==='tabpos')$(v==='top'?'m-top':'m-side').click();
+    if(n==='sidebar')$(v==='full'?'s-full':'s-mini').click();
+    refreshSettings();return}
+  const s=e.target.closest('[data-set]');if(!s)return;
+  const k=s.dataset.set,next=s.getAttribute('aria-checked')!=='true';
+  if(k in state.glass){state.glass[k]=next;apply();return}
+  if(k.startsWith('w-')){state.widgets[k.slice(2)]=next;apply();return}
+  if(k==='focus')$(next?'f-on':'f-off').click();
+  if(k==='mem')$(next?'mem-on':'mem-off').click();
+  refreshSettings();
+}
+function onSettingsInput(e){
+  const r=e.target.closest('[data-range]');
+  if(r){const k=r.dataset.range,v=+r.value;
+    if(k==='blur'){state.glass.blur=v;$('v-blur').textContent=v+'px';glassVars()}
+    else if(k==='extra'){state.glass.extra=v;$('v-extra').textContent=extraTxt(v);updateGlass()}
+    else if(k==='budget'){state.budget=v;$('v-budget').textContent=`시스템의 ${v}%`}
+    if(e.type==='change')try{localStorage.setItem('eve-theme2',JSON.stringify({id:state.id,mode:state.mode,widgets:state.widgets,glass:state.glass,sleepAfter:state.sleepAfter,budget:state.budget}))}catch(err){}
+    return}
+  const se=e.target.closest('[data-select]');
+  if(se&&e.type==='change'){state.sleepAfter=se.value;apply()}
+}
+$('openSettings').onclick=()=>openSettings('look');
+/* 레일 툴팁 */
+const tip=$('tip');
+$('side').addEventListener('mouseover',e=>{
+  const b=e.target.closest('.mini [aria-label]');if(!b||b.classList.contains('light')||win.classList.contains('expanded')){tip.hidden=true;return}
+  const wr=win.getBoundingClientRect(),r=b.getBoundingClientRect();
+  tip.textContent=b.getAttribute('aria-label');tip.style.left=(r.right-wr.left+12)+'px';tip.style.top=(r.top-wr.top+r.height/2)+'px';tip.hidden=false;
+});
+$('side').addEventListener('mouseleave',()=>{tip.hidden=true});
 
 /* ---------- 시작 ---------- */
 useBuiltin(state.id);
