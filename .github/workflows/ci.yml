@@ -45,7 +45,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          grep -E "^error|^warning|panicked at|FAILED|failed|^---- |assert|-->|Diff in" out.txt | head -25 | while IFS= read -r line; do
+          sed 's/\x1b\[[0-9;]*m//g' out.txt | grep -E "^error|^warning|panicked at|FAILED|^---- |assert|-->|Diff in|^\s+= help" | head -30 | while IFS= read -r line; do
             echo "::error title=${{ runner.os }}::${line}"
           done
 

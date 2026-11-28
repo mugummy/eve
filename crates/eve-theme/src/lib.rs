@@ -122,7 +122,7 @@ pub struct Analysis {
 /// RGBA 픽셀(여러 프레임을 이어 붙여도 됨)을 `k`개 색으로 묶는다.
 pub fn analyze(rgba: &[u8], k: usize) -> Option<Analysis> {
     let pts: Vec<Oklab> =
-        rgba.chunks_exact(4).filter(|p| p[3] >= 128).map(|p| Oklab::from(Rgb(p[0], p[1], p[2]))).collect();
+        rgba.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).map(|p| Oklab::from(Rgb(p[0], p[1], p[2]))).collect();
     if pts.is_empty() || k == 0 {
         return None;
     }
