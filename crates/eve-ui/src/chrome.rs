@@ -12,6 +12,7 @@
 
 use egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use crate::ai::{self, AiUi, AiView};
 use crate::backdrop::{Backdrop, Depth, Look};
 use crate::command::{self, Command, HistoryView, PaletteState};
 use crate::icons::{self, Icon};
@@ -111,6 +112,8 @@ pub struct Frame<'a> {
     pub passwords: &'a [(String, String)],
     /// 로그인 칸 아래 추천 목록
     pub login_menu: Option<LoginMenu>,
+    /// AI 패널에 그릴 것 (패널이 닫혀 있으면 None이어도 된다)
+    pub ai: Option<AiView<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +185,8 @@ pub struct ChromeState {
     pub(crate) site_anchor: Rect,
     /// 사용자 CSS 고치는 중인 글
     pub(crate) css_draft: Option<String>,
+    /// AI 패널
+    pub ai: AiUi,
     focus_reveal: bool,
     edge_since: Option<f64>,
 }
@@ -202,6 +207,7 @@ impl Default for ChromeState {
             site_panel: false,
             site_anchor: Rect::NOTHING,
             css_draft: None,
+            ai: AiUi::default(),
             focus_reveal: false,
             edge_since: None,
         }
@@ -259,12 +265,20 @@ pub fn draw(
         st.edge_since = None;
     }
 
+    let ai_on = st.ai.open && f.ai.is_some();
+    let mut ai_rect = None;
     let content = if st.focus {
-        // 집중 모드: 페이지가 창 전체. UI는 가장자리에 머물면 떠오른다
-        let painted = paint_content(ui, lk, screen);
-        after_paint(ui, lk, st, f, screen, painted, true, &mut out, &mut covers);
+        // 집중 모드: 페이지가 창 전체. UI는 가장자리에 머물면 떠오른다. AI 패널은 오른쪽에 붙인다
+        let mut page = screen;
+        if ai_on {
+            let w = ai::PANEL_W.min(screen.width() * 0.5);
+            ai_rect = Some(Rect::from_min_max(pos2(screen.max.x - w - 8.0, screen.min.y + 8.0), screen.max - vec2(8.0, 8.0)));
+            page.max.x -= w + 16.0;
+        }
+        let painted = paint_content(ui, lk, page);
+        after_paint(ui, lk, st, f, screen, painted, !ai_on, &mut out, &mut covers);
         focus_overlay(ui, lk, st, f, screen, &mut out, &mut covers);
-        screen
+        page
     } else {
         let g = if st.maximized { 0.0 } else { layout::GAP };
         // 창 둘레 여백은 창을 끄는 손잡이
@@ -294,6 +308,13 @@ pub fn draw(
                 Rect::from_min_max(pos2(screen.min.x + g, strip.max.y + g), screen.max - vec2(g, g))
             }
         };
+        // AI 패널: 페이지 오른쪽에 붙고, 페이지는 그만큼 좁아진다 (둘을 같이 본다)
+        let mut content = content;
+        if ai_on {
+            let w = ai::PANEL_W.min(content.width() * 0.5);
+            ai_rect = Some(Rect::from_min_max(pos2(content.max.x - w, content.min.y), content.max));
+            content.max.x -= w + g.max(8.0);
+        }
         // 웹 페이지 자리: 앱이 Servo 화면(또는 새 탭 대시보드)을 여기에 그린다 (떠 있는 UI보다 먼저)
         let painted = paint_content(ui, lk, content);
         let maximized = st.maximized;
@@ -341,6 +362,10 @@ pub fn draw(
             },
             None => st.site_panel = false,
         }
+    }
+    if let (Some(r), Some(v)) = (ai_rect, f.ai.as_ref()) {
+        ai::panel(ui, lk, &mut st.ai, v, r, &mut out);
+        covers.push(r);
     }
     if st.palette.open {
         command::draw(ui, lk, st, f, &mut out);
@@ -664,6 +689,10 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
             out.push(Action::Command(Command::ToggleWebDark));
         }
     }
+    y += 32.0 + space::XS;
+    if ai::button(ui, pal, row(y), st.ai.open) {
+        out.push(Action::Command(Command::ToggleAiPanel));
+    }
     y += 32.0 + space::L;
 
     // 탭 타일 (40×40). 선택 강조는 이전 탭에서 미끄러져 온다
@@ -939,6 +968,10 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     if focus_button(ui, pal, st, Rect::from_min_size(pos2(inner.max.x - 96.0 - 2.0 * space::XS, b), vec2(32.0, 32.0))) {
         out.push(Action::Command(Command::ToggleFocus));
     }
+    if ai::button(ui, pal, Rect::from_min_size(pos2(inner.max.x - 128.0 - 3.0 * space::XS, b), vec2(32.0, 32.0)), st.ai.open)
+    {
+        out.push(Action::Command(Command::ToggleAiPanel));
+    }
     if let Some(m) = &f.memory {
         let (r, clicked) = memory::total_label(ui, pal, m, pos2(inner.min.x - 6.0, b + 16.0), Align2::LEFT_CENTER);
         st.mem_anchor = r;
@@ -1091,6 +1124,10 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
         if site::moon_button(ui, pal, btn(right), s.web_dark) {
             out.push(Action::Command(Command::ToggleWebDark));
         }
+    }
+    right -= 32.0;
+    if ai::button(ui, pal, btn(right), st.ai.open) {
+        out.push(Action::Command(Command::ToggleAiPanel));
     }
     right -= 32.0;
     if focus_button(ui, pal, st, btn(right)) {

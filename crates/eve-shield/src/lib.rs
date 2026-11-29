@@ -14,7 +14,6 @@ use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 
-pub mod fetch;
 
 /// 기본 필터 목록 (이름, 주소)
 pub const SOURCES: [(&str, &str); 2] = [
@@ -258,7 +257,7 @@ pub fn load(dir: Option<&Path>) -> Shield {
 pub fn update(dir: &Path) -> Result<usize, String> {
     let mut got = 0;
     for (name, url) in SOURCES {
-        let text = fetch::get(url, Duration::from_secs(60))?;
+        let text = eve_net::get(url, Duration::from_secs(60)).map_err(|e| e.to_string())?;
         // 필터 목록인지 간단히 확인 (오류 페이지를 저장하지 않게)
         if !text.starts_with("[Adblock") && !text.contains("\n||") {
             return Err(format!("{name}: 필터 목록이 아닙니다"));

@@ -73,6 +73,53 @@ pub enum Command {
     UseGeneratedPassword,
     /// 이 사이트에서는 비밀번호 저장을 묻지 않는다
     NeverSaveSite,
+    /// AI 패널 열기/닫기
+    ToggleAiPanel,
+    /// AI에게 묻는다 (패널을 열고 보낸다)
+    AiAsk(String),
+    /// 받는 중인 답을 멈춘다
+    AiStop,
+    /// 확인이 필요한 동작을 허용(true)/거절(false)
+    AiConfirm(bool),
+    /// 대화를 비운다
+    AiNewChat,
+    /// AI 설정 저장
+    AiSetup(AiSetup),
+    /// 말로 설명한 확장을 만든다
+    AiMakeExtension(String),
+    /// 검토한 확장을 설치 (사용자가 고친 JS·CSS)
+    ExtInstall { js: String, css: String },
+    /// 만든 확장을 버린다 / 다시 만든다
+    ExtDiscard,
+    ExtRetry,
+    ExtToggle(usize),
+    ExtDelete(usize),
+    /// 패널의 확장 탭을 연다
+    ShowExtensions,
+}
+
+/// AI 설정 (키는 비어 있으면 바꾸지 않는다)
+#[derive(Clone, PartialEq)]
+pub struct AiSetup {
+    /// "claude" / "openai"
+    pub kind: String,
+    pub model: String,
+    pub base_url: String,
+    pub effort: String,
+    pub key: String,
+}
+
+// 키가 로그에 찍히지 않게
+impl std::fmt::Debug for AiSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiSetup")
+            .field("kind", &self.kind)
+            .field("model", &self.model)
+            .field("base_url", &self.base_url)
+            .field("effort", &self.effort)
+            .field("key", &if self.key.is_empty() { "" } else { "***" })
+            .finish()
+    }
 }
 
 /// 팔레트에 보일 기록 한 줄
@@ -320,6 +367,38 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             return items;
         }
     }
+    if let Some(rest) = q.strip_prefix("확장 만들기").or_else(|| q.strip_prefix("ext ")) {
+        let what = rest.trim().to_string();
+        push(
+            &mut items,
+            "",
+            if what.is_empty() { "만들고 싶은 기능을 적어 주세요".into() } else { format!("확장 만들기: {what}") },
+            "예: 유튜브에서 쇼츠 숨기기".into(),
+            "Enter".into(),
+            Some(Icon::Puzzle),
+            if what.is_empty() {
+                Run::Act(Action::Command(Command::ShowExtensions))
+            } else {
+                Run::Act(Action::Command(Command::AiMakeExtension(what)))
+            },
+        );
+        return items;
+    }
+    if let Some(rest) = q.strip_prefix("ai ").or_else(|| q.strip_prefix("AI ")).or_else(|| q.strip_prefix("에이아이 ")) {
+        let what = rest.trim().to_string();
+        if !what.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("AI에게 묻기: {what}"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Sparkle),
+                Run::Act(Action::Command(Command::AiAsk(what))),
+            );
+            return items;
+        }
+    }
     if let Some(rest) = q.strip_prefix("미리보기 ").or_else(|| q.strip_prefix("peek ")) {
         let url = rest.trim().to_string();
         if !url.is_empty() {
@@ -524,6 +603,10 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             cmd(Command::ToggleWebDark),
         ),
     ];
+    cmds.push(c("AI 도우미", "ai assistant chat 인공지능 질문 에이전트", "Ctrl+J", Icon::Sparkle, cmd(Command::ToggleAiPanel)));
+    cmds.push(c("AI에게 묻기…", "ai ask 질문 요약", "", Icon::Sparkle, Run::Prefill("ai ")));
+    cmds.push(c("확장 만들기…", "extension make create 확장 기능 스크립트", "", Icon::Puzzle, Run::Prefill("확장 만들기 ")));
+    cmds.push(c("확장 관리", "extensions manage 확장 목록", "", Icon::Puzzle, cmd(Command::ShowExtensions)));
     if f.site.as_ref().is_some_and(|s| !s.host.is_empty()) {
         let s = f.site.as_ref().expect("위에서 확인");
         cmds.push(c(
@@ -830,6 +913,7 @@ mod tests {
             fill_users: &[],
             passwords: &[],
             login_menu: None,
+            ai: None,
         }
     }
 

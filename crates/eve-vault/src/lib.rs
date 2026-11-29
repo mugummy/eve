@@ -30,7 +30,12 @@ pub struct Vault {
     key: [u8; 32],
     path: PathBuf,
     entries: Vec<Entry>,
+    /// 로그인이 아닌 비밀 값 (AI API 키 등). 비밀번호 목록에는 보이지 않는다
+    secrets: Vec<Entry>,
 }
+
+/// 파일 안에서 비밀 값을 로그인과 구분하는 출처 머리
+const SECRET: &str = "eve-secret:";
 
 #[derive(Debug)]
 pub enum VaultError {
@@ -76,7 +81,7 @@ impl Vault {
     /// 키를 직접 주고 연다 (시험용)
     pub fn open_with_key(dir: &Path, key: [u8; 32]) -> Result<Vault, VaultError> {
         let path = dir.join("vault.bin");
-        let entries = match std::fs::read(&path) {
+        let all = match std::fs::read(&path) {
             Ok(bytes) => match decrypt(&key, &bytes) {
                 Some(text) => parse(&text),
                 None => {
@@ -88,7 +93,24 @@ impl Vault {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(VaultError::Io(e)),
         };
-        Ok(Vault { key, path, entries })
+        let (secrets, entries) = all.into_iter().partition(|e| e.origin.starts_with(SECRET));
+        Ok(Vault { key, path, entries, secrets })
+    }
+
+    /// 이름으로 저장한 비밀 값
+    pub fn secret(&self, name: &str) -> Option<&str> {
+        let origin = format!("{SECRET}{name}");
+        self.secrets.iter().find(|e| e.origin == origin).map(|e| e.password.as_str())
+    }
+
+    /// 비밀 값을 저장한다 (빈 값이면 지운다). 바로 파일에 쓴다
+    pub fn set_secret(&mut self, name: &str, value: &str) -> Result<(), VaultError> {
+        let origin = format!("{SECRET}{name}");
+        self.secrets.retain(|e| e.origin != origin);
+        if !value.is_empty() {
+            self.secrets.push(Entry { origin, username: String::new(), password: value.into(), updated: now() });
+        }
+        self.write()
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -131,7 +153,8 @@ impl Vault {
     }
 
     fn write(&self) -> Result<(), VaultError> {
-        let bytes = encrypt(&self.key, serialize(&self.entries).as_bytes()).ok_or(VaultError::Crypto)?;
+        let all: Vec<Entry> = self.entries.iter().chain(&self.secrets).cloned().collect();
+        let bytes = encrypt(&self.key, serialize(&all).as_bytes()).ok_or(VaultError::Crypto)?;
         if let Some(p) = self.path.parent() {
             std::fs::create_dir_all(p).map_err(VaultError::Io)?;
         }
@@ -248,6 +271,25 @@ fn parse(text: &str) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secrets_are_kept_apart_from_logins() {
+        let d = dir("secret");
+        let key = [9u8; 32];
+        let mut v = Vault::open_with_key(&d, key).unwrap();
+        v.save("https://a.com", "me", "pw").unwrap();
+        v.set_secret("ai/claude", "sk-ant-123").unwrap();
+        let v = Vault::open_with_key(&d, key).unwrap();
+        assert_eq!(v.entries().len(), 1);
+        assert_eq!(v.secret("ai/claude"), Some("sk-ant-123"));
+        assert_eq!(v.secret("ai/openai"), None);
+        let mut v = v;
+        v.set_secret("ai/claude", "").unwrap();
+        let v = Vault::open_with_key(&d, key).unwrap();
+        assert_eq!(v.secret("ai/claude"), None);
+        assert_eq!(v.entries().len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("eve-vault-{name}-{}", std::process::id()));

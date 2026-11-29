@@ -31,6 +31,18 @@ pub enum Icon {
     Key,
     /// 다크 모드: 초승달
     Moon,
+    /// AI: 네 갈래 반짝임
+    Sparkle,
+    /// 설정: 톱니 (원 + 짧은 살 6개)
+    Gear,
+    /// 보내기: 위쪽 화살표
+    Send,
+    /// 멈추기: 둥근 사각형
+    Stop,
+    /// 지우기: 휴지통
+    Trash,
+    /// 확장: 퍼즐 조각
+    Puzzle,
 }
 
 /// 24×24 좌표를 `rect` 안으로 옮긴다.
@@ -190,6 +202,60 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             pts.extend(back);
             pts.push(pts[0]);
             p.add(Shape::line(pts, stroke));
+        }
+        Icon::Sparkle => {
+            // 오목한 네 갈래 별 (가운데로 휘어 들어가는 선)
+            let c = map(rect, 12.0, 12.0);
+            let mut pts = Vec::new();
+            for k in 0..4 {
+                let a = (k as f32 * 90.0_f32 - 90.0).to_radians();
+                let tip = pos2(c.x + 8.5 * s * a.cos(), c.y + 8.5 * s * a.sin());
+                let b = a + std::f32::consts::FRAC_PI_4;
+                let waist = pos2(c.x + 2.2 * s * b.cos(), c.y + 2.2 * s * b.sin());
+                pts.push(tip);
+                pts.push(waist);
+            }
+            pts.push(pts[0]);
+            p.add(Shape::line(pts, stroke));
+            p.circle_filled(map(rect, 19.0, 5.0), 1.3 * s, color);
+        }
+        Icon::Gear => {
+            let c = map(rect, 12.0, 12.0);
+            p.circle_stroke(c, 3.0 * s, stroke);
+            p.circle_stroke(c, 6.5 * s, stroke);
+            for k in 0..6 {
+                let a = (k as f32 * 60.0_f32).to_radians();
+                let a0 = pos2(c.x + 6.5 * s * a.cos(), c.y + 6.5 * s * a.sin());
+                let a1 = pos2(c.x + 9.0 * s * a.cos(), c.y + 9.0 * s * a.sin());
+                p.line_segment([a0, a1], stroke);
+            }
+        }
+        Icon::Send => {
+            poly(p, rect, &[(12.0, 19.0), (12.0, 5.0)], stroke);
+            poly(p, rect, &[(6.0, 11.0), (12.0, 5.0), (18.0, 11.0)], stroke);
+        }
+        Icon::Stop => {
+            p.rect_filled(Rect::from_min_max(map(rect, 7.0, 7.0), map(rect, 17.0, 17.0)), 2.0 * s, color);
+        }
+        Icon::Trash => {
+            poly(p, rect, &[(4.5, 7.0), (19.5, 7.0)], stroke);
+            poly(p, rect, &[(9.5, 7.0), (9.5, 4.5), (14.5, 4.5), (14.5, 7.0)], stroke);
+            poly(p, rect, &[(6.5, 7.0), (7.5, 19.5), (16.5, 19.5), (17.5, 7.0)], stroke);
+            poly(p, rect, &[(10.5, 11.0), (10.5, 16.0)], stroke);
+            poly(p, rect, &[(13.5, 11.0), (13.5, 16.0)], stroke);
+        }
+        Icon::Puzzle => {
+            // 사각형 몸통 + 위·오른쪽 혹
+            poly(
+                p,
+                rect,
+                &[(5.0, 8.0), (10.0, 8.0), (10.0, 6.5)],
+                stroke,
+            );
+            p.circle_stroke(map(rect, 12.0, 6.0), 2.0 * s, stroke);
+            poly(p, rect, &[(14.0, 6.5), (14.0, 8.0), (19.0, 8.0), (19.0, 11.0), (17.5, 11.0)], stroke);
+            p.circle_stroke(map(rect, 17.5, 13.0), 2.0 * s, stroke);
+            poly(p, rect, &[(17.5, 15.0), (19.0, 15.0), (19.0, 20.0), (5.0, 20.0), (5.0, 8.0)], stroke);
         }
     }
 }

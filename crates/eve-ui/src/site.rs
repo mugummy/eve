@@ -47,7 +47,7 @@ pub struct SaveLogin {
 }
 
 /// 켬/끔 스위치 (36×20, 켜지면 강조색, 손잡이가 150ms 동안 움직인다)
-fn switch(ui: &mut Ui, lk: &Look, r: Rect, on: bool, id: Id) -> bool {
+pub(crate) fn switch(ui: &mut Ui, lk: &Look, r: Rect, on: bool, id: Id) -> bool {
     let resp = ui.interact(r, id, Sense::click());
     let t = ui.ctx().animate_bool_with_time(id, on, 0.15);
     let p = ui.painter();

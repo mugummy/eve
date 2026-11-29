@@ -10,9 +10,11 @@ license = "MPL-2.0"
 repository = "https://github.com/mugummy/eve"
 
 [workspace.dependencies]
+eve-ai = { path = "crates/eve-ai" }
 eve-engine = { path = "crates/eve-engine" }
 eve-lifecycle = { path = "crates/eve-lifecycle" }
 eve-memory = { path = "crates/eve-memory" }
+eve-net = { path = "crates/eve-net" }
 eve-shield = { path = "crates/eve-shield" }
 eve-vault = { path = "crates/eve-vault" }
 eve-theme = { path = "crates/eve-theme" }

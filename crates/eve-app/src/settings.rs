@@ -112,6 +112,8 @@ pub struct Settings {
     pub web_dark: bool,
     /// 비밀번호 저장을 묻지 않을 사이트 (출처)
     pub never_save: Vec<String>,
+    /// AI 연결 (키는 보관함에 따로)
+    pub ai: eve_ai::Config,
 }
 
 impl Default for Settings {
@@ -132,6 +134,7 @@ impl Default for Settings {
             sites: Sites::new(),
             web_dark: false,
             never_save: Vec::new(),
+            ai: eve_ai::Config::claude(),
         }
     }
 }
@@ -184,6 +187,14 @@ impl Settings {
                 (None, "shield") => s.shield = flag(v),
                 (None, "web_dark") => s.web_dark = flag(v),
                 (None, "never_save") if !v.is_empty() => s.never_save.push(v.to_string()),
+                (None, "ai_kind") => {
+                    if let Some(k) = eve_ai::Kind::from_key(v.trim()) {
+                        s.ai.kind = k;
+                    }
+                }
+                (None, "ai_model") if !v.trim().is_empty() => s.ai.model = v.trim().to_string(),
+                (None, "ai_base") if !v.trim().is_empty() => s.ai.base_url = v.trim().to_string(),
+                (None, "ai_effort") if !v.trim().is_empty() => s.ai.effort = v.trim().to_string(),
                 (None, "shield_allow") if !v.is_empty() => s.shield_allow.push(v.to_ascii_lowercase()),
                 (None, k) if k.starts_with("site.") => {
                     site::apply_line(&mut s.sites, k, v);
@@ -235,6 +246,13 @@ impl Settings {
             self.budget_mb
         );
         o += &format!("shield={}\nweb_dark={}\n", b(self.shield), b(self.web_dark));
+        o += &format!(
+            "ai_kind={}\nai_model={}\nai_base={}\nai_effort={}\n",
+            self.ai.kind.key(),
+            self.ai.model,
+            self.ai.base_url,
+            self.ai.effort
+        );
         for n in &self.never_save {
             o += &format!("never_save={n}\n");
         }
@@ -341,6 +359,8 @@ mod tests {
         s.shield_allow = vec!["mysite.test".into()];
         s.never_save = vec!["https://bank.test".into()];
         s.web_dark = true;
+        s.ai = eve_ai::Config::local();
+        s.ai.model = "qwen2.5".into();
         s.sites.insert("news.test".into(), site::SiteCfg { dark: Some(true), unlock: true, css: "a{}\nb{}".into() });
         work.active = 1;
         work.tiles = vec![0, 1];

@@ -56,6 +56,8 @@ use crate::site::{self as sitejs, FieldKind, LoginSignal, Sites};
 use crate::tabs::{self, Probe, Tab, TabId};
 use crate::{cli, look};
 
+mod agent;
+
 /// 수명 주기·예산 점검 주기
 const TICK: Duration = Duration::from_secs(5);
 /// 페이지에 보호 조건(소리·입력)과 스크롤 위치를 물어보는 주기
@@ -160,6 +162,8 @@ struct Delegate {
     /// 웹뷰마다 마지막으로 알린 밝기 (같은 값을 다시 보내지 않는다: 보내면 Servo가 다시 그리며
     /// 불러오기 상태를 또 알려 끝없이 돌 수 있다)
     sent_theme: RefCell<HashMap<WebViewId, Theme>>,
+    /// AI가 만든 확장 (페이지를 열 때 맞는 것을 넣는다)
+    exts: RefCell<Vec<eve_ai::ext::Extension>>,
 }
 
 impl Delegate {
@@ -208,6 +212,9 @@ impl Delegate {
         }
         if self.watch_logins.get() {
             webview.evaluate_javascript(sitejs::LOGIN_WATCH_JS, |_| {});
+        }
+        if let Some(js) = eve_ai::ext::page_script(&self.exts.borrow(), &url) {
+            webview.evaluate_javascript(js, |_| {});
         }
     }
 }
@@ -437,6 +444,8 @@ struct Browser {
     resize_dir: Option<ResizeDirection>,
     ime_for_page: bool,
     title: String,
+    /// AI 패널·에이전트
+    ai: agent::Ai,
 }
 
 fn policy(sleep_after_min: u32, archive_after_h: u32) -> Policy {
@@ -527,6 +536,7 @@ impl Browser {
             logins: RefCell::default(),
             web_dark: Cell::new(false),
             sent_theme: RefCell::default(),
+            exts: RefCell::default(),
         });
         let cfg = dir
             .as_deref()
@@ -565,6 +575,8 @@ impl Browser {
             }
         });
         delegate.watch_logins.set(vault.is_some());
+        let ai = agent::Ai::new(cfg.ai.clone(), dir.as_deref());
+        *delegate.exts.borrow_mut() = ai.load_extensions();
         let mut chrome = ChromeState::default();
         chrome.layout = cfg.layout;
         chrome.sidebar_expanded = cfg.sidebar;
@@ -660,6 +672,7 @@ impl Browser {
             resize_dir: None,
             ime_for_page: true,
             title: String::new(),
+            ai,
         };
         // 주소를 받았으면 새 탭으로 더한다. 열 탭이 하나도 없으면 기본 페이지
         let first = cfg.active_space.min(b.spaces.len() - 1);
@@ -906,6 +919,7 @@ impl Browser {
             sites: self.delegate.sites.borrow().clone(),
             web_dark: self.delegate.web_dark.get(),
             never_save: self.never_save.clone(),
+            ai: self.ai.cfg.clone(),
         }
     }
 
@@ -1448,6 +1462,9 @@ impl Browser {
             KeyCode::KeyD if cmd && m.shift_key() => {
                 let _ = self.command(Command::ToggleWebDark);
             }
+            KeyCode::KeyJ if cmd => {
+                let _ = self.command(Command::ToggleAiPanel);
+            }
             KeyCode::KeyR if cmd => wv?.reload(),
             KeyCode::F5 => wv?.reload(),
             KeyCode::Tab if m.control_key() => {
@@ -1601,6 +1618,7 @@ impl Browser {
         }
         self.timers();
         self.absorb_logins();
+        self.ai_tick();
         // 몇 초마다 점검할 수 있게 깨워 둔다
         self.egui.egui_ctx.request_repaint_after(TICK);
 
@@ -1685,7 +1703,17 @@ impl Browser {
             username: user.clone(),
             update: self.vault.as_ref().is_some_and(|v| v.find(origin).iter().any(|e| &e.username == user)),
         });
+        let ext_views = self.ext_views();
+        let ai_base = self.chrome.ai.open.then(|| self.ai_view_base());
+        let ai_view = ai_base.map(|mut v| {
+            v.items = &self.ai.items;
+            v.extensions = &ext_views;
+            v.draft = self.ai.draft.as_ref().map(|(_, d)| d);
+            v.ext_error = self.ai.ext_error.as_deref();
+            v
+        });
         let frame = Frame {
+            ai: ai_view,
             tabs: &tabs,
             active: self.active,
             can_go_back: webview.can_go_back(),
@@ -1861,6 +1889,9 @@ impl Browser {
 
 impl Browser {
     fn command(&mut self, c: Command) -> Flow {
+        if self.ai_command(&c) {
+            return Flow::Continue;
+        }
         match c {
             Command::CloseTab => return self.close_tab(self.active),
             Command::SetLayout(l) => self.chrome.layout = l,
@@ -2016,6 +2047,20 @@ impl Browser {
                 }
                 self.field_hint = None;
             }
+            // AI·확장 명령은 위의 `ai_command`가 이미 처리했다
+            Command::ToggleAiPanel
+            | Command::AiAsk(_)
+            | Command::AiStop
+            | Command::AiConfirm(_)
+            | Command::AiNewChat
+            | Command::AiSetup(_)
+            | Command::AiMakeExtension(_)
+            | Command::ExtInstall { .. }
+            | Command::ExtDiscard
+            | Command::ExtRetry
+            | Command::ExtToggle(_)
+            | Command::ExtDelete(_)
+            | Command::ShowExtensions => {}
             Command::NeverSaveSite => {
                 if let Some((origin, ..)) = self.pending_login.take()
                     && !self.never_save.contains(&origin)

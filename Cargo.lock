@@ -1691,6 +1691,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "eve-ai"
+version = "0.0.1"
+dependencies = [
+ "eve-net",
+ "serde_json",
+]
+
+[[package]]
 name = "eve-app"
 version = "0.0.1"
 dependencies = [
@@ -1699,6 +1707,7 @@ dependencies = [
  "egui-winit",
  "egui_glow",
  "euclid",
+ "eve-ai",
  "eve-engine",
  "eve-lifecycle",
  "eve-memory",
@@ -1737,11 +1746,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "eve-shield"
+name = "eve-net"
 version = "0.0.1"
 dependencies = [
- "adblock",
- "eve-memory",
  "http-body-util",
  "hyper",
  "hyper-rustls",
@@ -1751,6 +1758,15 @@ dependencies = [
  "tokio",
  "tower-service",
  "webpki-roots",
+]
+
+[[package]]
+name = "eve-shield"
+version = "0.0.1"
+dependencies = [
+ "adblock",
+ "eve-memory",
+ "eve-net",
 ]
 
 [[package]]

@@ -12,6 +12,7 @@ name = "eve"
 path = "src/main.rs"
 
 [dependencies]
+eve-ai = { workspace = true }
 eve-engine = { workspace = true }
 eve-memory = { workspace = true }
 eve-lifecycle = { workspace = true }
