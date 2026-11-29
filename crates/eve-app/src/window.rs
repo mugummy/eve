@@ -17,8 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui_glow::{CallbackFn, EguiGlow};
@@ -45,7 +45,7 @@ use url::Url;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
@@ -98,6 +98,21 @@ impl ApplicationHandler<Wake> for App {
         }
     }
 
+    /// 이벤트를 다 처리한 뒤: egui가 정한 다음 그리기 시각까지 잠든다 (가만히 있으면 그리지 않는다)
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let App::Running(b) = self else { return };
+        let due = *b.repaint_at.lock().unwrap_or_else(|e| e.into_inner());
+        match due {
+            Some(t) if t <= Instant::now() => {
+                *b.repaint_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                b.window.request_redraw();
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
+            Some(t) => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let App::Running(b) = self else { return };
         if b.on_window_event(event) == Flow::Exit {
@@ -140,11 +155,42 @@ struct Delegate {
     watch_logins: Cell<bool>,
     /// 페이지가 보낸 로그인 신호 (웹뷰, 그때 주소, 신호)
     logins: RefCell<Vec<(WebViewId, String, LoginSignal)>>,
-    /// 사이트에 알릴 밝기 (Eve 테마가 어두우면 Dark)
-    theme: Cell<Theme>,
+    /// 웹 페이지 다크 모드 (전체). 사이트별 예외는 `sites`
+    web_dark: Cell<bool>,
+    /// 웹뷰마다 마지막으로 알린 밝기 (같은 값을 다시 보내지 않는다: 보내면 Servo가 다시 그리며
+    /// 불러오기 상태를 또 알려 끝없이 돌 수 있다)
+    sent_theme: RefCell<HashMap<WebViewId, Theme>>,
 }
 
 impl Delegate {
+    /// 이 페이지를 어둡게 볼지 (사이트 예외 > 전체 설정). http(s) 페이지만
+    fn dark_for(&self, webview: &WebView) -> Option<bool> {
+        let url = webview.url()?;
+        if !url.scheme().starts_with("http") {
+            return None;
+        }
+        let host = eve_shield::host_of(url.as_str());
+        Some(sitejs::dark_for(self.web_dark.get(), self.sites.borrow().get(&host)))
+    }
+
+    /// 사이트에 밝기를 알린다 (다크 모드를 지원하는 사이트는 스스로 어두워진다)
+    fn send_theme(&self, webview: &WebView) {
+        let dark = self.dark_for(webview).unwrap_or(false);
+        let theme = if dark { Theme::Dark } else { Theme::Light };
+        let prev = self.sent_theme.borrow_mut().insert(webview.id(), theme);
+        // 처음 만든 웹뷰는 밝게 시작하므로 Light는 보낼 필요가 없다
+        if prev != Some(theme) && (prev.is_some() || theme == Theme::Dark) {
+            webview.notify_theme_change(theme);
+        }
+    }
+
+    /// 다크 모드를 지금 바로 켜거나 끈다 (다시 불러오지 않음)
+    fn apply_dark(&self, webview: &WebView) {
+        let Some(dark) = self.dark_for(webview) else { return };
+        self.send_theme(webview);
+        webview.evaluate_javascript(sitejs::dark_js(dark), |_| {});
+    }
+
     /// 요소 숨기기·사이트 꾸미기·로그인 감시 스크립트를 페이지에 넣는다
     fn inject(&self, webview: &WebView) {
         let Some(url) = webview.url().map(|u| u.to_string()) else { return };
@@ -156,6 +202,9 @@ impl Delegate {
         let sites = self.sites.borrow();
         if let Some(js) = sitejs::page_script(hide.as_deref(), sites.get(&host)) {
             webview.evaluate_javascript(js, |_| {});
+        }
+        if sitejs::dark_for(self.web_dark.get(), sites.get(&host)) {
+            webview.evaluate_javascript(sitejs::dark_js(true), |_| {});
         }
         if self.watch_logins.get() {
             webview.evaluate_javascript(sitejs::LOGIN_WATCH_JS, |_| {});
@@ -177,6 +226,7 @@ impl WebViewDelegate for Delegate {
         match status {
             LoadStatus::Started => {
                 self.blocked.borrow_mut().insert(webview.id(), 0);
+                self.send_theme(&webview);
             }
             LoadStatus::HeadParsed => self.inject(&webview),
             LoadStatus::Complete => {
@@ -213,6 +263,11 @@ impl WebViewDelegate for Delegate {
     }
     /// 페이지 콘솔 메시지: 로그인 감시 스크립트의 신호만 쓴다 (나머지는 보여 주지 않는다)
     fn show_console_message(&self, webview: WebView, _level: servo::ConsoleLogLevel, message: String) {
+        // 진단: EVE_DEBUG가 있으면 Eve 스크립트의 진단 메시지만 출력 (로그인 신호는 절대 출력하지 않는다)
+        if message.starts_with("__eve_dbg__") && std::env::var_os("EVE_DEBUG").is_some() {
+            eprintln!("{message}");
+            return;
+        }
         if let Some((classes, ids)) = eve_shield::parse_collected(&message) {
             let Some(url) = webview.url() else { return };
             if let Some(css) = self.shield.borrow().generic_css(url.as_str(), &classes, &ids) {
@@ -305,6 +360,8 @@ enum View {
 
 struct Browser {
     window: Rc<Window>,
+    /// egui가 원하는 다음 그리기 시각
+    repaint_at: Arc<Mutex<Option<Instant>>>,
     window_ctx: Rc<WindowRenderingContext>,
     offscreen: Rc<OffscreenRenderingContext>,
     servo: Servo,
@@ -369,8 +426,6 @@ struct Browser {
     login_declined: HashSet<(String, String)>,
     /// 비밀번호 칸이 있는 페이지 (웹뷰, 그때 주소)
     login_pages: HashMap<WebViewId, String>,
-    /// Eve가 어두우면 사이트에도 다크 테마를 요청
-    site_theme_dark: bool,
     cursor_pos: PhysicalPosition<f64>,
     modifiers: ModifiersState,
     resize_dir: Option<ResizeDirection>,
@@ -431,6 +486,22 @@ impl Browser {
         egui.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         window.set_ime_allowed(true);
 
+        // egui가 다시 그려 달라고 하면 그 시각을 적어 두고, 바로 그려야 하면 이벤트 루프를 깨운다.
+        // (예전에는 "언젠가 그려야 함"을 "지금 그려야 함"으로 다뤄 쉬지 않고 다시 그렸다)
+        let repaint_at: Arc<Mutex<Option<Instant>>> = Arc::default();
+        {
+            let (at, proxy) = (repaint_at.clone(), waker.0.clone());
+            egui.egui_ctx.set_request_repaint_callback(move |info| {
+                let when = Instant::now() + info.delay.min(Duration::from_secs(3600));
+                let mut g = at.lock().unwrap_or_else(|e| e.into_inner());
+                if g.is_none_or(|t| when < t) {
+                    *g = Some(when);
+                }
+                if info.delay.is_zero() {
+                    let _ = proxy.send_event(Wake);
+                }
+            });
+        }
         let servo = servo_backend::build_servo(Box::new(waker), options);
         let delegate = Rc::new(Delegate {
             window: window.clone(),
@@ -448,7 +519,8 @@ impl Browser {
             sites: RefCell::default(),
             watch_logins: Cell::new(false),
             logins: RefCell::default(),
-            theme: Cell::new(Theme::Light),
+            web_dark: Cell::new(false),
+            sent_theme: RefCell::default(),
         });
         let cfg = dir
             .as_deref()
@@ -468,6 +540,7 @@ impl Browser {
         }
         *delegate.shield.borrow_mut() = shield;
         *delegate.sites.borrow_mut() = cfg.sites.clone();
+        delegate.web_dark.set(cfg.web_dark);
         let shield_update = dir.clone().filter(|d| eve_shield::needs_update(d)).map(|d| {
             let (tx, rx) = channel();
             std::thread::Builder::new()
@@ -524,6 +597,7 @@ impl Browser {
             .collect();
         let now = Instant::now();
         let mut b = Browser {
+            repaint_at,
             window,
             window_ctx,
             offscreen,
@@ -572,7 +646,6 @@ impl Browser {
             pending_login: None,
             login_declined: HashSet::new(),
             login_pages: HashMap::new(),
-            site_theme_dark: cfg.site_theme_dark,
             cursor_pos: PhysicalPosition::new(0.0, 0.0),
             modifiers: ModifiersState::empty(),
             resize_dir: None,
@@ -609,7 +682,6 @@ impl Browser {
             .delegate(self.delegate.clone())
             .build();
         webview.hide();
-        webview.notify_theme_change(self.delegate.theme.get());
         webview
     }
 
@@ -622,7 +694,6 @@ impl Browser {
             .delegate(self.delegate.clone())
             .build();
         webview.hide();
-        webview.notify_theme_change(self.delegate.theme.get());
         self.ctx_of.insert(webview.id(), ctx);
         webview
     }
@@ -764,7 +835,6 @@ impl Browser {
             Ok((pal, bd)) => {
                 self.palette = pal;
                 pal.apply(&self.egui.egui_ctx);
-                self.sync_site_theme();
                 self.backdrop = Some(bd);
                 self.look_key = key;
             }
@@ -825,7 +895,7 @@ impl Browser {
             shield: self.delegate.shield.borrow().enabled,
             shield_allow: self.delegate.shield.borrow().allowed_sites().cloned().collect(),
             sites: self.delegate.sites.borrow().clone(),
-            site_theme_dark: self.site_theme_dark,
+            web_dark: self.delegate.web_dark.get(),
         }
     }
 
@@ -1210,7 +1280,9 @@ impl Browser {
     fn on_window_event(&mut self, event: WindowEvent) -> Flow {
         self.servo.spin_event_loop();
         let egui_resp = self.egui.on_window_event(&self.window, &event);
-        if egui_resp.repaint {
+        // egui는 그리기 이벤트에도 "다시 그려야 함"이라고 답한다. 그대로 따르면 쉬지 않고 다시 그리게 된다
+        // (1단계부터 있던 버그: 가만히 있어도 초당 약 90번 그렸다). 애니메이션은 egui의 예약이 맡는다
+        if egui_resp.repaint && !matches!(event, WindowEvent::RedrawRequested) {
             self.window.request_redraw();
         }
         match event {
@@ -1330,7 +1402,7 @@ impl Browser {
         let wv = self.active_webview();
         match code {
             KeyCode::Escape if self.peek.is_some() && !self.chrome.address_open() => self.close_peek(),
-            KeyCode::KeyD if cmd => {
+            KeyCode::KeyD if cmd && !m.shift_key() => {
                 let _ = self.command(Command::AddFavorite(None));
             }
             KeyCode::KeyT if cmd => {
@@ -1346,6 +1418,9 @@ impl Browser {
                 }
             }
             KeyCode::KeyF if cmd && m.shift_key() => self.chrome.focus = !self.chrome.focus,
+            KeyCode::KeyD if cmd && m.shift_key() => {
+                let _ = self.command(Command::ToggleWebDark);
+            }
             KeyCode::KeyR if cmd => wv?.reload(),
             KeyCode::F5 => wv?.reload(),
             KeyCode::Tab if m.control_key() => {
@@ -1467,6 +1542,8 @@ impl Browser {
     }
 
     fn redraw(&mut self) -> Flow {
+        // 이번에 그리므로 예약을 지운다 (그리는 동안 egui가 필요하면 다시 예약한다)
+        *self.repaint_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.servo.spin_event_loop();
         self.absorb_servo_requests();
         if self.tabs.is_empty() {
@@ -1699,9 +1776,6 @@ impl Browser {
         self.window_ctx.prepare_for_rendering();
         self.egui.paint(&self.window);
         self.window_ctx.present();
-        if self.egui.egui_ctx.has_requested_repaint() {
-            self.window.request_redraw();
-        }
         Flow::Continue
     }
 
@@ -1867,7 +1941,16 @@ impl Browser {
                     self.reload_active();
                 }
             }
-            Command::ToggleSiteDark => self.edit_site(|c| c.dark = !c.dark),
+            Command::ToggleSiteDark => {
+                // 지금 보이는 것과 반대로. 전체 설정과 같아지면 예외를 지운다
+                let global = self.delegate.web_dark.get();
+                let now = sitejs::dark_for(global, self.delegate.sites.borrow().get(&self.active_host()));
+                let want = !now;
+                self.edit_site(move |c| c.dark = if want == global { None } else { Some(want) });
+                if let Some(w) = self.active_webview() {
+                    self.delegate.apply_dark(&w);
+                }
+            }
             Command::ToggleSiteUnlock => {
                 // 끌 때는 이미 붙인 처리기를 뗄 수 없어 다시 불러온다
                 let was_on = self.delegate.sites.borrow().get(&self.active_host()).is_some_and(|c| c.unlock);
@@ -1878,9 +1961,9 @@ impl Browser {
             }
             Command::SetSiteCss(css) => self.edit_site(move |c| c.css = css),
             Command::ToggleSitePanel => self.chrome.site_panel = !self.chrome.site_panel,
-            Command::ToggleSiteThemeDark => {
-                self.site_theme_dark = !self.site_theme_dark;
-                self.sync_site_theme();
+            Command::ToggleWebDark => {
+                self.delegate.web_dark.set(!self.delegate.web_dark.get());
+                self.apply_dark_all();
             }
             Command::SaveLogin => {
                 if let (Some((origin, user, pass)), Some(v)) = (self.pending_login.take(), self.vault.as_mut())
@@ -2013,14 +2096,11 @@ impl Browser {
 }
 
 impl Browser {
-    /// 사이트에 알릴 밝기: 설정을 켰고 Eve가 어두울 때만 Dark (prefers-color-scheme)
-    fn sync_site_theme(&mut self) {
-        let theme = if self.site_theme_dark && self.palette.dark { Theme::Dark } else { Theme::Light };
-        if self.delegate.theme.replace(theme) != theme {
-            let all = self.tabs.iter().chain(self.spaces.iter().flat_map(|s| s.tabs.iter()));
-            for w in all.filter_map(|t| t.wv.as_ref()).chain(self.peek.iter()) {
-                w.notify_theme_change(theme);
-            }
+    /// 열린 모든 페이지에 다크 모드 설정을 바로 반영
+    fn apply_dark_all(&self) {
+        let all = self.tabs.iter().chain(self.spaces.iter().flat_map(|s| s.tabs.iter()));
+        for w in all.filter_map(|t| t.wv.as_ref()).chain(self.peek.iter()) {
+            self.delegate.apply_dark(w);
         }
     }
 
@@ -2082,7 +2162,9 @@ impl Browser {
             blocked: self.delegate.blocked.borrow().get(&wv.id()).copied().unwrap_or(0),
             shield_enabled: sh.enabled,
             shield_on_site: !sh.allowed_sites().any(|h| *h == host),
-            dark: cfg.dark,
+            dark: sitejs::dark_for(self.delegate.web_dark.get(), Some(&cfg)),
+            web_dark: self.delegate.web_dark.get(),
+            dark_override: cfg.dark,
             unlock: cfg.unlock,
             css: cfg.css,
             lists: match sh.source {

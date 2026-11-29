@@ -29,6 +29,8 @@ pub enum Icon {
     Shield,
     /// 비밀번호: 열쇠
     Key,
+    /// 다크 모드: 초승달
+    Moon,
 }
 
 /// 24×24 좌표를 `rect` 안으로 옮긴다.
@@ -165,6 +167,29 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             p.circle_stroke(map(rect, 8.0, 15.5), 4.0 * s, stroke);
             poly(p, rect, &[(11.0, 12.5), (19.5, 4.0)], stroke);
             poly(p, rect, &[(16.5, 7.0), (19.0, 9.5)], stroke);
+        }
+        Icon::Moon => {
+            // 큰 원에서 작은 원을 뺀 초승달 (점 여러 개로 바깥 호와 안쪽 호를 잇는다)
+            let c = map(rect, 12.0, 12.0);
+            let r = 7.5 * s;
+            let inner = map(rect, 15.5, 8.5);
+            let ri = 6.0 * s;
+            let mut pts: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let a = (40.0 + i as f32 * 12.0_f32).to_radians();
+                    pos2(c.x + r * a.cos(), c.y + r * a.sin())
+                })
+                .collect();
+            let back: Vec<Pos2> = (0..=16)
+                .rev()
+                .map(|i| {
+                    let a = (100.0 + i as f32 * 9.0_f32).to_radians();
+                    pos2(inner.x + ri * a.cos(), inner.y + ri * a.sin())
+                })
+                .collect();
+            pts.extend(back);
+            pts.push(pts[0]);
+            p.add(Shape::line(pts, stroke));
         }
     }
 }

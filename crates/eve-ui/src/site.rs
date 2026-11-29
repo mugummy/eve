@@ -23,7 +23,12 @@ pub struct SiteView {
     pub shield_enabled: bool,
     /// 이 사이트에서 차단이 켜져 있음
     pub shield_on_site: bool,
+    /// 이 사이트에서 다크 모드인가 (실제로 적용되는 값)
     pub dark: bool,
+    /// 웹 페이지 다크 모드 전체 설정
+    pub web_dark: bool,
+    /// 이 사이트만의 예외 (None이면 전체 설정을 따름)
+    pub dark_override: Option<bool>,
     pub unlock: bool,
     pub css: String,
     /// "EasyList · EasyPrivacy" 같은 목록 설명
@@ -54,6 +59,25 @@ fn switch(ui: &mut Ui, lk: &Look, r: Rect, on: bool, id: Id) -> bool {
 
 fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+/// 달 버튼: 웹 페이지 다크 모드 켬/끔. 누르면 true
+pub(crate) fn moon_button(ui: &mut Ui, lk: &Look, r: Rect, on: bool) -> bool {
+    let id = Id::new(("eve-moon-btn", r.min.x as i32, r.min.y as i32));
+    let resp = ui.interact(r, id, Sense::click());
+    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
+    let t = ui.ctx().animate_bool_with_time(id.with("on"), on, motion::SHORT);
+    let p = ui.painter();
+    p.rect_filled(r, radius::CONTROL, lerp(lerp(Color32::TRANSPARENT, lk.hover, h), lk.accent.gamma_multiply(0.22), t));
+    let color = lerp(lerp(lk.text_dim, lk.text, h), lk.accent, t);
+    icons::paint(p, Rect::from_center_size(r.center(), vec2(16.0, 16.0)), Icon::Moon, color);
+    let key = if cfg!(target_os = "macos") { "⌘⇧D" } else { "Ctrl+Shift+D" };
+    let tip = if on {
+        format!("웹 페이지 다크 모드 끄기 ({key})")
+    } else {
+        format!("웹 페이지 다크 모드 ({key})")
+    };
+    resp.on_hover_text(tip).clicked()
 }
 
 /// 방패 버튼. 막은 수가 있으면 작은 숫자. 누르면 true
@@ -153,8 +177,18 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
         out.push(Action::Command(Command::ToggleShieldSite));
     }
     yy += 48.0;
-    if row(ui, yy, "다크 모드로 보기", "색을 뒤집어 어둡게 (사진은 원래 색)", s.dark, !s.host.is_empty(), "dark")
-    {
+    let dark_detail = match s.dark_override {
+        None => {
+            if s.web_dark {
+                "모든 사이트 다크 모드를 따름"
+            } else {
+                "모든 사이트 밝게를 따름"
+            }
+        }
+        Some(true) => "이 사이트만 항상 어둡게",
+        Some(false) => "이 사이트만 항상 밝게",
+    };
+    if row(ui, yy, "다크 모드", dark_detail, s.dark, !s.host.is_empty(), "dark") {
         out.push(Action::Command(Command::ToggleSiteDark));
     }
     yy += 48.0;

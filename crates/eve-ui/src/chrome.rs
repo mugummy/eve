@@ -646,14 +646,18 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     if icon_button(ui, pal, row(y), Icon::Back, f.can_go_back, "뒤로") {
         out.push(Action::Back);
     }
-    if let Some(s) = &f.site
-        && !s.host.is_empty()
-    {
+    if let Some(s) = &f.site {
+        if !s.host.is_empty() {
+            y += 32.0 + space::XS;
+            let b = Rect::from_center_size(pos2(x, y + 16.0), vec2(40.0, 32.0));
+            if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+                st.site_anchor = b;
+                st.site_panel = !st.site_panel;
+            }
+        }
         y += 32.0 + space::XS;
-        let b = Rect::from_center_size(pos2(x, y + 16.0), vec2(40.0, 32.0));
-        if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
-            st.site_anchor = b;
-            st.site_panel = !st.site_panel;
+        if site::moon_button(ui, pal, row(y), s.web_dark) {
+            out.push(Action::Command(Command::ToggleWebDark));
         }
     }
     y += 32.0 + space::L;
@@ -846,7 +850,7 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     } else {
         short_url(f.url)
     };
-    let text_rect = Rect::from_min_max(addr.min + vec2(32.0, 0.0), addr.max - vec2(44.0, 0.0));
+    let text_rect = Rect::from_min_max(addr.min + vec2(32.0, 0.0), addr.max - vec2(72.0, 0.0));
     p.with_clip_rect(text_rect).text(
         pos2(text_rect.min.x, addr.center().y),
         Align2::LEFT_CENTER,
@@ -857,13 +861,20 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     if resp.on_hover_text("주소 입력 (Ctrl+L) · 검색·명령 (Ctrl+K)").clicked() {
         st.open_address(f.url);
     }
-    if let Some(s) = &f.site
-        && !s.host.is_empty()
-    {
-        let b = Rect::from_min_size(pos2(addr.max.x - 40.0, addr.min.y + 2.0), vec2(38.0, 28.0));
-        if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
-            st.site_anchor = b;
-            st.site_panel = !st.site_panel;
+    if let Some(s) = &f.site {
+        let mut bx = addr.max.x - 2.0;
+        if !s.host.is_empty() {
+            bx -= 38.0;
+            let b = Rect::from_min_size(pos2(bx, addr.min.y + 2.0), vec2(38.0, 28.0));
+            if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+                st.site_anchor = b;
+                st.site_panel = !st.site_panel;
+            }
+        }
+        bx -= 28.0;
+        let m = Rect::from_min_size(pos2(bx, addr.min.y + 2.0), vec2(28.0, 28.0));
+        if site::moon_button(ui, pal, m, s.web_dark) {
+            out.push(Action::Command(Command::ToggleWebDark));
         }
     }
     y += 32.0 + space::S;
@@ -1063,14 +1074,18 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
     if icon_button(ui, pal, btn(right), Icon::Search, true, "검색·명령 (Ctrl+K)") {
         st.open_palette();
     }
-    if let Some(s) = &f.site
-        && !s.host.is_empty()
-    {
-        right -= 40.0;
-        let b = Rect::from_min_size(pos2(right, inner.center().y - 16.0), vec2(40.0, 32.0));
-        if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
-            st.site_anchor = b;
-            st.site_panel = !st.site_panel;
+    if let Some(s) = &f.site {
+        if !s.host.is_empty() {
+            right -= 40.0;
+            let b = Rect::from_min_size(pos2(right, inner.center().y - 16.0), vec2(40.0, 32.0));
+            if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+                st.site_anchor = b;
+                st.site_panel = !st.site_panel;
+            }
+        }
+        right -= 32.0;
+        if site::moon_button(ui, pal, btn(right), s.web_dark) {
+            out.push(Action::Command(Command::ToggleWebDark));
         }
     }
     right -= 32.0;

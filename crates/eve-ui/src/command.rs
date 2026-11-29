@@ -67,8 +67,8 @@ pub enum Command {
     /// 보관함 전체 i번째 비밀번호를 클립보드로 / 지우기
     CopyPassword(usize),
     DeletePassword(usize),
-    /// Eve가 어두울 때 사이트에도 다크 테마를 요청할지
-    ToggleSiteThemeDark,
+    /// 웹 페이지 다크 모드 (모든 사이트) 켬/끔
+    ToggleWebDark,
 }
 
 /// 팔레트에 보일 기록 한 줄
@@ -509,17 +509,21 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         ),
         c("비밀번호 보기", "password 비밀번호 로그인", "", Icon::Key, Run::Prefill("비밀번호 ")),
         c(
-            "사이트에도 다크 테마 요청 (켜기/끄기)",
-            "prefers color scheme dark 다크 테마 사이트",
-            "",
-            Icon::Theme,
-            cmd(Command::ToggleSiteThemeDark),
+            if f.site.as_ref().is_some_and(|s| s.web_dark) {
+                "웹 페이지 다크 모드 끄기"
+            } else {
+                "웹 페이지 다크 모드 켜기"
+            },
+            "dark mode 다크 어둡게 밤 night",
+            "Ctrl+Shift+D",
+            Icon::Moon,
+            cmd(Command::ToggleWebDark),
         ),
     ];
     if f.site.as_ref().is_some_and(|s| !s.host.is_empty()) {
         let s = f.site.as_ref().expect("위에서 확인");
         cmds.push(c(
-            if s.dark { "이 사이트 다크 모드 끄기" } else { "이 사이트 다크 모드로 보기" },
+            if s.dark { "이 사이트만 밝게 보기" } else { "이 사이트만 어둡게 보기" },
             "dark mode 다크 어둡게",
             "",
             Icon::Theme,

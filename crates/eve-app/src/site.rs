@@ -3,15 +3,15 @@
 //!
 //! - 페이지 머리를 읽었을 때와 다 불러왔을 때 두 번 넣는다 (나중에 생기는 요소·처리기도 잡도록).
 //!   같은 `<style id="eve-site">`를 고쳐 쓰므로 여러 번 넣어도 겹치지 않는다
-//! - 사이트가 스스로 다크 테마를 갖고 있으면 그걸 쓰게, Eve가 어두우면 `prefers-color-scheme: dark`를 알린다
-//!   (앱이 `WebView::notify_theme_change`로 한다). 그래도 밝은 사이트만 "다크 모드로 보기"를 켠다
+//! - 웹 페이지 다크 모드: 사이트에 다크 테마를 요청하고(`prefers-color-scheme: dark`), 그래도 밝은
+//!   사이트는 다크 엔진(`dark.js`)이 실제 색을 읽어 짙은 회색·밝은 글자로 다시 칠한다 (색 뒤집기가 아님)
 
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SiteCfg {
-    /// 색을 뒤집어 어둡게 본다 (사진·영상은 원래 색)
-    pub dark: bool,
+    /// 다크 모드: None이면 전체 설정을 따르고, Some(true/false)이면 이 사이트만 항상 어둡게/밝게
+    pub dark: Option<bool>,
     /// 복사·선택·오른쪽 클릭을 막는 처리를 무력화
     pub unlock: bool,
     /// 사용자 CSS
@@ -20,19 +20,26 @@ pub struct SiteCfg {
 
 impl SiteCfg {
     pub fn is_empty(&self) -> bool {
-        !self.dark && !self.unlock && self.css.trim().is_empty()
+        self.dark.is_none() && !self.unlock && self.css.trim().is_empty()
     }
 }
 
 /// 호스트 → 설정
 pub type Sites = BTreeMap<String, SiteCfg>;
 
-/// 색 뒤집기 다크 모드. 루트(html)의 배경은 화면 전체로 옮겨 그려져 필터가 안 먹으므로,
-/// 루트는 어두운 단색으로 두고 본문(body)을 뒤집는다. 사진·영상·그림은 한 번 더 뒤집어 원래 색으로
-pub const DARK_CSS: &str = "html{background:#16181c!important}\
-body{filter:invert(1) hue-rotate(180deg)!important;background-color:#fff!important;min-height:100vh}\
-img,video,picture,canvas,iframe,embed,object,svg image,[style*=\"background-image\"]\
-{filter:invert(1) hue-rotate(180deg)!important}";
+/// 다크 엔진 (페이지의 색을 읽어 다시 칠한다). 한 번 넣으면 `window.__eveDark.on()/off()`로 바로 켜고 끈다
+pub const DARK_ENGINE_JS: &str = include_str!("dark.js");
+
+/// 다크 모드를 켜거나 끄는 스크립트 (엔진이 없으면 함께 넣는다)
+pub fn dark_js(on: bool) -> String {
+    let call = if on { "window.__eveDark.on()" } else { "window.__eveDark.off()" };
+    format!("{DARK_ENGINE_JS}\n;try{{{call}}}catch(e){{}}")
+}
+
+/// 이 사이트에서 다크 모드인가 (사이트 예외 > 전체 설정)
+pub fn dark_for(global: bool, cfg: Option<&SiteCfg>) -> bool {
+    cfg.and_then(|c| c.dark).unwrap_or(global)
+}
 
 pub const UNLOCK_CSS: &str = "*{user-select:text!important;-webkit-user-select:text!important}";
 
@@ -72,10 +79,6 @@ pub fn page_script(hide_css: Option<&str>, cfg: Option<&SiteCfg>) -> Option<Stri
     }
     let mut js_extra = "";
     if let Some(c) = cfg {
-        if c.dark {
-            css.push_str(DARK_CSS);
-            css.push('\n');
-        }
         if c.unlock {
             css.push_str(UNLOCK_CSS);
             css.push('\n');
@@ -97,12 +100,15 @@ s.textContent={};{js_extra}}}catch(e){{}}}})()",
     ))
 }
 
-/// 설정 파일 형식: `site.dark=호스트`, `site.unlock=호스트`, `site.css=호스트<탭>CSS(줄바꿈은 \n)`
+/// 설정 파일 형식: `site.dark=호스트`(항상 어둡게), `site.light=호스트`(항상 밝게), `site.unlock=호스트`,
+/// `site.css=호스트<탭>CSS(줄바꿈은 \n)`
 pub fn to_lines(sites: &Sites) -> Vec<String> {
     let mut v = Vec::new();
     for (host, c) in sites {
-        if c.dark {
-            v.push(format!("site.dark={host}"));
+        match c.dark {
+            Some(true) => v.push(format!("site.dark={host}")),
+            Some(false) => v.push(format!("site.light={host}")),
+            None => {}
         }
         if c.unlock {
             v.push(format!("site.unlock={host}"));
@@ -116,13 +122,17 @@ pub fn to_lines(sites: &Sites) -> Vec<String> {
 
 pub fn apply_line(sites: &mut Sites, key: &str, value: &str) -> bool {
     match key {
-        "site.dark" | "site.unlock" => {
+        "site.dark" | "site.light" | "site.unlock" => {
             let host = value.trim().to_ascii_lowercase();
             if host.is_empty() {
                 return true;
             }
             let c = sites.entry(host).or_default();
-            if key == "site.dark" { c.dark = true } else { c.unlock = true }
+            match key {
+                "site.dark" => c.dark = Some(true),
+                "site.light" => c.dark = Some(false),
+                _ => c.unlock = true,
+            }
         }
         "site.css" => {
             let (host, css) = value.split_once('\t').unwrap_or((value, ""));
@@ -230,6 +240,17 @@ mod tests {
     }
 
     #[test]
+    fn dark_choice() {
+        let on = SiteCfg { dark: Some(true), ..Default::default() };
+        let off = SiteCfg { dark: Some(false), ..Default::default() };
+        assert!(dark_for(true, None));
+        assert!(!dark_for(false, None));
+        assert!(dark_for(false, Some(&on)), "사이트 예외가 이긴다");
+        assert!(!dark_for(true, Some(&off)));
+        assert!(dark_js(true).contains("__eveDark.on()") && dark_js(false).contains("__eveDark.off()"));
+    }
+
+    #[test]
     fn js_strings_are_safe() {
         assert_eq!(js_string("a\"b\\c\n</style>"), "\"a\\\"b\\\\c\\n\\u003c/style>\"");
     }
@@ -240,16 +261,17 @@ mod tests {
         assert_eq!(page_script(None, Some(&SiteCfg::default())), None);
         let s = page_script(Some(".ad{display:none!important}"), None).unwrap();
         assert!(s.contains("eve-site") && s.contains(".ad{display:none") && !s.contains("__eveUnlock"));
-        let cfg = SiteCfg { dark: true, unlock: true, css: "body{font-size:20px}".into() };
+        let cfg = SiteCfg { dark: Some(true), unlock: true, css: "body{font-size:20px}".into() };
         let s = page_script(None, Some(&cfg)).unwrap();
-        assert!(s.contains("hue-rotate") && s.contains("__eveUnlock") && s.contains("font-size:20px"));
+        assert!(s.contains("__eveUnlock") && s.contains("font-size:20px"));
     }
 
     #[test]
     fn settings_round_trip() {
         let mut sites = Sites::new();
-        sites.insert("news.test".into(), SiteCfg { dark: true, unlock: false, css: "a{color:red}\nb\\c".into() });
-        sites.insert("shop.test".into(), SiteCfg { dark: false, unlock: true, css: String::new() });
+        sites.insert("news.test".into(), SiteCfg { dark: Some(true), unlock: false, css: "a{color:red}\nb\\c".into() });
+        sites.insert("shop.test".into(), SiteCfg { dark: Some(false), unlock: true, css: String::new() });
+        sites.insert("x.test".into(), SiteCfg { dark: None, unlock: true, css: String::new() });
         let mut back = Sites::new();
         for l in to_lines(&sites) {
             let (k, v) = l.split_once('=').unwrap();

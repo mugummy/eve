@@ -108,9 +108,8 @@ pub struct Settings {
     pub shield_allow: Vec<String>,
     /// 사이트별 꾸미기
     pub sites: Sites,
-    /// Eve가 어두우면 사이트에도 다크 테마를 요청 (`prefers-color-scheme: dark`). 기본은 끔:
-    /// Servo는 이때 색을 정하지 않은 페이지의 기본 글자색까지 밝게 바꿔 흰 바탕에서 읽기 어려워진다
-    pub site_theme_dark: bool,
+    /// 웹 페이지 다크 모드 (모든 사이트. 사이트별 예외는 `sites`)
+    pub web_dark: bool,
 }
 
 impl Default for Settings {
@@ -129,7 +128,7 @@ impl Default for Settings {
             shield: true,
             shield_allow: Vec::new(),
             sites: Sites::new(),
-            site_theme_dark: false,
+            web_dark: false,
         }
     }
 }
@@ -180,7 +179,7 @@ impl Settings {
                 (None, "archive_after_h") => s.archive_after_h = v.parse().unwrap_or(24),
                 (None, "budget_mb") => s.budget_mb = v.parse().unwrap_or(0),
                 (None, "shield") => s.shield = flag(v),
-                (None, "site_theme_dark") => s.site_theme_dark = flag(v),
+                (None, "web_dark") => s.web_dark = flag(v),
                 (None, "shield_allow") if !v.is_empty() => s.shield_allow.push(v.to_ascii_lowercase()),
                 (None, k) if k.starts_with("site.") => {
                     site::apply_line(&mut s.sites, k, v);
@@ -231,7 +230,7 @@ impl Settings {
             self.archive_after_h,
             self.budget_mb
         );
-        o += &format!("shield={}\nsite_theme_dark={}\n", b(self.shield), b(self.site_theme_dark));
+        o += &format!("shield={}\nweb_dark={}\n", b(self.shield), b(self.web_dark));
         for h in &self.shield_allow {
             o += &format!("shield_allow={h}\n");
         }
@@ -333,7 +332,7 @@ mod tests {
         s.sleep_after_min = 15;
         s.shield = false;
         s.shield_allow = vec!["mysite.test".into()];
-        s.sites.insert("news.test".into(), site::SiteCfg { dark: true, unlock: true, css: "a{}\nb{}".into() });
+        s.sites.insert("news.test".into(), site::SiteCfg { dark: Some(true), unlock: true, css: "a{}\nb{}".into() });
         work.active = 1;
         work.tiles = vec![0, 1];
         work.ratio = [0.625, 0.5];
