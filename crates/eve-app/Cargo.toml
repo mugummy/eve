@@ -29,6 +29,11 @@ url = { workspace = true }
 image = { workspace = true }
 chrono = { workspace = true }
 
-# 창 유리 (Windows Acrylic, macOS vibrancy)
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
-window-vibrancy = "0.8.1"
+# 창 유리: 카드 안에 비칠 바탕화면 그림의 경로를 OS에 묻는다
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSURL", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSScreen"] }

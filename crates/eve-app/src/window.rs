@@ -448,8 +448,11 @@ struct Browser {
     ai: agent::Ai,
     /// 배경 그림을 창 전체에도 깐다 (끄면 새 탭 대시보드 안에만)
     window_wallpaper: bool,
-    /// 창 유리: OS 흐림(바탕화면 비침)을 실제로 켰는지. 유리 효과(`chrome.glass`)를 따른다
+    /// 창 유리를 쓸 수 있는 OS인가 (투명 창으로 만들었는가). 켬/끔은 유리 효과(`chrome.glass`)를 따른다
     glass_ok: bool,
+    /// 유리 카드 안에 비칠 흐린 바탕화면, 그리고 그것을 읽는 중인 스레드
+    desk: Option<eve_ui::backdrop::Desk>,
+    desk_rx: Option<Receiver<Option<(eve_ui::wallpaper::Image, egui::Vec2)>>>,
 }
 
 fn policy(sleep_after_min: u32, archive_after_h: u32) -> Policy {
@@ -684,9 +687,12 @@ impl Browser {
             ai,
             window_wallpaper: cfg.window_wallpaper,
             glass_ok: false,
+            desk: None,
+            desk_rx: None,
         };
-        if b.chrome.glass && crate::glass::available() {
-            b.glass_ok = crate::glass::apply(&b.window);
+        b.glass_ok = crate::glass::available();
+        if b.chrome.glass && b.glass_ok {
+            b.load_desktop();
         }
         // 주소를 받았으면 새 탭으로 더한다. 열 탭이 하나도 없으면 기본 페이지
         let first = cfg.active_space.min(b.spaces.len() - 1);
@@ -701,6 +707,56 @@ impl Browser {
         b.enter_space(first);
         b.saved = b.settings().to_text();
         Ok(b)
+    }
+
+    /// 창 유리용 바탕화면 그림을 뒤에서 읽기 시작한다 (경로는 메인 스레드에서 OS에 묻는다)
+    fn load_desktop(&mut self) {
+        if self.desk_rx.is_some() {
+            return;
+        }
+        let Some(path) = crate::glass::desktop_wallpaper() else { return };
+        let scale = self.scale();
+        let (mw, mh, monitor) = match self.window.current_monitor() {
+            Some(m) => {
+                let s = m.size();
+                (s.width, s.height, egui::vec2(s.width as f32 / scale, s.height as f32 / scale))
+            }
+            None => (1920, 1080, egui::vec2(1920.0 / scale, 1080.0 / scale)),
+        };
+        let (tx, rx) = channel();
+        let repaint = self.egui.egui_ctx.clone();
+        std::thread::Builder::new()
+            .name("eve-desktop".into())
+            .spawn(move || {
+                let img = crate::glass::load_desktop(&path, mw, mh);
+                if img.is_none() {
+                    eprintln!("바탕화면 그림을 읽지 못했습니다: {}", path.display());
+                }
+                let _ = tx.send(img.map(|i| (i, monitor)));
+                repaint.request_repaint();
+            })
+            .ok();
+        self.desk_rx = Some(rx);
+    }
+
+    /// 다 읽었으면 텍스처로 만들고, 창이 모니터의 어디에 있는지 맞춘다
+    fn poll_desktop(&mut self) {
+        if let Some(rx) = &self.desk_rx
+            && let Ok(r) = rx.try_recv()
+        {
+            if let Some((img, monitor)) = r {
+                self.desk = Some(eve_ui::backdrop::Desk::new(&self.egui.egui_ctx, &img, monitor));
+            }
+            // 실패해도 다시 묻지 않는다 (반투명 카드로 그린다). 유리 효과를 다시 켜면 다시 시도한다
+            self.desk_rx = None;
+        }
+        let Some(d) = self.desk.as_mut() else { return };
+        let scale = self.window.scale_factor() as f32;
+        if let (Ok(pos), Some(m)) = (self.window.inner_position(), self.window.current_monitor()) {
+            let mp = m.position();
+            d.origin = egui::pos2((pos.x - mp.x) as f32 / scale, (pos.y - mp.y) as f32 / scale);
+            d.monitor = egui::vec2(m.size().width as f32 / scale, m.size().height as f32 / scale);
+        }
     }
 
     fn scale(&self) -> f32 {
@@ -1343,6 +1399,8 @@ impl Browser {
         match event {
             WindowEvent::CloseRequested => return Flow::Exit,
             WindowEvent::RedrawRequested => return self.redraw(),
+            // 창 유리: 창을 옮기면 카드 안에 비치는 바탕화면 자리도 바뀐다
+            WindowEvent::Moved(_) if self.chrome.glass && self.desk.is_some() => self.window.request_redraw(),
             WindowEvent::Resized(size) => {
                 self.window_ctx.resize(size);
                 self.window.request_redraw();
@@ -1636,6 +1694,7 @@ impl Browser {
         self.timers();
         self.absorb_logins();
         self.ai_tick();
+        self.poll_desktop();
         // 몇 초마다 점검할 수 있게 깨워 둔다
         self.egui.egui_ctx.request_repaint_after(TICK);
 
@@ -1734,8 +1793,11 @@ impl Browser {
         });
         let window_wallpaper = self.window_wallpaper;
         let see_through = self.chrome.glass && self.glass_ok;
+        // 창 유리: 페이지 모서리를 투명하게 깎을 반지름
+        let corner = see_through.then_some(eve_ui::tokens::layout::PAGE_RADIUS);
         let frame = Frame {
             see_through,
+            desk: if see_through { self.desk.as_ref() } else { None },
             window_wallpaper,
             ai: ai_view,
             tabs: &tabs,
@@ -1784,7 +1846,7 @@ impl Browser {
                         }
                     }
                     View::Single(w, thumb) => {
-                        paint_webview(ui, w, &ctxs[&w.id()], rect, scale);
+                        paint_webview(ui, w, &ctxs[&w.id()], rect, scale, corner);
                         if let Some(tex) = thumb {
                             paint_thumb(ui, tex, rect);
                         }
@@ -1794,7 +1856,7 @@ impl Browser {
                     View::Tiles(ws, k) => {
                         let panes = panes::layout(rect, ws.len(), *ratio);
                         for (w, r) in ws.iter().zip(&panes) {
-                            paint_webview(ui, w, &ctxs[&w.id()], *r, scale);
+                            paint_webview(ui, w, &ctxs[&w.id()], *r, scale, corner);
                             hits.push((*r, w.clone()));
                         }
                         pane_actions = panes::chrome(ui, lk, rect, &panes, *k, ratio);
@@ -1804,7 +1866,7 @@ impl Browser {
                 }
                 if let Some((p, ctx, title, url)) = &peek {
                     let o = panes::peek(ui, lk, ui.max_rect(), title, url);
-                    paint_webview(ui, p, ctx, o.page, scale);
+                    paint_webview(ui, p, ctx, o.page, scale, corner);
                     // Peek가 열려 있으면 마우스는 Peek로만
                     hits.clear();
                     hits.push((o.page, p.clone()));
@@ -1937,11 +1999,8 @@ impl Browser {
             Command::ToggleGlass => {
                 // 유리 효과: 유리 카드 + 창 뒤로 바탕화면 비침(OS 흐림)을 함께 켜고 끈다
                 self.chrome.glass = !self.chrome.glass;
-                if self.chrome.glass {
-                    self.glass_ok = crate::glass::available() && crate::glass::apply(&self.window);
-                } else {
-                    crate::glass::clear(&self.window);
-                    self.glass_ok = false;
+                if self.chrome.glass && self.glass_ok && self.desk.is_none() {
+                    self.load_desktop();
                 }
             }
             Command::Theme(t) => {
@@ -2377,7 +2436,16 @@ fn local_time() -> LocalTime {
 }
 
 /// 웹뷰를 `rect`에 그린다: 크기를 맞추고, 그 웹뷰의 렌더링 영역을 화면에 복사한다
-fn paint_webview(ui: &mut egui::Ui, wv: &WebView, ctx: &Rc<OffscreenRenderingContext>, rect: egui::Rect, scale: f32) {
+/// 웹 페이지를 그린다. `corner`가 있으면(창 유리) 그 반지름만큼 네 모서리 픽셀을 투명하게 지워 둥글게 만든다
+/// (모서리 밖이 투명해야 해서 egui로 덮어 칠할 수 없다)
+fn paint_webview(
+    ui: &mut egui::Ui,
+    wv: &WebView,
+    ctx: &Rc<OffscreenRenderingContext>,
+    rect: egui::Rect,
+    scale: f32,
+    corner: Option<f32>,
+) {
     let size = PhysicalSize::new((rect.width() * scale).round() as u32, (rect.height() * scale).round() as u32);
     if size.width == 0 || size.height == 0 {
         return;
@@ -2397,9 +2465,41 @@ fn paint_webview(ui: &mut egui::Ui, wv: &WebView, ctx: &Rc<OffscreenRenderingCon
                     Point2D::new(clip.left_px, clip.from_bottom_px),
                     Size2D::new(clip.width_px, clip.height_px),
                 );
-                blit(painter.gl(), target)
+                blit(painter.gl(), target);
+                if let Some(r) = corner {
+                    clear_corners(painter.gl(), clip, r * info.pixels_per_point);
+                }
             })),
         });
+    }
+}
+
+/// 사각형(픽셀, 아래 기준)의 네 모서리를 반지름 `r`의 원 바깥만 투명하게 지운다 (한 줄씩 가위질 + 지우기)
+fn clear_corners(gl: &egui_glow::glow::Context, clip: egui::epaint::ViewportInPixels, r: f32) {
+    use egui_glow::glow::{self, HasContext};
+    let rp = r.round() as i32;
+    let (x0, y0, w, h) = (clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px);
+    if rp <= 0 || w < 2 * rp || h < 2 * rp {
+        return;
+    }
+    unsafe {
+        gl.enable(glow::SCISSOR_TEST);
+        gl.color_mask(true, true, true, true);
+        gl.clear_color(0.0, 0.0, 0.0, 0.0);
+        for i in 0..rp {
+            let dy = rp as f32 - i as f32 - 0.5;
+            let inset = (rp as f32 - (r * r - dy * dy).max(0.0).sqrt()).round() as i32;
+            if inset <= 0 {
+                continue;
+            }
+            for y in [y0 + i, y0 + h - 1 - i] {
+                gl.scissor(x0, y, inset, 1);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+                gl.scissor(x0 + w - inset, y, inset, 1);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+            }
+        }
+        gl.disable(glow::SCISSOR_TEST);
     }
 }
 

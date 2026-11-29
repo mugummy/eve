@@ -95,8 +95,35 @@ impl Backdrop {
     }
 }
 
-/// 창 유리(바탕화면 비침)일 때 창 틀에 덮는 테마 색의 불투명도 (그 뒤는 OS가 흐리게 한 바탕화면)
-pub const GLASS_TINT: f32 = 0.38;
+/// 창 유리: 유리 카드 안에 비칠 흐린 바탕화면. 창이 화면(모니터)의 어디에 있는지 알아야 맞게 비친다
+pub struct Desk {
+    tex: TextureHandle,
+    /// 모니터 크기 (논리 px)
+    pub monitor: egui::Vec2,
+    /// 모니터 기준 창 안쪽 왼쪽 위 (논리 px). 창을 옮기면 앱이 고친다
+    pub origin: egui::Pos2,
+}
+
+impl Desk {
+    /// `img`는 모니터 비율로 잘라 둔 바탕화면 그림
+    pub fn new(ctx: &egui::Context, img: &Image, monitor: egui::Vec2) -> Desk {
+        let blurred = wallpaper::blurred(img, 28.0);
+        let tex = ctx.load_texture(
+            "eve-desktop",
+            egui::ColorImage::from_rgba_unmultiplied([blurred.width as usize, blurred.height as usize], &blurred.rgba),
+            egui::TextureOptions::LINEAR,
+        );
+        Desk { tex, monitor, origin: egui::Pos2::ZERO }
+    }
+
+    /// 창 안의 사각형 → 바탕화면 그림의 uv
+    fn uv(&self, r: Rect) -> Rect {
+        let m = self.monitor.max(egui::vec2(1.0, 1.0));
+        let a = self.origin + r.min.to_vec2();
+        let b = self.origin + r.max.to_vec2();
+        Rect::from_min_max(pos2(a.x / m.x, a.y / m.y), pos2(b.x / m.x, b.y / m.y))
+    }
+}
 
 pub fn with_alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
@@ -108,8 +135,9 @@ pub struct Look<'a> {
     pub backdrop: Option<&'a Backdrop>,
     pub glass: bool,
     pub screen: Rect,
-    /// 창 유리: 창 틀 뒤로 실제 바탕화면이 비친다 (OS가 흐리게 해 준다). 카드도 반투명
+    /// 창 유리: 창은 투명하고 카드만 그린다. 카드 안에는 흐린 바탕화면(`desk`)이 비친다
     pub see_through: bool,
+    pub desk: Option<&'a Desk>,
 }
 
 impl Deref for Look<'_> {
@@ -139,10 +167,19 @@ impl Look<'_> {
         p.add(Shadow { offset: [0, 1], blur: 2, spread: 0, color: black(0.12) }.as_shape(r, cr));
 
         match (self.glass, self.backdrop) {
-            // 창 유리: 바탕화면이 비치는 반투명 카드 (떠 있는 창은 글이 잘 읽히게 더 진하게)
+            // 창 유리: 흐린 바탕화면 위에 테마 색을 덮은 유리 카드 (떠 있는 창은 글이 잘 읽히게 더 진하게).
+            // 바탕화면 그림이 없으면 반투명 카드
             (true, _) if self.see_through => {
-                let (face, a) = if depth == Depth::Float { (self.pal.float, 0.90) } else { (self.pal.surface, 0.55) };
-                p.rect_filled(r, cr, with_alpha(face, a));
+                let (face, a) = if depth == Depth::Float { (self.pal.float, 0.88) } else { (self.pal.surface, 0.55) };
+                match self.desk {
+                    Some(d) => {
+                        p.add(RectShape::filled(r, cr, Color32::WHITE).with_texture(d.tex.id(), d.uv(r)));
+                        p.rect_filled(r, cr, with_alpha(face, a));
+                    }
+                    None => {
+                        p.rect_filled(r, cr, with_alpha(face, a.max(0.82)));
+                    }
+                }
             }
             (true, Some(bd)) => {
                 // 5. 뒤 배경 흐림 (미리 만든 텍스처)

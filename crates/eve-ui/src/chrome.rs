@@ -97,8 +97,10 @@ pub struct Frame<'a> {
     pub backdrop: Option<&'a Backdrop>,
     /// 배경 그림을 창 전체(사이드바·탭 뒤)에도 깐다. 끄면 그림은 새 탭 대시보드 안에만 보이고 창은 단색
     pub window_wallpaper: bool,
-    /// 창 유리: 창 틀 뒤로 바탕화면이 비친다 (유리 효과가 켜져 있고 OS가 지원할 때만 true)
+    /// 창 유리: 창은 투명하고 카드만 보인다 (유리 효과가 켜져 있고 OS가 지원할 때만 true)
     pub see_through: bool,
+    /// 유리 카드 안에 비칠 흐린 바탕화면
+    pub desk: Option<&'a crate::backdrop::Desk>,
     /// 마우스를 올린 링크 주소
     pub status: Option<&'a str>,
     /// 지금 타일 화면인가
@@ -257,19 +259,18 @@ pub fn draw(
     let mut out = Vec::new();
     let mut covers = Vec::new();
     let screen = ui.max_rect();
-    // 창 틀(사이드바·탭 줄·테두리):
-    // - 창 유리(기본, Windows·macOS): 바탕을 거의 투명하게 → 뒤의 실제 바탕화면이 OS의 흐림을 거쳐 비친다
+    // 창 바탕:
+    // - 창 유리(기본, Windows·macOS): 칠하지 않는다 → 카드(사이드바·탭 줄·페이지)만 보이고 그 사이로 실제 바탕화면
     // - 아니면 테마 단색. 배경 그림은 새 탭 대시보드 안에서만 (`window_wallpaper`를 켜면 창 전체에)
     let see = f.see_through && st.glass;
     let chrome_bd = if f.window_wallpaper && !see { f.backdrop } else { None };
-    let lk = Look { pal, backdrop: chrome_bd, glass: st.glass, screen, see_through: see };
+    let desk = if see { f.desk } else { None };
+    let lk = Look { pal, backdrop: chrome_bd, glass: st.glass, screen, see_through: see, desk };
     let lk = &lk;
-    let page_lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen, see_through: see };
+    let page_lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen, see_through: see, desk };
     let page_lk = &page_lk;
     match chrome_bd {
-        _ if see => {
-            ui.painter().rect_filled(screen, 0.0_f32, crate::backdrop::with_alpha(pal.bg, crate::backdrop::GLASS_TINT));
-        }
+        _ if see => {}
         Some(bd) => bd.paint_background(ui.painter(), screen),
         None => {
             ui.painter().rect_filled(screen, 0.0_f32, pal.bg);
@@ -404,7 +405,7 @@ fn after_paint(
     covers: &mut Vec<Rect>,
 ) {
     // 페이지도 모서리가 둥근 카드로 보이게 (`docs/design.md` 9.1). 창을 꽉 채운 한 장이면 각지게
-    // 창 유리일 때는 페이지 모서리를 칠해 둥글게 만들 수 없다 (그 자리가 투명해야 하므로) → 각진 채로 둔다
+    // 창 유리일 때는 모서리를 칠해서 둥글게 만들 수 없다 (그 자리가 투명해야 하므로). 앱이 모서리 픽셀을 지운다
     let round = !(edge_to_edge && painted.pages.len() == 1) && !lk.see_through;
     if round {
         for page in &painted.pages {
@@ -605,8 +606,10 @@ fn window_controls(ui: &mut Ui, pal: &Look, rect: Rect, st: &ChromeState, out: &
             (WindowAction::Close, Color32::from_rgb(0xFF, 0x5F, 0x57), "닫기"),
         ],
     };
-    let w: f32 = 18.0 * 3.0 + 4.0 * 2.0 + 12.0;
-    let caps = Rect::from_center_size(rect.center(), vec2(w.min(rect.width()), 24.0));
+    // 점 간격은 자리에 맞춘다: 넓으면 22px, 접힌 레일(64px)처럼 좁으면 줄여서 캡슐 안 가운데에
+    let step = ((rect.width() - 8.0 - 28.0) / 2.0).clamp(14.0, 22.0);
+    let w = step * 2.0 + 28.0;
+    let caps = Rect::from_center_size(rect.center(), vec2(w, 24.0));
     let id = Id::new("eve-wc");
     let hover_any = ui.rect_contains_pointer(caps);
     let t = ui.ctx().animate_bool_with_time(id, hover_any, motion::SHORT);
@@ -614,8 +617,8 @@ fn window_controls(ui: &mut Ui, pal: &Look, rect: Rect, st: &ChromeState, out: &
     p.rect_filled(caps, 12.0_f32, pal.hover);
     p.rect_stroke(caps, 12.0_f32, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     for (i, (action, color, label)) in order.into_iter().enumerate() {
-        let c = pos2(caps.min.x + 6.0 + 9.0 + i as f32 * 22.0, caps.center().y);
-        let hit = Rect::from_center_size(c, vec2(20.0, 20.0));
+        let c = pos2(caps.center().x + (i as f32 - 1.0) * step, caps.center().y);
+        let hit = Rect::from_center_size(c, vec2(step.min(20.0), 20.0));
         let r = ui.interact(hit, id.with(i), Sense::click());
         // 30ms씩 늦게 피어난다
         let ti = ((t * motion::SHORT - i as f32 * 0.03) / (motion::SHORT - 0.06)).clamp(0.0, 1.0);
@@ -712,11 +715,16 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     }
     y += 32.0 + space::L;
 
-    // 탭 타일 (40×40). 선택 강조는 이전 탭에서 미끄러져 온다
+    // 탭 타일 (40×40). 선택 강조는 이전 탭에서 미끄러져 온다.
+    // 다 안 들어가면 지금 탭이 늘 보이도록 보이는 범위를 옮긴다 (아래에 새 탭 버튼 자리는 남긴다)
     let tile = 40.0;
+    let bottom_reserved =
+        rect.max.y - space::M - 4.0 * 32.0 - 3.0 * space::XS - if f.memory.is_some() { 26.0 } else { 0.0 };
+    let fit = (((bottom_reserved - 2.0 * tile - y) / (tile + space::S)).floor() + 1.0).max(1.0) as usize;
+    let first = if f.active >= fit { f.active + 1 - fit } else { 0 };
     let hl_y = ui.ctx().animate_value_with_time(
         Id::new("eve-rail-hl"),
-        y + f.active as f32 * (tile + space::S),
+        y + f.active.saturating_sub(first) as f32 * (tile + space::S),
         motion::MEDIUM,
     );
     if !f.tabs.is_empty() {
@@ -724,13 +732,8 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
         ui.painter().rect_filled(hl, 10.0_f32, pal.selected);
         ui.painter().rect_stroke(hl, 10.0_f32, Stroke::new(1.0_f32, pal.edge_strong), StrokeKind::Inside);
     }
-    let bottom_reserved =
-        rect.max.y - space::M - 4.0 * 32.0 - 3.0 * space::XS - if f.memory.is_some() { 26.0 } else { 0.0 };
-    for (i, t) in f.tabs.iter().enumerate() {
+    for (i, t) in f.tabs.iter().enumerate().skip(first).take(fit) {
         let r = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
-        if r.max.y > bottom_reserved - tile {
-            break;
-        }
         let id = Id::new(("eve-rail-tab", i));
         let resp = ui.interact(r, id, Sense::click());
         let h = ui.ctx().animate_bool_with_time(id, resp.hovered() && i != f.active, motion::COLOR);

@@ -987,6 +987,7 @@ mod tests {
             ai: None,
             window_wallpaper: false,
             see_through: false,
+            desk: None,
         }
     }
 
