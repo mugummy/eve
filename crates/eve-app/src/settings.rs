@@ -110,6 +110,8 @@ pub struct Settings {
     pub sites: Sites,
     /// 웹 페이지 다크 모드 (모든 사이트. 사이트별 예외는 `sites`)
     pub web_dark: bool,
+    /// 비밀번호 저장을 묻지 않을 사이트 (출처)
+    pub never_save: Vec<String>,
 }
 
 impl Default for Settings {
@@ -129,6 +131,7 @@ impl Default for Settings {
             shield_allow: Vec::new(),
             sites: Sites::new(),
             web_dark: false,
+            never_save: Vec::new(),
         }
     }
 }
@@ -180,6 +183,7 @@ impl Settings {
                 (None, "budget_mb") => s.budget_mb = v.parse().unwrap_or(0),
                 (None, "shield") => s.shield = flag(v),
                 (None, "web_dark") => s.web_dark = flag(v),
+                (None, "never_save") if !v.is_empty() => s.never_save.push(v.to_string()),
                 (None, "shield_allow") if !v.is_empty() => s.shield_allow.push(v.to_ascii_lowercase()),
                 (None, k) if k.starts_with("site.") => {
                     site::apply_line(&mut s.sites, k, v);
@@ -231,6 +235,9 @@ impl Settings {
             self.budget_mb
         );
         o += &format!("shield={}\nweb_dark={}\n", b(self.shield), b(self.web_dark));
+        for n in &self.never_save {
+            o += &format!("never_save={n}\n");
+        }
         for h in &self.shield_allow {
             o += &format!("shield_allow={h}\n");
         }
@@ -332,6 +339,8 @@ mod tests {
         s.sleep_after_min = 15;
         s.shield = false;
         s.shield_allow = vec!["mysite.test".into()];
+        s.never_save = vec!["https://bank.test".into()];
+        s.web_dark = true;
         s.sites.insert("news.test".into(), site::SiteCfg { dark: Some(true), unlock: true, css: "a{}\nb{}".into() });
         work.active = 1;
         work.tiles = vec![0, 1];

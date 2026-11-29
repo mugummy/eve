@@ -284,7 +284,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
 
 /// 로그인 저장 카드 (페이지 오른쪽 위)
 pub(crate) fn save_login_card(ui: &mut Ui, lk: &Look, page: Rect, s: &SaveLogin, out: &mut Vec<Action>) -> Rect {
-    let w = 300.0f32.min(page.width() - 24.0);
+    let w = 330.0f32.min(page.width() - 24.0);
     let card = Rect::from_min_size(pos2(page.max.x - w - 12.0, page.min.y + 12.0), vec2(w, 112.0));
     let p = ui.painter().clone();
     lk.card(&p, card, radius::FLOAT, Depth::Float);
@@ -296,7 +296,11 @@ pub(crate) fn save_login_card(ui: &mut Ui, lk: &Look, page: Rect, s: &SaveLogin,
     let dr = Rect::from_min_max(card.min + vec2(40.0, 36.0), pos2(card.max.x - 12.0, card.min.y + 54.0));
     p.with_clip_rect(dr).text(dr.min, Align2::LEFT_TOP, detail, FontId::proportional(11.0), lk.text_faint);
     let mut x = card.max.x - 12.0;
-    for (label, primary) in [("저장", true), ("안 함", false)] {
+    for (label, primary, cmd) in [
+        ("저장", true, Command::SaveLogin),
+        ("안 함", false, Command::DismissLogin),
+        ("이 사이트 안 함", false, Command::NeverSaveSite),
+    ] {
         let g = p.layout_no_wrap(label.to_string(), FontId::proportional(12.0), lk.text);
         let b = Rect::from_min_size(pos2(x - g.size().x - 24.0, card.max.y - 40.0), vec2(g.size().x + 24.0, 28.0));
         let r = ui.interact(b, Id::new(("eve-login-btn", label)), Sense::click());
@@ -313,12 +317,108 @@ pub(crate) fn save_login_card(ui: &mut Ui, lk: &Look, page: Rect, s: &SaveLogin,
             g,
             if primary { lk.on_accent } else { lk.text },
         );
+        let r = if label == "이 사이트 안 함" {
+            r.on_hover_text("이 사이트에서는 다시 묻지 않습니다")
+        } else {
+            r
+        };
         if r.clicked() {
-            out.push(Action::Command(if primary { Command::SaveLogin } else { Command::DismissLogin }));
+            out.push(Action::Command(cmd));
         }
         x = b.min.x - 8.0;
     }
     card
+}
+
+/// 로그인 칸 아래에 뜨는 추천 목록 (Chrome처럼 페이지 밖 UI: 고르기 전에는 페이지가 아이디를 모른다)
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoginMenu {
+    /// 포커스된 칸의 자리 (페이지 안 좌표, CSS 픽셀)
+    pub field: Rect,
+    /// 이 사이트에 저장된 아이디들
+    pub users: Vec<String>,
+    /// 새 비밀번호 칸이면 만들어 둔 강력한 비밀번호
+    pub generated: Option<String>,
+}
+
+pub(crate) fn login_menu(ui: &mut Ui, lk: &Look, page: Rect, m: &LoginMenu, out: &mut Vec<Action>) -> Option<Rect> {
+    let rows = m.users.len().min(5) + usize::from(m.generated.is_some());
+    if rows == 0 {
+        return None;
+    }
+    let row_h = 40.0;
+    let w = m.field.width().max(280.0).min(page.width() - 16.0);
+    let h = rows as f32 * row_h + 12.0 + 30.0;
+    let mut x = page.min.x + m.field.min.x;
+    let mut y = page.min.y + m.field.max.y + 4.0;
+    // 페이지 밖으로 나가면 칸 위로 올린다
+    if y + h > page.max.y - 4.0 {
+        y = page.min.y + m.field.min.y - 4.0 - h;
+    }
+    x = x.clamp(page.min.x + 4.0, page.max.x - 4.0 - w);
+    if y < page.min.y || page.min.y + m.field.max.y < page.min.y || m.field.min.y > page.height() {
+        return None; // 칸이 화면 밖으로 스크롤됨
+    }
+    let card = Rect::from_min_size(pos2(x, y), vec2(w, h));
+    let p = ui.painter().clone();
+    lk.card(&p, card, 12, Depth::Float);
+    let _ = ui.interact(card, Id::new("eve-login-menu"), Sense::click());
+    let mut yy = card.min.y + 6.0;
+    let mut row = |ui: &mut Ui, key: usize, icon: Icon, title: &str, detail: &str| -> bool {
+        let r = Rect::from_min_size(pos2(card.min.x + 6.0, yy), vec2(w - 12.0, row_h));
+        yy += row_h;
+        let resp = ui.interact(r, Id::new(("eve-login-menu-row", key)), Sense::click());
+        if resp.hovered() {
+            p.rect_filled(r, CornerRadius::same(radius::CONTROL), lk.selected);
+        }
+        icons::paint(
+            &p,
+            Rect::from_min_size(pos2(r.min.x + 10.0, r.center().y - 8.0), vec2(16.0, 16.0)),
+            icon,
+            lk.accent,
+        );
+        let tr = Rect::from_min_max(pos2(r.min.x + 36.0, r.min.y), pos2(r.max.x - 8.0, r.max.y));
+        let pc = p.with_clip_rect(tr);
+        pc.text(pos2(tr.min.x, r.center().y - 7.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), lk.text);
+        pc.text(
+            pos2(tr.min.x, r.center().y + 9.0),
+            Align2::LEFT_CENTER,
+            detail,
+            FontId::proportional(11.0),
+            lk.text_faint,
+        );
+        resp.clicked()
+    };
+    if let Some(pw) = &m.generated
+        && row(ui, 999, Icon::Key, "강력한 비밀번호 사용", pw)
+    {
+        out.push(Action::Command(Command::UseGeneratedPassword));
+    }
+    for (i, u) in m.users.iter().take(5).enumerate() {
+        if row(ui, i, Icon::Key, u, "••••••••  저장된 비밀번호로 채우기") {
+            out.push(Action::Command(Command::FillLogin(i)));
+        }
+    }
+    // 아래: 비밀번호 관리
+    let fr = Rect::from_min_size(pos2(card.min.x + 6.0, card.max.y - 34.0), vec2(w - 12.0, 28.0));
+    p.line_segment(
+        [pos2(card.min.x + 1.0, fr.min.y - 2.0), pos2(card.max.x - 1.0, fr.min.y - 2.0)],
+        Stroke::new(1.0_f32, lk.edge),
+    );
+    let resp = ui.interact(fr, Id::new("eve-login-menu-manage"), Sense::click());
+    p.text(
+        pos2(fr.min.x + 10.0, fr.center().y),
+        Align2::LEFT_CENTER,
+        "비밀번호 관리…",
+        FontId::proportional(12.0),
+        if resp.hovered() { lk.text } else { lk.text_dim },
+    );
+    let key = if cfg!(target_os = "macos") { "⌘⇧L 바로 채우기" } else { "Ctrl+Shift+L 바로 채우기" };
+    p.text(pos2(fr.max.x - 8.0, fr.center().y), Align2::RIGHT_CENTER, key, FontId::proportional(11.0), lk.text_faint);
+    if resp.clicked() {
+        out.push(Action::Command(Command::ShowPasswords));
+    }
+    Some(card)
 }
 
 /// 저장된 로그인으로 채우기 (페이지 오른쪽 위 작은 알약). 아이디가 여럿이면 아이디마다 하나씩 (최대 3개)

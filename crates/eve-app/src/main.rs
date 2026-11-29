@@ -158,7 +158,7 @@ fn print_breakdown(entries: &[eve_engine::MemoryEntry]) {
     }
     println!("\n큰 항목 20개:");
     let mut big: Vec<&eve_engine::MemoryEntry> = entries.iter().filter(|e| e.explicit).collect();
-    big.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    big.sort_by_key(|e| std::cmp::Reverse(e.bytes));
     for e in big.iter().take(20) {
         println!("  {:>9}  pid {:>7}  {}", fmt(e.bytes), e.pid, e.path.join("/"));
     }

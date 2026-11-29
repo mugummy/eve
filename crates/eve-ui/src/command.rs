@@ -69,6 +69,10 @@ pub enum Command {
     DeletePassword(usize),
     /// 웹 페이지 다크 모드 (모든 사이트) 켬/끔
     ToggleWebDark,
+    /// 새 비밀번호 칸에 만들어 둔 강력한 비밀번호를 넣는다
+    UseGeneratedPassword,
+    /// 이 사이트에서는 비밀번호 저장을 묻지 않는다
+    NeverSaveSite,
 }
 
 /// 팔레트에 보일 기록 한 줄
@@ -825,6 +829,7 @@ mod tests {
             save_login: None,
             fill_users: &[],
             passwords: &[],
+            login_menu: None,
         }
     }
 

@@ -189,7 +189,7 @@ pub fn summarize(entries: &[MemoryEntry]) -> Vec<(String, u64)> {
         *map.entry(key).or_default() += e.bytes;
     }
     let mut v: Vec<_> = map.into_iter().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.sort_by_key(|b| std::cmp::Reverse(b.1));
     v
 }
 
@@ -202,7 +202,7 @@ pub fn by_url(entries: &[MemoryEntry]) -> Vec<(String, u64)> {
         }
     }
     let mut v: Vec<_> = map.into_iter().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.sort_by_key(|b| std::cmp::Reverse(b.1));
     v
 }
 

@@ -141,6 +141,48 @@ impl Vault {
     }
 }
 
+/// 강력한 비밀번호를 만든다: 대문자·소문자·숫자·기호를 하나 이상 포함하고, 헷갈리는 글자(0 O l 1 I)는 뺀다
+pub fn generate_password(len: usize) -> String {
+    const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const LOWER: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
+    const DIGIT: &[u8] = b"23456789";
+    const SYMBOL: &[u8] = b"!@#$%^&*-_=+?";
+    let len = len.clamp(8, 64);
+    let sets = [UPPER, LOWER, DIGIT, SYMBOL];
+    let all: Vec<u8> = sets.concat();
+    // 치우침 없는 난수 고르기 (거절 표본)
+    let pick = |set: &[u8]| -> u8 {
+        loop {
+            let mut b = [0u8; 1];
+            if aws_lc_rs::rand::fill(&mut b).is_err() {
+                continue;
+            }
+            let limit = 256 - (256 % set.len());
+            if (b[0] as usize) < limit {
+                return set[b[0] as usize % set.len()];
+            }
+        }
+    };
+    let mut out: Vec<u8> = sets.iter().map(|s| pick(s)).collect();
+    while out.len() < len {
+        out.push(pick(&all));
+    }
+    // 섞기 (Fisher–Yates)
+    for i in (1..out.len()).rev() {
+        let j = loop {
+            let mut b = [0u8; 1];
+            if aws_lc_rs::rand::fill(&mut b).is_ok() {
+                let n = i + 1;
+                if (b[0] as usize) < 256 - (256 % n) {
+                    break b[0] as usize % n;
+                }
+            }
+        };
+        out.swap(i, j);
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
 fn encrypt(key: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
     let k = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
     let mut nonce = [0u8; 12];
@@ -212,6 +254,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn generated_passwords() {
+        let a = generate_password(16);
+        let b = generate_password(16);
+        assert_eq!(a.len(), 16);
+        assert_ne!(a, b);
+        assert!(a.chars().any(|c| c.is_ascii_uppercase()) && a.chars().any(|c| c.is_ascii_lowercase()));
+        assert!(a.chars().any(|c| c.is_ascii_digit()) && a.chars().any(|c| !c.is_ascii_alphanumeric()));
+        assert!(!a.contains(['0', 'O', 'l', '1', 'I']));
+        assert_eq!(generate_password(3).len(), 8, "너무 짧으면 8자");
     }
 
     #[test]

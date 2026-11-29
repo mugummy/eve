@@ -24,11 +24,11 @@ use crate::{CaptureRequest, EngineError, EngineOptions, MemoryEntry, MemoryProfi
 /// 웹 콘텐츠 프로세스로 실행된 경우 그 일을 하고 `true`를 돌려준다. 이때 호출한 쪽은 바로 끝내야 한다.
 pub fn run_content_process_if_requested() -> bool {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--content-process") {
-        if let Some(token) = args.next() {
-            servo::run_content_process(token);
-            return true;
-        }
+    if args.next().as_deref() == Some("--content-process")
+        && let Some(token) = args.next()
+    {
+        servo::run_content_process(token);
+        return true;
     }
     false
 }

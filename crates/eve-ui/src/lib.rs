@@ -29,5 +29,5 @@ pub use backdrop::Look;
 pub use chrome::{Action, ChromeState, ControlsSide, Drawn, Frame, Lamp, Painted, TabLayout, TabView, WindowAction};
 pub use command::{Command, HistoryView};
 pub use memory::MemoryView;
-pub use site::{SaveLogin, SiteView};
+pub use site::{LoginMenu, SaveLogin, SiteView};
 pub use tokens::Palette;

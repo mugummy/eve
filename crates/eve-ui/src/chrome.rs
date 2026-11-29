@@ -16,7 +16,7 @@ use crate::backdrop::{Backdrop, Depth, Look};
 use crate::command::{self, Command, HistoryView, PaletteState};
 use crate::icons::{self, Icon};
 use crate::memory::{self, MemoryView};
-use crate::site::{self, SaveLogin, SiteView};
+use crate::site::{self, LoginMenu, SaveLogin, SiteView};
 use crate::tokens::{Palette, layout, lerp, motion, radius, space};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -109,6 +109,8 @@ pub struct Frame<'a> {
     pub fill_users: &'a [String],
     /// 비밀번호 보관함 (출처, 아이디) — 팔레트용. 비밀번호 자체는 넘기지 않는다
     pub passwords: &'a [(String, String)],
+    /// 로그인 칸 아래 추천 목록
+    pub login_menu: Option<LoginMenu>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,6 +397,8 @@ fn after_paint(
     {
         if let Some(sl) = &f.save_login {
             covers.push(site::save_login_card(ui, lk, page, sl, out));
+        } else if let Some(m) = &f.login_menu {
+            covers.extend(site::login_menu(ui, lk, page, m, out));
         } else if !f.fill_users.is_empty() {
             covers.extend(site::fill_chips(ui, lk, page, f.fill_users, out));
         }

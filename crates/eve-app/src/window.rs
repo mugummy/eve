@@ -52,7 +52,7 @@ use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::keyutils::keyboard_event_from_winit;
 use crate::settings::{self, ARCHIVE_MAX, SavedTab, Settings, SpaceCfg};
-use crate::site::{self as sitejs, LoginSignal, Sites};
+use crate::site::{self as sitejs, FieldKind, LoginSignal, Sites};
 use crate::tabs::{self, Probe, Tab, TabId};
 use crate::{cli, look};
 
@@ -424,6 +424,12 @@ struct Browser {
     pending_login: Option<(String, String, String)>,
     /// 이번 실행에서 "안 함"을 누른 (출처, 아이디)
     login_declined: HashSet<(String, String)>,
+    /// 비밀번호 저장을 묻지 않을 출처
+    never_save: Vec<String>,
+    /// 포커스된 로그인 칸 (웹뷰, 그때 주소, 종류, 칸 자리)
+    field_hint: Option<(WebViewId, String, FieldKind, [f32; 4])>,
+    /// 새 비밀번호 칸에 제안할 강력한 비밀번호
+    generated_pw: Option<String>,
     /// 비밀번호 칸이 있는 페이지 (웹뷰, 그때 주소)
     login_pages: HashMap<WebViewId, String>,
     cursor_pos: PhysicalPosition<f64>,
@@ -645,6 +651,9 @@ impl Browser {
             vault,
             pending_login: None,
             login_declined: HashSet::new(),
+            never_save: cfg.never_save.clone(),
+            field_hint: None,
+            generated_pw: None,
             login_pages: HashMap::new(),
             cursor_pos: PhysicalPosition::new(0.0, 0.0),
             modifiers: ModifiersState::empty(),
@@ -896,6 +905,7 @@ impl Browser {
             shield_allow: self.delegate.shield.borrow().allowed_sites().cloned().collect(),
             sites: self.delegate.sites.borrow().clone(),
             web_dark: self.delegate.web_dark.get(),
+            never_save: self.never_save.clone(),
         }
     }
 
@@ -1091,13 +1101,27 @@ impl Browser {
         let signals: Vec<(WebViewId, String, LoginSignal)> = self.delegate.logins.borrow_mut().drain(..).collect();
         for (id, url, sig) in signals {
             match sig {
+                LoginSignal::Field(kind, rect) => {
+                    if kind == FieldKind::NewPassword && self.generated_pw.is_none() {
+                        self.generated_pw = Some(eve_vault::generate_password(16));
+                    }
+                    self.field_hint = Some((id, url, kind, rect));
+                }
+                LoginSignal::FieldBlur => {
+                    if self.field_hint.as_ref().is_some_and(|(w, ..)| *w == id) {
+                        self.field_hint = None;
+                    }
+                }
                 LoginSignal::HasForm => {
                     self.login_pages.insert(id, url);
                 }
                 LoginSignal::Submitted(user, pass) => {
                     let Some(origin) = eve_vault::origin_of(&url) else { continue };
                     let Some(v) = &self.vault else { continue };
-                    if v.has(&origin, &user, &pass) || self.login_declined.contains(&(origin.clone(), user.clone())) {
+                    if v.has(&origin, &user, &pass)
+                        || self.login_declined.contains(&(origin.clone(), user.clone()))
+                        || self.never_save.contains(&origin)
+                    {
                         continue;
                     }
                     self.pending_login = Some((origin, user, pass));
@@ -1410,7 +1434,7 @@ impl Browser {
                 self.open_address();
             }
             KeyCode::KeyW if cmd => return Some(self.close_tab(self.active)),
-            KeyCode::KeyL if cmd => self.open_address(),
+            KeyCode::KeyL if cmd && !m.shift_key() => self.open_address(),
             KeyCode::KeyK if cmd => {
                 self.chrome.open_palette();
                 if let Some(wv) = &wv {
@@ -1418,6 +1442,9 @@ impl Browser {
                 }
             }
             KeyCode::KeyF if cmd && m.shift_key() => self.chrome.focus = !self.chrome.focus,
+            KeyCode::KeyL if cmd && m.shift_key() => {
+                let _ = self.command(Command::FillLogin(0));
+            }
             KeyCode::KeyD if cmd && m.shift_key() => {
                 let _ = self.command(Command::ToggleWebDark);
             }
@@ -1652,6 +1679,7 @@ impl Browser {
         let now = local_time();
         let recent: Vec<HistoryView> = self.history.iter().take(12).cloned().collect();
         let (site, fill_users, passwords) = self.site_info(&webview, &url);
+        let login_menu = self.login_menu(&webview, &url);
         let save_login = self.pending_login.as_ref().map(|(origin, user, _)| SaveLogin {
             origin: origin.clone(),
             username: user.clone(),
@@ -1676,6 +1704,7 @@ impl Browser {
             site,
             save_login,
             fill_users: &fill_users,
+            login_menu,
             passwords: &passwords,
         };
         let (egui, palette, chrome) = (&mut self.egui, &self.palette, &mut self.chrome);
@@ -1977,7 +2006,23 @@ impl Browser {
                     self.login_declined.insert((origin, user));
                 }
             }
-            Command::FillLogin(i) => self.fill_login(i),
+            Command::FillLogin(i) => {
+                self.fill_login(i);
+                self.field_hint = None;
+            }
+            Command::UseGeneratedPassword => {
+                if let (Some(pw), Some(w)) = (self.generated_pw.take(), self.active_webview()) {
+                    w.evaluate_javascript(sitejs::fill_new_password_js(&pw), |_| {});
+                }
+                self.field_hint = None;
+            }
+            Command::NeverSaveSite => {
+                if let Some((origin, ..)) = self.pending_login.take()
+                    && !self.never_save.contains(&origin)
+                {
+                    self.never_save.push(origin);
+                }
+            }
             Command::ShowPasswords => {
                 self.chrome.site_panel = false;
                 self.chrome.open_palette_with("비밀번호 ");
@@ -2183,6 +2228,26 @@ impl Browser {
             .map(|v| v.entries().iter().map(|e| (e.origin.clone(), e.username.clone())).collect())
             .unwrap_or_default();
         (Some(site), fill, passwords)
+    }
+
+    /// 포커스된 로그인 칸 아래 추천 목록 (지금 보는 페이지이고 주소가 그대로일 때만)
+    fn login_menu(&self, wv: &WebView, url: &str) -> Option<eve_ui::LoginMenu> {
+        let (id, at, kind, r) = self.field_hint.as_ref()?;
+        if *id != wv.id() || at != url || self.pending_login.is_some() {
+            return None;
+        }
+        let v = self.vault.as_ref()?;
+        let origin = eve_vault::origin_of(url)?;
+        let field = egui::Rect::from_min_size(egui::pos2(r[0], r[1]), egui::vec2(r[2], r[3]));
+        match kind {
+            FieldKind::Login => {
+                let users: Vec<String> = v.find(&origin).iter().map(|e| e.username.clone()).collect();
+                (!users.is_empty()).then_some(eve_ui::LoginMenu { field, users, generated: None })
+            }
+            FieldKind::NewPassword => {
+                Some(eve_ui::LoginMenu { field, users: Vec::new(), generated: self.generated_pw.clone() })
+            }
+        }
     }
 
     /// 저장된 로그인으로 채운다. 지금 페이지의 출처와 저장한 출처가 같을 때만

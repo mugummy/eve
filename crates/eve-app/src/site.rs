@@ -170,6 +170,16 @@ window.addEventListener('submit',function(e){if(e.target&&e.target.querySelector
 window.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('button,input[type=submit]');\
 if(b&&b.form)grab(b.form);},true);\
 window.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target&&e.target.form)grab(e.target.form);},true);\
+var cur=null,bt=0;\
+function kind(el){if(!el||el.tagName!=='INPUT')return '';var f=el.form||document;if(!f.querySelector('input[type=password]'))return '';\
+var n=f.querySelectorAll('input[type=password]').length;var ac=(el.getAttribute('autocomplete')||'')+' '+((f.querySelector('input[type=password]')||{}).autocomplete||'');\
+if(ac.indexOf('new-password')>=0||n>1)return el.type==='password'?'new':'';if(el.type==='password'||el.matches(U))return 'login';return '';}\
+function tell(){if(!cur)return;var r=cur.getBoundingClientRect();if(r.width===0){return;}\
+console.log('__eve_field__:'+kind(cur)+'|'+Math.round(r.left)+'|'+Math.round(r.top)+'|'+Math.round(r.width)+'|'+Math.round(r.height));}\
+window.addEventListener('focusin',function(e){var k=kind(e.target);clearTimeout(bt);if(k){cur=e.target;tell();}},true);\
+window.addEventListener('focusout',function(){bt=setTimeout(function(){if(cur){cur=null;console.log('__eve_field_blur__');}},150);},true);\
+window.addEventListener('input',function(e){if(cur&&e.target===cur){cur=null;console.log('__eve_field_blur__');}},true);\
+window.addEventListener('scroll',function(){if(cur)tell();},true);window.addEventListener('resize',function(){if(cur)tell();});\
 if(document.readyState!=='loading')scan();else document.addEventListener('DOMContentLoaded',scan);setTimeout(scan,1500);})()";
 
 /// 저장된 아이디·비밀번호를 비밀번호 칸이 있는 폼에 넣는다
@@ -184,19 +194,55 @@ if(x&&u)s(x,u);s(pw,p);}})({},{})",
     )
 }
 
+/// 새 비밀번호 칸(들)에 만든 비밀번호를 넣는다 (가입 폼의 "비밀번호 확인" 칸까지)
+pub fn fill_new_password_js(password: &str) -> String {
+    format!(
+        "(function(p){{var a=document.activeElement;var f=(a&&a.form)||document;var l=f.querySelectorAll('input[type=password]');\
+for(var i=0;i<l.length;i++){{var el=l[i];el.value=p;el.dispatchEvent(new Event('input',{{bubbles:true}}));\
+el.dispatchEvent(new Event('change',{{bubbles:true}}));}}}})({})",
+        js_string(password)
+    )
+}
+
 /// 페이지가 보낸 로그인 신호
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum LoginSignal {
     /// 비밀번호 칸이 있다
     HasForm,
     /// 폼을 보냈다 (아이디, 비밀번호)
     Submitted(String, String),
+    /// 아이디·비밀번호 칸에 포커스: 종류와 칸의 자리 (페이지 좌표, CSS 픽셀)
+    Field(FieldKind, [f32; 4]),
+    /// 칸에서 포커스가 빠졌거나 글을 쓰기 시작함
+    FieldBlur,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    /// 로그인 폼의 아이디·비밀번호 칸
+    Login,
+    /// 가입·비밀번호 바꾸기 폼의 새 비밀번호 칸
+    NewPassword,
 }
 
 pub fn parse_login_signal(msg: &str) -> Option<LoginSignal> {
     let msg = msg.trim();
     if msg == "__eve_has_login__" {
         return Some(LoginSignal::HasForm);
+    }
+    if msg == "__eve_field_blur__" {
+        return Some(LoginSignal::FieldBlur);
+    }
+    if let Some(rest) = msg.strip_prefix("__eve_field__:") {
+        let p: Vec<&str> = rest.split('|').collect();
+        let [k, x, y, w, h] = p[..] else { return None };
+        let kind = match k {
+            "login" => FieldKind::Login,
+            "new" => FieldKind::NewPassword,
+            _ => return None,
+        };
+        let n = |v: &str| v.parse::<f32>().ok().filter(|f| f.is_finite());
+        return Some(LoginSignal::Field(kind, [n(x)?, n(y)?, n(w)?.max(0.0), n(h)?.max(0.0)]));
     }
     let rest = msg.strip_prefix("__eve_login__:")?;
     let (u, p) = rest.split_once('|')?;
@@ -235,6 +281,18 @@ mod tests {
         assert_eq!(parse_login_signal("__eve_login__:me|"), None, "빈 비밀번호는 무시");
         assert_eq!(parse_login_signal("hello"), None);
         assert_eq!(parse_login_signal("__eve_login__:%zz|x"), None);
+        assert_eq!(
+            parse_login_signal("__eve_field__:login|10|20|300|32"),
+            Some(LoginSignal::Field(FieldKind::Login, [10.0, 20.0, 300.0, 32.0]))
+        );
+        assert_eq!(
+            parse_login_signal("__eve_field__:new|0|0|1|1")
+                .map(|s| matches!(s, LoginSignal::Field(FieldKind::NewPassword, _))),
+            Some(true)
+        );
+        assert_eq!(parse_login_signal("__eve_field__:other|0|0|1|1"), None);
+        assert_eq!(parse_login_signal("__eve_field_blur__"), Some(LoginSignal::FieldBlur));
+        assert!(fill_new_password_js("a\"b").contains("a\\\"b"));
         let js = fill_js("a\"b", "</script>");
         assert!(js.contains("\\u003c/script>") && js.contains("a\\\"b"));
     }
