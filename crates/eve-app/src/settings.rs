@@ -116,6 +116,8 @@ pub struct Settings {
     pub ai: eve_ai::Config,
     /// 배경 그림을 창 전체에도 깐다 (기본: 새 탭에만)
     pub window_wallpaper: bool,
+    /// 창 버튼을 오른쪽에 둔다 (기본: 왼쪽 — 웹 화면을 넓게)
+    pub controls_right: bool,
     /// AI가 할 수 있는 일의 범위
     pub ai_perms: eve_ai::perm::Permissions,
 }
@@ -140,6 +142,7 @@ impl Default for Settings {
             never_save: Vec::new(),
             ai: eve_ai::Config::claude(),
             window_wallpaper: false,
+            controls_right: false,
             ai_perms: eve_ai::perm::Permissions::default(),
         }
     }
@@ -193,6 +196,7 @@ impl Settings {
                 (None, "shield") => s.shield = flag(v),
                 (None, "web_dark") => s.web_dark = flag(v),
                 (None, "window_wallpaper") => s.window_wallpaper = flag(v),
+                (None, "controls_right") => s.controls_right = flag(v),
                 (None, k) if s.ai_perms.apply_line(k, v) => {}
                 (None, "never_save") if !v.is_empty() => s.never_save.push(v.to_string()),
                 (None, "ai_kind") => {
@@ -254,10 +258,11 @@ impl Settings {
             self.budget_mb
         );
         o += &format!(
-            "shield={}\nweb_dark={}\nwindow_wallpaper={}\n",
+            "shield={}\nweb_dark={}\nwindow_wallpaper={}\ncontrols_right={}\n",
             b(self.shield),
             b(self.web_dark),
-            b(self.window_wallpaper)
+            b(self.window_wallpaper),
+            b(self.controls_right)
         );
         o += &format!(
             "ai_kind={}\nai_model={}\nai_base={}\nai_effort={}\n",
@@ -377,6 +382,7 @@ mod tests {
         s.never_save = vec!["https://bank.test".into()];
         s.web_dark = true;
         s.window_wallpaper = true;
+        s.controls_right = true;
         s.ai_perms.set(eve_ai::perm::Act::Click, eve_ai::perm::Policy::Ask);
         s.ai_perms.block_site("bank.test");
         s.ai = eve_ai::Config::local();

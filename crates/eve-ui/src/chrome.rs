@@ -34,9 +34,10 @@ pub enum ControlsSide {
 }
 
 impl ControlsSide {
-    /// macOS는 왼쪽, 그 밖은 오른쪽 (`docs/design.md` 13.3)
+    /// 모든 OS에서 왼쪽 (사이드바 위에 두면 페이지가 창 맨 위까지 올라가 웹 화면이 넓어진다).
+    /// 팔레트 "창 버튼 오른쪽으로"로 바꿀 수 있다
     pub fn for_this_os() -> Self {
-        if cfg!(target_os = "macos") { ControlsSide::Left } else { ControlsSide::Right }
+        ControlsSide::Left
     }
 }
 

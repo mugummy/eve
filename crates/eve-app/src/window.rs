@@ -588,6 +588,9 @@ impl Browser {
         chrome.sidebar_expanded = cfg.sidebar;
         chrome.focus = cfg.focus;
         chrome.glass = cfg.glass;
+        if cfg.controls_right {
+            chrome.controls = eve_ui::ControlsSide::Right;
+        }
 
         // 지난 세션의 탭은 모두 잠든 채로 복원한다 (보는 탭만 불러온다)
         let mut life = Lifecycle::new(policy(cfg.sleep_after_min, cfg.archive_after_h));
@@ -932,6 +935,7 @@ impl Browser {
             never_save: self.never_save.clone(),
             ai: self.ai.cfg.clone(),
             ai_perms: self.ai.perms.clone(),
+            controls_right: self.chrome.controls == eve_ui::ControlsSide::Right,
             window_wallpaper: self.window_wallpaper,
         }
     }
@@ -2109,6 +2113,12 @@ impl Browser {
             | Command::ExtDelete(_)
             | Command::ShowExtensions => {}
             Command::ToggleWindowWallpaper => self.window_wallpaper = !self.window_wallpaper,
+            Command::ToggleControlsSide => {
+                self.chrome.controls = match self.chrome.controls {
+                    eve_ui::ControlsSide::Left => eve_ui::ControlsSide::Right,
+                    eve_ui::ControlsSide::Right => eve_ui::ControlsSide::Left,
+                }
+            }
             Command::NeverSaveSite => {
                 if let Some((origin, ..)) = self.pending_login.take()
                     && !self.never_save.contains(&origin)

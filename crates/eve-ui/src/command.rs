@@ -18,6 +18,8 @@ pub enum Command {
     CloseTab,
     SetLayout(TabLayout),
     ToggleSidebar,
+    /// 창 버튼(닫기·최소화·최대화)을 왼쪽 ↔ 오른쪽
+    ToggleControlsSide,
     ToggleFocus,
     ToggleGlass,
     /// 기본 테마 이름 (지금 공간에 적용)
@@ -591,6 +593,13 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             "",
             Icon::Theme,
             cmd(Command::ToggleWindowWallpaper),
+        ),
+        c(
+            "창 버튼 위치 바꾸기 (왼쪽 ↔ 오른쪽)",
+            "window buttons controls close minimize 닫기 최소화 최대화 창 버튼 위치",
+            "",
+            Icon::LayoutSide,
+            cmd(Command::ToggleControlsSide),
         ),
         c("새 공간 만들기", "new space 공간", "", Icon::Spaces, cmd(Command::NewSpace)),
         c("공간 이름 바꾸기", "rename space 공간", "", Icon::Spaces, Run::Prefill("이름 ")),
