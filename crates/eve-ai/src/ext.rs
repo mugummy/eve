@@ -81,7 +81,9 @@ impl Extension {
         let matches: Vec<String> = v
             .get("matches")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect())
+            .map(|a| {
+                a.iter().filter_map(Value::as_str).map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect()
+            })
             .unwrap_or_default();
         if matches.is_empty() {
             return Err("적용할 사이트가 없습니다".into());
@@ -197,7 +199,8 @@ pub fn matches_url(pattern: &str, url: &str) -> bool {
         return false;
     }
     let (p_host, p_path) = p_rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((p_rest, "/*".into()));
-    let (u_hostport, u_path) = u_rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((u_rest, "/".into()));
+    let (u_hostport, u_path) =
+        u_rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((u_rest, "/".into()));
     let u_host = u_hostport.rsplit_once('@').map(|(_, h)| h).unwrap_or(u_hostport);
     let u_host = u_host.split(':').next().unwrap_or("").to_lowercase();
     let p_host = p_host.split(':').next().unwrap_or("").to_lowercase();
@@ -262,7 +265,9 @@ pub fn permissions(ext: &Extension) -> Vec<Permission> {
         let hosts: Vec<String> = ext
             .matches
             .iter()
-            .map(|m| m.split("://").nth(1).unwrap_or(m).split('/').next().unwrap_or("").trim_start_matches("*.").to_string())
+            .map(|m| {
+                m.split("://").nth(1).unwrap_or(m).split('/').next().unwrap_or("").trim_start_matches("*.").to_string()
+            })
             .collect();
         format!("실행할 사이트: {}", hosts.join(", "))
     };

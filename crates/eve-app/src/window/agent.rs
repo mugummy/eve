@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use eve_ai::agent::{self, Element};
 use eve_ai::ext::{self, Extension};
 use eve_ai::{AiError, Block, Config, Event, Kind, Message, Reply, Role, Stop, Value};
-use eve_ui::{AiSetup, AiTab, AiView, ChatItem, ExtDraft, ExtView, PermLevel, ToolState};
 use eve_engine::servo_backend::servo::{self, JSValue, LoadStatus};
+use eve_ui::{AiSetup, AiTab, AiView, ChatItem, ExtDraft, ExtView, PermLevel, ToolState};
 use url::Url;
 
 use super::Browser;
@@ -113,7 +113,11 @@ impl Ai {
 
     /// 확장 목록을 파일에서 읽는다
     pub fn load_extensions(&self) -> Vec<Extension> {
-        self.ext_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| ext::load_all(&t)).unwrap_or_default()
+        self.ext_path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| ext::load_all(&t))
+            .unwrap_or_default()
     }
 
     fn busy(&self) -> bool {
@@ -133,7 +137,11 @@ impl Ai {
         match self.history.last() {
             Some(m) if m.role == Role::User => {
                 if m.blocks.iter().any(|b| matches!(b, Block::ToolResult { .. })) {
-                    self.history.push(Message { role: Role::Assistant, blocks: vec![Block::Text("(중단됨)".into())], raw: None });
+                    self.history.push(Message {
+                        role: Role::Assistant,
+                        blocks: vec![Block::Text("(중단됨)".into())],
+                        raw: None,
+                    });
                 } else {
                     self.history.pop();
                 }
@@ -270,11 +278,23 @@ impl Browser {
                         if m == "<all_urls>" || m.starts_with("*://*/") {
                             "모든 사이트".to_string()
                         } else {
-                            m.split("://").nth(1).unwrap_or(m).split('/').next().unwrap_or("").trim_start_matches("*.").to_string()
+                            m.split("://")
+                                .nth(1)
+                                .unwrap_or(m)
+                                .split('/')
+                                .next()
+                                .unwrap_or("")
+                                .trim_start_matches("*.")
+                                .to_string()
                         }
                     })
                     .collect();
-                ExtView { name: e.name.clone(), description: e.description.clone(), sites: hosts.join(", "), enabled: e.enabled }
+                ExtView {
+                    name: e.name.clone(),
+                    description: e.description.clone(),
+                    sites: hosts.join(", "),
+                    enabled: e.enabled,
+                }
             })
             .collect()
     }
@@ -433,19 +453,21 @@ impl Browser {
                     self.ai_finish(call, Err(format!("탭 {i}이 없습니다. list_tabs로 확인하세요")));
                 }
             }
-            "open_tab" | "navigate" => match agent::normalize_url(&s("url")).and_then(|u| Url::parse(&u).map_err(|e| e.to_string())) {
-                Ok(url) => {
-                    if call.name == "open_tab" {
-                        self.new_tab(url.clone());
-                    } else if let Some(w) = self.active_webview() {
-                        w.load(url.clone());
-                    } else {
-                        self.new_tab(url.clone());
+            "open_tab" | "navigate" => {
+                match agent::normalize_url(&s("url")).and_then(|u| Url::parse(&u).map_err(|e| e.to_string())) {
+                    Ok(url) => {
+                        if call.name == "open_tab" {
+                            self.new_tab(url.clone());
+                        } else if let Some(w) = self.active_webview() {
+                            w.load(url.clone());
+                        } else {
+                            self.new_tab(url.clone());
+                        }
+                        self.ai_finish(call, Ok(format!("{url} 을(를) 여는 중입니다. 내용은 read_page로 읽으세요")));
                     }
-                    self.ai_finish(call, Ok(format!("{url} 을(를) 여는 중입니다. 내용은 read_page로 읽으세요")));
+                    Err(e) => self.ai_finish(call, Err(e)),
                 }
-                Err(e) => self.ai_finish(call, Err(e)),
-            },
+            }
             "go_back" => match self.active_webview() {
                 Some(w) if w.can_go_back() => {
                     w.go_back(1);
@@ -471,7 +493,8 @@ impl Browser {
                     self.ai_finish(call, r);
                     return;
                 }
-                self.ai.running = Some(Running { call, phase: Phase::Load, slot: Rc::default(), since: Instant::now() });
+                self.ai.running =
+                    Some(Running { call, phase: Phase::Load, slot: Rc::default(), since: Instant::now() });
             }
             other => {
                 let msg = format!("알 수 없는 도구: {other}");
@@ -538,10 +561,16 @@ impl Browser {
                 }
                 // 요소 정보 → 확인이 필요한지
                 let mut r = self.ai.running.take().expect("위에서 확인");
-                let el = result.ok().and_then(|s| eve_ai::serde_json::from_str::<Value>(&s).ok()).and_then(|v| Element::from_json(&v));
+                let el = result
+                    .ok()
+                    .and_then(|s| eve_ai::serde_json::from_str::<Value>(&s).ok())
+                    .and_then(|v| Element::from_json(&v));
                 let Some(el) = el else {
                     let i = r.call.input.get("index").and_then(Value::as_i64).unwrap_or(-1);
-                    self.ai_finish(r.call, Err(format!("요소 {i}을(를) 찾지 못했습니다. 페이지가 바뀌었으면 read_page를 다시 하세요")));
+                    self.ai_finish(
+                        r.call,
+                        Err(format!("요소 {i}을(를) 찾지 못했습니다. 페이지가 바뀌었으면 read_page를 다시 하세요")),
+                    );
                     return true;
                 };
                 let text = agent::describe_call(&r.call.name, &r.call.input, Some(&el));
@@ -663,7 +692,11 @@ impl Browser {
                 Some((_, _, input)) => Extension::from_tool_input(input, &self.ai.ext_request),
                 None => {
                     let t = reply.message.text();
-                    Err(if t.trim().is_empty() { "확장을 만들지 못했습니다. 다시 해 주세요".into() } else { t })
+                    Err(if t.trim().is_empty() {
+                        "확장을 만들지 못했습니다. 다시 해 주세요".into()
+                    } else {
+                        t
+                    })
                 }
             },
             Err(AiError::Cancelled) => Err("멈췄습니다".into()),
@@ -742,7 +775,8 @@ impl Browser {
                         self.ai.set_tool(call.item, None, ToolState::Denied);
                         self.ai.results.push(Block::ToolResult {
                             id: call.id,
-                            content: "사용자가 이 동작을 거절했습니다. 다시 시도하지 말고 어떻게 할지 물어보세요.".into(),
+                            content: "사용자가 이 동작을 거절했습니다. 다시 시도하지 말고 어떻게 할지 물어보세요."
+                                .into(),
                             is_error: true,
                         });
                     } else if call.name == "close_tab" {
@@ -782,7 +816,9 @@ impl Browser {
                                 self.ai.notice(format!("키를 저장하지 못했습니다: {e}"), true);
                             }
                         }
-                        None => self.ai.notice("보관함을 열 수 없어 키를 저장하지 못했습니다 (--profile 없이 실행?)", true),
+                        None => {
+                            self.ai.notice("보관함을 열 수 없어 키를 저장하지 못했습니다 (--profile 없이 실행?)", true)
+                        }
                     }
                 }
             }
@@ -832,7 +868,6 @@ impl Browser {
         self.window.request_redraw();
         true
     }
-
 }
 
 fn serde_json(s: &str) -> String {

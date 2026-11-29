@@ -45,7 +45,12 @@ pub fn browser_tools() -> Vec<Tool> {
             json!({}),
             &[],
         ),
-        tool("list_tabs", "List open tabs with their numbers, titles and URLs. The active tab is marked.", json!({}), &[]),
+        tool(
+            "list_tabs",
+            "List open tabs with their numbers, titles and URLs. The active tab is marked.",
+            json!({}),
+            &[],
+        ),
         tool(
             "switch_tab",
             "Make another tab active.",
@@ -114,15 +119,48 @@ impl Element {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let b = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
         v.get("tag")?;
-        Some(Element { tag: s("tag"), kind: s("type"), text: s("text"), submits: b("submits"), password: b("password") })
+        Some(Element {
+            tag: s("tag"),
+            kind: s("type"),
+            text: s("text"),
+            submits: b("submits"),
+            password: b("password"),
+        })
     }
 }
 
 /// 되돌리기 어려운 동작을 뜻하는 말 (버튼 글자에서 찾는다)
 const RISKY_WORDS: &[&str] = &[
-    "결제", "구매", "주문", "삭제", "지우기", "탈퇴", "송금", "이체", "보내기", "전송", "제출", "등록", "가입", "확인",
-    "buy", "pay", "purchase", "order", "checkout", "delete", "remove", "send", "submit", "transfer", "confirm",
-    "sign up", "register", "unsubscribe", "place order", "publish",
+    "결제",
+    "구매",
+    "주문",
+    "삭제",
+    "지우기",
+    "탈퇴",
+    "송금",
+    "이체",
+    "보내기",
+    "전송",
+    "제출",
+    "등록",
+    "가입",
+    "확인",
+    "buy",
+    "pay",
+    "purchase",
+    "order",
+    "checkout",
+    "delete",
+    "remove",
+    "send",
+    "submit",
+    "transfer",
+    "confirm",
+    "sign up",
+    "register",
+    "unsubscribe",
+    "place order",
+    "publish",
 ];
 
 /// 사용자 확인이 필요한가. 필요하면 확인 카드에 보여 줄 설명

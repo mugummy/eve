@@ -166,7 +166,11 @@ mod tests {
                 ],
                 raw: None,
             },
-            Message::tool_results(vec![Block::ToolResult { id: "c1".into(), content: "열었음".into(), is_error: false }]),
+            Message::tool_results(vec![Block::ToolResult {
+                id: "c1".into(),
+                content: "열었음".into(),
+                is_error: false,
+            }]),
         ];
         let tools = [Tool { name: "open_tab".into(), description: "d".into(), schema: json!({"type":"object"}) }];
         let b = request_body(&cfg, "sys", &tools, &h);

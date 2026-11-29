@@ -153,7 +153,15 @@ fn icon_btn(ui: &mut Ui, lk: &Look, r: Rect, icon: Icon, tip: &str, key: &str) -
 }
 
 /// 글 버튼 (primary면 강조색)
-fn text_btn(ui: &mut Ui, lk: &Look, right: egui::Pos2, label: &str, primary: bool, enabled: bool, key: &str) -> (bool, Rect) {
+fn text_btn(
+    ui: &mut Ui,
+    lk: &Look,
+    right: egui::Pos2,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    key: &str,
+) -> (bool, Rect) {
     let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.5), lk.text);
     let r = Rect::from_min_max(pos2(right.x - g.size().x - 28.0, right.y), pos2(right.x, right.y + 30.0));
     let resp = ui.interact(r, Id::new(("eve-ai-tbtn", key)), if enabled { Sense::click() } else { Sense::hover() });
@@ -170,7 +178,13 @@ fn text_btn(ui: &mut Ui, lk: &Look, right: egui::Pos2, label: &str, primary: boo
         _ => lk.hover,
     };
     ui.painter().rect_filled(r, 15.0_f32, fill);
-    let color = if primary { lk.on_accent } else if enabled { lk.text } else { lk.text_faint };
+    let color = if primary {
+        lk.on_accent
+    } else if enabled {
+        lk.text
+    } else {
+        lk.text_faint
+    };
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.5), color);
     (enabled && resp.clicked(), r)
 }
@@ -222,8 +236,10 @@ fn segmented(ui: &mut Ui, lk: &Look, r: Rect, labels: &[&str], sel: usize, key: 
 
 /// 마크다운 조금: `# 제목`, `- 목록`, `**굵게**`, `` `코드` ``
 fn md_job(text: &str, lk: &Look, width: f32) -> LayoutJob {
-    let mut job = LayoutJob { wrap: egui::text::TextWrapping { max_width: width, ..Default::default() }, ..Default::default() };
-    let base = |size: f32, color: Color32| TextFormat { font_id: FontId::proportional(size), color, ..Default::default() };
+    let mut job =
+        LayoutJob { wrap: egui::text::TextWrapping { max_width: width, ..Default::default() }, ..Default::default() };
+    let base =
+        |size: f32, color: Color32| TextFormat { font_id: FontId::proportional(size), color, ..Default::default() };
     let mut in_code_block = false;
     for (n, raw) in text.lines().enumerate() {
         if n > 0 {
@@ -308,10 +324,24 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rec
 
     // 머리
     let head = Rect::from_min_size(rect.min, vec2(rect.width(), 52.0));
-    icons::paint(&p, Rect::from_min_size(pos2(head.min.x + pad, head.min.y + 13.0), vec2(18.0, 18.0)), Icon::Sparkle, lk.accent);
-    p.text(pos2(head.min.x + pad + 26.0, head.min.y + 11.0), Align2::LEFT_TOP, "AI 도우미", FontId::proportional(14.0), lk.text);
+    icons::paint(
+        &p,
+        Rect::from_min_size(pos2(head.min.x + pad, head.min.y + 13.0), vec2(18.0, 18.0)),
+        Icon::Sparkle,
+        lk.accent,
+    );
+    p.text(
+        pos2(head.min.x + pad + 26.0, head.min.y + 11.0),
+        Align2::LEFT_TOP,
+        "AI 도우미",
+        FontId::proportional(14.0),
+        lk.text,
+    );
     let sub = if v.configured { v.provider.clone() } else { "연결 안 됨".into() };
-    let sub_r = Rect::from_min_max(pos2(head.min.x + pad + 26.0, head.min.y + 30.0), pos2(head.max.x - 110.0, head.min.y + 46.0));
+    let sub_r = Rect::from_min_max(
+        pos2(head.min.x + pad + 26.0, head.min.y + 30.0),
+        pos2(head.max.x - 110.0, head.min.y + 46.0),
+    );
     p.with_clip_rect(sub_r).text(sub_r.min, Align2::LEFT_TOP, sub, FontId::proportional(11.0), lk.text_faint);
     let mut bx = head.max.x - 8.0 - 30.0;
     let btn = |x: f32| Rect::from_min_size(pos2(x, head.min.y + 11.0), vec2(30.0, 30.0));
@@ -340,7 +370,8 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rec
 
     // 탭
     let tabs = Rect::from_min_size(pos2(rect.min.x + pad, body_top), vec2(rect.width() - 2.0 * pad, 32.0));
-    let ext_label = if v.extensions.is_empty() { "확장".to_string() } else { format!("확장 {}", v.extensions.len()) };
+    let ext_label =
+        if v.extensions.is_empty() { "확장".to_string() } else { format!("확장 {}", v.extensions.len()) };
     let sel = if st.tab == AiTab::Chat { 0 } else { 1 };
     if let Some(i) = segmented(ui, lk, tabs, &["대화", &ext_label], sel, "tab") {
         st.tab = if i == 0 { AiTab::Chat } else { AiTab::Extensions };
@@ -359,7 +390,10 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
     // 입력칸 (아래)
     let lines = st.input.lines().count().clamp(1, 6) as f32 + if st.input.ends_with('\n') { 1.0 } else { 0.0 };
     let input_h = (lines.min(6.0) * 19.0 + 22.0).max(46.0);
-    let input = Rect::from_min_max(pos2(body.min.x + pad, body.max.y - pad - input_h), pos2(body.max.x - pad, body.max.y - pad));
+    let input = Rect::from_min_max(
+        pos2(body.min.x + pad, body.max.y - pad - input_h),
+        pos2(body.max.x - pad, body.max.y - pad),
+    );
     // 확인 카드 (입력칸 위)
     let mut list_bottom = input.min.y - 10.0;
     if let Some((title, detail)) = &v.confirm {
@@ -368,7 +402,12 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
         let h = 44.0 + detail_g.size().y + 44.0;
         let card = Rect::from_min_size(pos2(input.min.x, input.min.y - 10.0 - h), vec2(w, h));
         p.rect_filled(card, CornerRadius::same(12), lerp(lk.float, caution(lk), 0.10));
-        p.rect_stroke(card, CornerRadius::same(12), Stroke::new(1.0_f32, caution(lk).gamma_multiply(0.7)), StrokeKind::Inside);
+        p.rect_stroke(
+            card,
+            CornerRadius::same(12),
+            Stroke::new(1.0_f32, caution(lk).gamma_multiply(0.7)),
+            StrokeKind::Inside,
+        );
         icons::paint(&p, Rect::from_min_size(card.min + vec2(14.0, 14.0), vec2(16.0, 16.0)), Icon::Shield, caution(lk));
         p.text(card.min + vec2(38.0, 13.0), Align2::LEFT_TOP, title, FontId::proportional(13.0), lk.text);
         p.galley(card.min + vec2(14.0, 40.0), detail_g, lk.text_dim);
@@ -393,11 +432,9 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
         empty_chat(ui, lk, st, list, out);
     } else {
         let mut child = ui.new_child(UiBuilder::new().max_rect(list).layout(Layout::top_down(Align::Min)));
-        egui::ScrollArea::vertical()
-            .id_salt("eve-ai-chat")
-            .auto_shrink([false, false])
-            .stick_to_bottom(true)
-            .show(&mut child, |ui| {
+        egui::ScrollArea::vertical().id_salt("eve-ai-chat").auto_shrink([false, false]).stick_to_bottom(true).show(
+            &mut child,
+            |ui| {
                 ui.add_space(4.0);
                 let w = ui.available_width() - 20.0;
                 for (i, it) in v.items.iter().enumerate() {
@@ -419,7 +456,8 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
                     });
                 }
                 ui.add_space(6.0);
-            });
+            },
+        );
     }
 
     // 입력칸
@@ -523,7 +561,11 @@ fn item(ui: &mut Ui, lk: &Look, it: &ChatItem, w: f32, i: usize) {
             let size = g.size() + vec2(24.0, 16.0);
             let (r, _) = ui.allocate_exact_size(vec2(w, size.y), Sense::hover());
             let b = Rect::from_min_size(pos2(r.max.x - size.x, r.min.y), size);
-            ui.painter().rect_filled(b, CornerRadius { nw: 14, ne: 14, sw: 14, se: 4 }, lerp(lk.hover, lk.accent, 0.22));
+            ui.painter().rect_filled(
+                b,
+                CornerRadius { nw: 14, ne: 14, sw: 14, se: 4 },
+                lerp(lk.hover, lk.accent, 0.22),
+            );
             ui.painter().galley(b.min + vec2(12.0, 8.0), g, lk.text);
         }
         ChatItem::Assistant(t) => {
@@ -595,7 +637,14 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
     y += ih + 14.0;
 
     let claude = s.kind == "claude";
-    if let Some(i) = segmented(ui, lk, Rect::from_min_size(pos2(x0, y), vec2(w, 34.0)), &["Claude", "OpenAI 호환 · 로컬"], if claude { 0 } else { 1 }, "kind") {
+    if let Some(i) = segmented(
+        ui,
+        lk,
+        Rect::from_min_size(pos2(x0, y), vec2(w, 34.0)),
+        &["Claude", "OpenAI 호환 · 로컬"],
+        if claude { 0 } else { 1 },
+        "kind",
+    ) {
         if i == 0 {
             *s = AiSetup {
                 kind: "claude".into(),
@@ -639,7 +688,13 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
                 p.circle_filled(dot, 3.2, lk.accent);
             }
             p.text(pos2(r.min.x + 32.0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(13.0), lk.text);
-            p.text(pos2(r.max.x - 10.0, r.center().y), Align2::RIGHT_CENTER, detail, FontId::proportional(11.5), lk.text_faint);
+            p.text(
+                pos2(r.max.x - 10.0, r.center().y),
+                Align2::RIGHT_CENTER,
+                detail,
+                FontId::proportional(11.5),
+                lk.text_faint,
+            );
             if resp.clicked() {
                 s.model = id.into();
             }
@@ -650,13 +705,24 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
         y += 20.0;
         let efforts = ["low", "medium", "high"];
         let sel = efforts.iter().position(|e| *e == s.effort).unwrap_or(1);
-        if let Some(i) = segmented(ui, lk, Rect::from_min_size(pos2(x0, y), vec2(w, 32.0)), &["빠르게", "보통", "깊게"], sel, "effort") {
+        if let Some(i) = segmented(
+            ui,
+            lk,
+            Rect::from_min_size(pos2(x0, y), vec2(w, 32.0)),
+            &["빠르게", "보통", "깊게"],
+            sel,
+            "effort",
+        ) {
             s.effort = efforts[i].into();
         }
         y += 44.0;
         label(y, "API 키");
         y += 20.0;
-        let hint = if v.has_key && v.setup.kind == "claude" { "저장된 키 있음 · 바꾸려면 새 키" } else { "sk-ant-…" };
+        let hint = if v.has_key && v.setup.kind == "claude" {
+            "저장된 키 있음 · 바꾸려면 새 키"
+        } else {
+            "sk-ant-…"
+        };
         field(ui, lk, Rect::from_min_size(pos2(x0, y), vec2(w, 34.0)), &mut s.key, "key", hint, true);
         y += 42.0;
         p.text(
@@ -670,7 +736,15 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
     } else {
         label(y, "서버 주소");
         y += 20.0;
-        field(ui, lk, Rect::from_min_size(pos2(x0, y), vec2(w, 34.0)), &mut s.base_url, "base", "http://localhost:11434/v1", false);
+        field(
+            ui,
+            lk,
+            Rect::from_min_size(pos2(x0, y), vec2(w, 34.0)),
+            &mut s.base_url,
+            "base",
+            "http://localhost:11434/v1",
+            false,
+        );
         y += 46.0;
         label(y, "모델 이름");
         y += 20.0;
@@ -753,12 +827,13 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
     }
     y = box_r.max.y + 10.0;
     let can = !v.making && !st.ext_input.trim().is_empty();
-    let (make, r) = text_btn(ui, lk, pos2(box_r.max.x, y), if v.making { "만드는 중…" } else { "만들기" }, true, can, "make");
+    let (make, r) =
+        text_btn(ui, lk, pos2(box_r.max.x, y), if v.making { "만드는 중…" } else { "만들기" }, true, can, "make");
     if v.making {
-        egui::Spinner::new().size(14.0).color(lk.text_faint).paint_at(
-            ui,
-            Rect::from_center_size(pos2(r.min.x - 16.0, r.center().y), vec2(14.0, 14.0)),
-        );
+        egui::Spinner::new()
+            .size(14.0)
+            .color(lk.text_faint)
+            .paint_at(ui, Rect::from_center_size(pos2(r.min.x - 16.0, r.center().y), vec2(14.0, 14.0)));
     }
     if make {
         out.push(Action::Command(Command::AiMakeExtension(st.ext_input.trim().to_string())));
@@ -809,8 +884,15 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
                 FontId::proportional(13.0),
                 if e.enabled { lk.text } else { lk.text_faint },
             );
-            let detail = if e.description.is_empty() { e.sites.clone() } else { format!("{} · {}", e.sites, e.description) };
-            pc.text(pos2(tr.min.x, tr.min.y + 28.0), Align2::LEFT_TOP, detail, FontId::proportional(11.0), lk.text_faint);
+            let detail =
+                if e.description.is_empty() { e.sites.clone() } else { format!("{} · {}", e.sites, e.description) };
+            pc.text(
+                pos2(tr.min.x, tr.min.y + 28.0),
+                Align2::LEFT_TOP,
+                detail,
+                FontId::proportional(11.0),
+                lk.text_faint,
+            );
             let sw = Rect::from_min_size(pos2(row.max.x - 76.0, row.center().y - 10.0), vec2(36.0, 20.0));
             if crate::site::switch(ui, lk, sw, e.enabled, Id::new(("eve-ext-sw", i))) {
                 out.push(Action::Command(Command::ExtToggle(i)));
@@ -884,16 +966,20 @@ fn draft_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, d: &ExtDraft, body: Rect, o
                     ui.add_space(6.0);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new("개인 정보가 밖으로 나갈 수 있는 기능이 있습니다. 코드를 확인한 뒤 설치하세요.")
-                                .size(12.0)
-                                .color(danger(lk)),
+                            egui::RichText::new(
+                                "개인 정보가 밖으로 나갈 수 있는 기능이 있습니다. 코드를 확인한 뒤 설치하세요.",
+                            )
+                            .size(12.0)
+                            .color(danger(lk)),
                         )
                         .wrap(),
                     );
                 }
                 ui.add_space(10.0);
                 let label = if st.code_open { "코드 숨기기" } else { "코드 보기 · 고치기" };
-                let resp = ui.add(egui::Label::new(egui::RichText::new(label).size(12.5).color(lk.accent)).sense(Sense::click()));
+                let resp = ui.add(
+                    egui::Label::new(egui::RichText::new(label).size(12.5).color(lk.accent)).sense(Sense::click()),
+                );
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     st.code_open = !st.code_open;
                 }
@@ -941,7 +1027,12 @@ mod tests {
     #[test]
     fn markdown_lite_keeps_text() {
         let pal = crate::tokens::Palette::default_dark();
-        let lk = Look { pal: &pal, backdrop: None, glass: false, screen: Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0)) };
+        let lk = Look {
+            pal: &pal,
+            backdrop: None,
+            glass: false,
+            screen: Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0)),
+        };
         let job = md_job("# 제목\n- **굵게** 와 `코드`\n```\nlet x = 1;\n```\n끝", &lk, 300.0);
         assert_eq!(job.text, "제목\n• 굵게 와 코드\n\nlet x = 1;\n\n끝");
     }

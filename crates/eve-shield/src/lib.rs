@@ -14,7 +14,6 @@ use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 
-
 /// 기본 필터 목록 (이름, 주소)
 pub const SOURCES: [(&str, &str); 2] = [
     ("easylist", "https://easylist.to/easylist/easylist.txt"),

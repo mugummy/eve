@@ -88,7 +88,10 @@ pub enum Command {
     /// 말로 설명한 확장을 만든다
     AiMakeExtension(String),
     /// 검토한 확장을 설치 (사용자가 고친 JS·CSS)
-    ExtInstall { js: String, css: String },
+    ExtInstall {
+        js: String,
+        css: String,
+    },
     /// 만든 확장을 버린다 / 다시 만든다
     ExtDiscard,
     ExtRetry,
@@ -372,7 +375,11 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         push(
             &mut items,
             "",
-            if what.is_empty() { "만들고 싶은 기능을 적어 주세요".into() } else { format!("확장 만들기: {what}") },
+            if what.is_empty() {
+                "만들고 싶은 기능을 적어 주세요".into()
+            } else {
+                format!("확장 만들기: {what}")
+            },
             "예: 유튜브에서 쇼츠 숨기기".into(),
             "Enter".into(),
             Some(Icon::Puzzle),
@@ -384,7 +391,8 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         );
         return items;
     }
-    if let Some(rest) = q.strip_prefix("ai ").or_else(|| q.strip_prefix("AI ")).or_else(|| q.strip_prefix("에이아이 ")) {
+    if let Some(rest) = q.strip_prefix("ai ").or_else(|| q.strip_prefix("AI ")).or_else(|| q.strip_prefix("에이아이 "))
+    {
         let what = rest.trim().to_string();
         if !what.is_empty() {
             push(
@@ -603,9 +611,21 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             cmd(Command::ToggleWebDark),
         ),
     ];
-    cmds.push(c("AI 도우미", "ai assistant chat 인공지능 질문 에이전트", "Ctrl+J", Icon::Sparkle, cmd(Command::ToggleAiPanel)));
+    cmds.push(c(
+        "AI 도우미",
+        "ai assistant chat 인공지능 질문 에이전트",
+        "Ctrl+J",
+        Icon::Sparkle,
+        cmd(Command::ToggleAiPanel),
+    ));
     cmds.push(c("AI에게 묻기…", "ai ask 질문 요약", "", Icon::Sparkle, Run::Prefill("ai ")));
-    cmds.push(c("확장 만들기…", "extension make create 확장 기능 스크립트", "", Icon::Puzzle, Run::Prefill("확장 만들기 ")));
+    cmds.push(c(
+        "확장 만들기…",
+        "extension make create 확장 기능 스크립트",
+        "",
+        Icon::Puzzle,
+        Run::Prefill("확장 만들기 "),
+    ));
     cmds.push(c("확장 관리", "extensions manage 확장 목록", "", Icon::Puzzle, cmd(Command::ShowExtensions)));
     if f.site.as_ref().is_some_and(|s| !s.host.is_empty()) {
         let s = f.site.as_ref().expect("위에서 확인");

@@ -152,7 +152,11 @@ impl Acc {
             "error" => {
                 let msg = v.pointer("/error/message").and_then(Value::as_str).unwrap_or("알 수 없는 오류");
                 let t = v.pointer("/error/type").and_then(Value::as_str).unwrap_or("");
-                let head = if t == "overloaded_error" { "서버가 바쁩니다. 잠시 뒤 다시 해 주세요: " } else { "" };
+                let head = if t == "overloaded_error" {
+                    "서버가 바쁩니다. 잠시 뒤 다시 해 주세요: "
+                } else {
+                    ""
+                };
                 return Err(AiError::Failed(format!("{head}{msg}")));
             }
             _ => {} // ping, message_stop 등

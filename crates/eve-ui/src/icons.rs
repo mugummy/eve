@@ -246,12 +246,7 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Puzzle => {
             // 사각형 몸통 + 위·오른쪽 혹
-            poly(
-                p,
-                rect,
-                &[(5.0, 8.0), (10.0, 8.0), (10.0, 6.5)],
-                stroke,
-            );
+            poly(p, rect, &[(5.0, 8.0), (10.0, 8.0), (10.0, 6.5)], stroke);
             p.circle_stroke(map(rect, 12.0, 6.0), 2.0 * s, stroke);
             poly(p, rect, &[(14.0, 6.5), (14.0, 8.0), (19.0, 8.0), (19.0, 11.0), (17.5, 11.0)], stroke);
             p.circle_stroke(map(rect, 17.5, 13.0), 2.0 * s, stroke);

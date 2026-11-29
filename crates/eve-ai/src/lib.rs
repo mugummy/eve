@@ -111,8 +111,16 @@ pub enum Role {
 pub enum Block {
     Text(String),
     /// 모델이 도구를 불렀다. 입력이 올바른 JSON이 아니면 `input`은 `{"__invalid_json": 원문}`
-    ToolUse { id: String, name: String, input: Value },
-    ToolResult { id: String, content: String, is_error: bool },
+    ToolUse {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    ToolResult {
+        id: String,
+        content: String,
+        is_error: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -375,7 +383,8 @@ mod tests {
             &c,
             NetError::Status {
                 status: 401,
-                body: r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.into(),
+                body: r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#
+                    .into(),
             },
         );
         assert_eq!(e, AiError::Failed("API 키가 맞지 않거나 권한이 없습니다 (HTTP 401): invalid x-api-key".into()));

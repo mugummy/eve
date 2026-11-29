@@ -272,7 +272,8 @@ pub fn draw(
         let mut page = screen;
         if ai_on {
             let w = ai::PANEL_W.min(screen.width() * 0.5);
-            ai_rect = Some(Rect::from_min_max(pos2(screen.max.x - w - 8.0, screen.min.y + 8.0), screen.max - vec2(8.0, 8.0)));
+            ai_rect =
+                Some(Rect::from_min_max(pos2(screen.max.x - w - 8.0, screen.min.y + 8.0), screen.max - vec2(8.0, 8.0)));
             page.max.x -= w + 16.0;
         }
         let painted = paint_content(ui, lk, page);
@@ -968,8 +969,12 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     if focus_button(ui, pal, st, Rect::from_min_size(pos2(inner.max.x - 96.0 - 2.0 * space::XS, b), vec2(32.0, 32.0))) {
         out.push(Action::Command(Command::ToggleFocus));
     }
-    if ai::button(ui, pal, Rect::from_min_size(pos2(inner.max.x - 128.0 - 3.0 * space::XS, b), vec2(32.0, 32.0)), st.ai.open)
-    {
+    if ai::button(
+        ui,
+        pal,
+        Rect::from_min_size(pos2(inner.max.x - 128.0 - 3.0 * space::XS, b), vec2(32.0, 32.0)),
+        st.ai.open,
+    ) {
         out.push(Action::Command(Command::ToggleAiPanel));
     }
     if let Some(m) = &f.memory {
