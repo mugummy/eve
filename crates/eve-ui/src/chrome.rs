@@ -96,6 +96,8 @@ pub struct Frame<'a> {
     pub backdrop: Option<&'a Backdrop>,
     /// 배경 그림을 창 전체(사이드바·탭 뒤)에도 깐다. 끄면 그림은 새 탭 대시보드 안에만 보이고 창은 단색
     pub window_wallpaper: bool,
+    /// 창 유리: 창 틀 뒤로 바탕화면이 비친다 (유리 효과가 켜져 있고 OS가 지원할 때만 true)
+    pub see_through: bool,
     /// 마우스를 올린 링크 주소
     pub status: Option<&'a str>,
     /// 지금 타일 화면인가
@@ -254,16 +256,19 @@ pub fn draw(
     let mut out = Vec::new();
     let mut covers = Vec::new();
     let screen = ui.max_rect();
-    // 창 틀(사이드바·탭 줄·테두리): 기본은 젖빛 유리 — 흐린 배경 그림에 테마 색을 덮어 선명한 그림은 안 보인다.
-    // 선명한 그림은 새 탭 대시보드 안에서만 (`window_wallpaper`를 켜면 창 전체에). 유리 효과를 끄면 단색
-    let frost = if st.glass && !f.window_wallpaper && f.backdrop.is_some() { crate::backdrop::FROST } else { 0.0 };
-    let chrome_bd = if st.glass { f.backdrop } else { None };
-    let lk = Look { pal, backdrop: chrome_bd, glass: st.glass, screen, frost };
+    // 창 틀(사이드바·탭 줄·테두리):
+    // - 창 유리(기본, Windows·macOS): 바탕을 거의 투명하게 → 뒤의 실제 바탕화면이 OS의 흐림을 거쳐 비친다
+    // - 아니면 테마 단색. 배경 그림은 새 탭 대시보드 안에서만 (`window_wallpaper`를 켜면 창 전체에)
+    let see = f.see_through && st.glass;
+    let chrome_bd = if f.window_wallpaper && !see { f.backdrop } else { None };
+    let lk = Look { pal, backdrop: chrome_bd, glass: st.glass, screen, see_through: see };
     let lk = &lk;
-    let page_lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen, frost };
+    let page_lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen, see_through: see };
     let page_lk = &page_lk;
     match chrome_bd {
-        Some(bd) if frost > 0.0 => bd.paint_frosted(ui.painter(), screen, pal.bg, frost),
+        _ if see => {
+            ui.painter().rect_filled(screen, 0.0_f32, crate::backdrop::with_alpha(pal.bg, crate::backdrop::GLASS_TINT));
+        }
         Some(bd) => bd.paint_background(ui.painter(), screen),
         None => {
             ui.painter().rect_filled(screen, 0.0_f32, pal.bg);
@@ -398,13 +403,11 @@ fn after_paint(
     covers: &mut Vec<Rect>,
 ) {
     // 페이지도 모서리가 둥근 카드로 보이게 (`docs/design.md` 9.1). 창을 꽉 채운 한 장이면 각지게
-    let round = !(edge_to_edge && painted.pages.len() == 1);
+    // 창 유리일 때는 페이지 모서리를 칠해 둥글게 만들 수 없다 (그 자리가 투명해야 하므로) → 각진 채로 둔다
+    let round = !(edge_to_edge && painted.pages.len() == 1) && !lk.see_through;
     if round {
         for page in &painted.pages {
             match lk.backdrop {
-                Some(bd) if lk.frost > 0.0 => {
-                    bd.round_corners_frosted(ui.painter(), screen, *page, layout::PAGE_RADIUS, lk.bg, lk.frost)
-                }
                 Some(bd) => bd.round_corners(ui.painter(), screen, *page, layout::PAGE_RADIUS),
                 None => {
                     let mut mesh = egui::Mesh::default();

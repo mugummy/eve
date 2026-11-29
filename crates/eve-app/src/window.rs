@@ -448,6 +448,8 @@ struct Browser {
     ai: agent::Ai,
     /// 배경 그림을 창 전체에도 깐다 (끄면 새 탭 대시보드 안에만)
     window_wallpaper: bool,
+    /// 창 유리: OS 흐림(바탕화면 비침)을 실제로 켰는지. 유리 효과(`chrome.glass`)를 따른다
+    glass_ok: bool,
 }
 
 fn policy(sleep_after_min: u32, archive_after_h: u32) -> Policy {
@@ -484,7 +486,9 @@ impl Browser {
             .with_title("Eve")
             .with_decorations(false)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
-            .with_min_inner_size(LogicalSize::new(640.0, 400.0));
+            .with_min_inner_size(LogicalSize::new(640.0, 400.0))
+            // 창 유리를 쓸 수 있으면 투명 창으로 만든다 (켜고 끄는 것은 실행 중에도 된다)
+            .with_transparent(crate::glass::available());
         let window = Rc::new(event_loop.create_window(attrs)?);
         let window_ctx = Rc::new(
             WindowRenderingContext::new(event_loop.display_handle()?, window.window_handle()?, window.inner_size())
@@ -676,7 +680,11 @@ impl Browser {
             title: String::new(),
             ai,
             window_wallpaper: cfg.window_wallpaper,
+            glass_ok: false,
         };
+        if b.chrome.glass && crate::glass::available() {
+            b.glass_ok = crate::glass::apply(&b.window);
+        }
         // 주소를 받았으면 새 탭으로 더한다. 열 탭이 하나도 없으면 기본 페이지
         let first = cfg.active_space.min(b.spaces.len() - 1);
         let start =
@@ -1721,7 +1729,9 @@ impl Browser {
             v
         });
         let window_wallpaper = self.window_wallpaper;
+        let see_through = self.chrome.glass && self.glass_ok;
         let frame = Frame {
+            see_through,
             window_wallpaper,
             ai: ai_view,
             tabs: &tabs,
@@ -1845,6 +1855,15 @@ impl Browser {
 
         let _ = self.offscreen.make_current();
         self.window_ctx.prepare_for_rendering();
+        if self.chrome.glass && self.glass_ok {
+            // 창 유리: 투명하게 지우고 그린다 (칠하지 않은 곳·반투명한 곳으로 바탕화면이 비친다)
+            use egui_glow::glow::HasContext;
+            let gl = self.egui.painter.gl();
+            unsafe {
+                gl.clear_color(0.0, 0.0, 0.0, 0.0);
+                gl.clear(egui_glow::glow::COLOR_BUFFER_BIT);
+            }
+        }
         self.egui.paint(&self.window);
         self.window_ctx.present();
         Flow::Continue
@@ -1911,7 +1930,16 @@ impl Browser {
             Command::SetLayout(l) => self.chrome.layout = l,
             Command::ToggleSidebar => self.chrome.sidebar_expanded = !self.chrome.sidebar_expanded,
             Command::ToggleFocus => self.chrome.focus = !self.chrome.focus,
-            Command::ToggleGlass => self.chrome.glass = !self.chrome.glass,
+            Command::ToggleGlass => {
+                // 유리 효과: 유리 카드 + 창 뒤로 바탕화면 비침(OS 흐림)을 함께 켜고 끈다
+                self.chrome.glass = !self.chrome.glass;
+                if self.chrome.glass {
+                    self.glass_ok = crate::glass::available() && crate::glass::apply(&self.window);
+                } else {
+                    crate::glass::clear(&self.window);
+                    self.glass_ok = false;
+                }
+            }
             Command::Theme(t) => {
                 let sp = &mut self.spaces[self.cur_space];
                 sp.theme = t;

@@ -9,6 +9,7 @@
 //! ```
 
 mod cli;
+mod glass;
 mod keyutils;
 mod look;
 mod settings;

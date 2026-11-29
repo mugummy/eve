@@ -28,3 +28,7 @@ euclid = { workspace = true }
 url = { workspace = true }
 image = { workspace = true }
 chrono = { workspace = true }
+
+# 창 유리 (Windows Acrylic, macOS vibrancy)
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+window-vibrancy = "0.8.1"

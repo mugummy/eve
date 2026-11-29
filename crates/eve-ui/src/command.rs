@@ -576,7 +576,7 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         ),
         c(
             if glass { "유리 효과 끄기" } else { "유리 효과 켜기" },
-            "glass blur 반투명",
+            "glass blur 반투명 투명 창 유리 바탕화면 비침 acrylic vibrancy",
             "",
             Icon::Theme,
             cmd(Command::ToggleGlass),
@@ -977,6 +977,7 @@ mod tests {
             login_menu: None,
             ai: None,
             window_wallpaper: false,
+            see_through: false,
         }
     }
 
