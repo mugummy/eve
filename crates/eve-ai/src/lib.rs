@@ -19,6 +19,7 @@ pub mod agent;
 mod claude;
 pub mod ext;
 mod openai;
+pub mod perm;
 pub mod sse;
 
 /// 연결이 조용해도 기다리는 시간 (로컬 모델은 처음 불러오는 데 오래 걸린다)
@@ -238,7 +239,7 @@ fn friendly(cfg: &Config, e: NetError) -> AiError {
                     cfg.base_url
                 ))
             } else {
-                AiError::Failed(format!("연결 오류: {s}"))
+                AiError::Failed(format!("연결 오류: {}", s.trim_start_matches("연결: ")))
             }
         }
     }

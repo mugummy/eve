@@ -32,6 +32,31 @@ if (!window.__eveAgent) {
       }
       return clean(t, 80);
     }
+    var PAY = /card|cc-|cvc|cvv|expir|카드|유효기간|account|계좌|iban/i;
+    var PERSONAL = /email|e-mail|phone|tel|mobile|address|addr|zip|postal|birth|bday|ssn|name|이메일|전화|휴대|연락처|주소|우편|생년|생일|주민|이름|성명/i;
+    function hintOf(el) {
+      var parts = [el.name, el.id, el.placeholder, el.getAttribute('aria-label')];
+      if (el.labels && el.labels.length) parts.push(el.labels[0].innerText);
+      return clean(parts.filter(Boolean).join(' '), 120);
+    }
+    function fieldKind(el) {
+      if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT') return '';
+      var ac = (el.getAttribute('autocomplete') || '').toLowerCase(), h = hintOf(el), t = (el.type || '').toLowerCase();
+      if (t === 'password' || ac.indexOf('password') >= 0) return 'password';
+      if (ac.indexOf('cc-') === 0 || PAY.test(h)) return 'payment';
+      if (t === 'email' || t === 'tel' || /^(name|given-name|family-name|email|tel|street-address|address|postal-code|bday)/.test(ac) || PERSONAL.test(h)) return 'personal';
+      return '';
+    }
+    function formKinds(el) {
+      var f = el.form || (el.closest && el.closest('form')), out = { password: false, payment: false, personal: false };
+      if (!f) return out;
+      var fields = f.querySelectorAll('input,textarea,select');
+      for (var k = 0; k < fields.length; k++) {
+        var kind = fieldKind(fields[k]);
+        if (kind) out[kind] = true;
+      }
+      return out;
+    }
     function find(i) {
       return document.querySelector('[data-eve-i="' + i + '"]');
     }
@@ -54,7 +79,10 @@ if (!window.__eveAgent) {
         if (role) e.role = role;
         if (el.tagName === 'INPUT') e.type = (el.type || 'text').toLowerCase();
         if (el.tagName === 'A') e.href = clean(el.getAttribute('href'), 120);
-        if ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && el.type !== 'password' && el.value) e.value = clean(el.value, 60);
+        // 민감한 칸(비밀번호·카드·개인정보)의 값은 AI에게 보내지 않는다
+        var fk = fieldKind(el);
+        if (fk) e.field = fk;
+        if ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && !fk && el.value) e.value = clean(el.value, 60);
         if (el.type === 'checkbox' || el.type === 'radio') e.checked = !!el.checked;
         var r = el.getBoundingClientRect();
         if (r.bottom < 0 || r.top > innerHeight) e.offscreen = true;
@@ -72,9 +100,12 @@ if (!window.__eveAgent) {
     function describe(i) {
       var el = find(i);
       if (!el) return JSON.stringify({ error: 'not found' });
+      var fk = formKinds(el);
       return JSON.stringify({
         tag: el.tagName.toLowerCase(), type: (el.getAttribute('type') || '').toLowerCase(), text: label(el),
-        submits: submits(el), password: el.tagName === 'INPUT' && el.type === 'password'
+        submits: submits(el), password: el.tagName === 'INPUT' && el.type === 'password',
+        autocomplete: el.getAttribute('autocomplete') || '', hint: hintOf(el),
+        formPassword: fk.password, formPayment: fk.payment, formPersonal: fk.personal
       });
     }
     function click(i) {

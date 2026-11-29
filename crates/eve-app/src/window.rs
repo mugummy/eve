@@ -446,6 +446,8 @@ struct Browser {
     title: String,
     /// AI 패널·에이전트
     ai: agent::Ai,
+    /// 배경 그림을 창 전체에도 깐다 (끄면 새 탭 대시보드 안에만)
+    window_wallpaper: bool,
 }
 
 fn policy(sleep_after_min: u32, archive_after_h: u32) -> Policy {
@@ -575,7 +577,7 @@ impl Browser {
             }
         });
         delegate.watch_logins.set(vault.is_some());
-        let ai = agent::Ai::new(cfg.ai.clone(), dir.as_deref());
+        let ai = agent::Ai::new(cfg.ai.clone(), cfg.ai_perms.clone(), dir.as_deref());
         *delegate.exts.borrow_mut() = ai.load_extensions();
         let mut chrome = ChromeState::default();
         chrome.layout = cfg.layout;
@@ -673,6 +675,7 @@ impl Browser {
             ime_for_page: true,
             title: String::new(),
             ai,
+            window_wallpaper: cfg.window_wallpaper,
         };
         // 주소를 받았으면 새 탭으로 더한다. 열 탭이 하나도 없으면 기본 페이지
         let first = cfg.active_space.min(b.spaces.len() - 1);
@@ -920,6 +923,8 @@ impl Browser {
             web_dark: self.delegate.web_dark.get(),
             never_save: self.never_save.clone(),
             ai: self.ai.cfg.clone(),
+            ai_perms: self.ai.perms.clone(),
+            window_wallpaper: self.window_wallpaper,
         }
     }
 
@@ -1704,15 +1709,20 @@ impl Browser {
             update: self.vault.as_ref().is_some_and(|v| v.find(origin).iter().any(|e| &e.username == user)),
         });
         let ext_views = self.ext_views();
+        let perm_rows = self.perm_rows();
         let ai_base = self.chrome.ai.open.then(|| self.ai_view_base());
         let ai_view = ai_base.map(|mut v| {
             v.items = &self.ai.items;
             v.extensions = &ext_views;
+            v.perms = &perm_rows;
+            v.blocked_sites = &self.ai.perms.blocked_sites;
             v.draft = self.ai.draft.as_ref().map(|(_, d)| d);
             v.ext_error = self.ai.ext_error.as_deref();
             v
         });
+        let window_wallpaper = self.window_wallpaper;
         let frame = Frame {
+            window_wallpaper,
             ai: ai_view,
             tabs: &tabs,
             active: self.active,
@@ -1748,6 +1758,10 @@ impl Browser {
                 let mut painted = Painted::default();
                 match &view {
                     View::Dashboard => {
+                        // 창이 단색이면 배경 그림은 새 탭 카드 안에만 깐다
+                        if !window_wallpaper && let Some(bd) = lk.backdrop {
+                            bd.paint_in(ui.painter(), lk.screen, rect, eve_ui::tokens::layout::PAGE_RADIUS);
+                        }
                         let o = dashboard::draw(ui, lk, dash_ui, dash, rect, now, &recent);
                         painted.dock = o.search;
                         painted.open_palette = o.open_palette;
@@ -2052,6 +2066,11 @@ impl Browser {
             | Command::AiAsk(_)
             | Command::AiStop
             | Command::AiConfirm(_)
+            | Command::AiSetPerm { .. }
+            | Command::AiBlockSite(_)
+            | Command::AiUnblockSite(_)
+            | Command::AiToggleMask
+            | Command::AiShowPermissions
             | Command::AiNewChat
             | Command::AiSetup(_)
             | Command::AiMakeExtension(_)
@@ -2061,6 +2080,7 @@ impl Browser {
             | Command::ExtToggle(_)
             | Command::ExtDelete(_)
             | Command::ShowExtensions => {}
+            Command::ToggleWindowWallpaper => self.window_wallpaper = !self.window_wallpaper,
             Command::NeverSaveSite => {
                 if let Some((origin, ..)) = self.pending_login.take()
                     && !self.never_save.contains(&origin)

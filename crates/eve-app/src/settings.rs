@@ -114,6 +114,10 @@ pub struct Settings {
     pub never_save: Vec<String>,
     /// AI 연결 (키는 보관함에 따로)
     pub ai: eve_ai::Config,
+    /// 배경 그림을 창 전체에도 깐다 (기본: 새 탭에만)
+    pub window_wallpaper: bool,
+    /// AI가 할 수 있는 일의 범위
+    pub ai_perms: eve_ai::perm::Permissions,
 }
 
 impl Default for Settings {
@@ -135,6 +139,8 @@ impl Default for Settings {
             web_dark: false,
             never_save: Vec::new(),
             ai: eve_ai::Config::claude(),
+            window_wallpaper: false,
+            ai_perms: eve_ai::perm::Permissions::default(),
         }
     }
 }
@@ -186,6 +192,8 @@ impl Settings {
                 (None, "budget_mb") => s.budget_mb = v.parse().unwrap_or(0),
                 (None, "shield") => s.shield = flag(v),
                 (None, "web_dark") => s.web_dark = flag(v),
+                (None, "window_wallpaper") => s.window_wallpaper = flag(v),
+                (None, k) if s.ai_perms.apply_line(k, v) => {}
                 (None, "never_save") if !v.is_empty() => s.never_save.push(v.to_string()),
                 (None, "ai_kind") => {
                     if let Some(k) = eve_ai::Kind::from_key(v.trim()) {
@@ -245,7 +253,12 @@ impl Settings {
             self.archive_after_h,
             self.budget_mb
         );
-        o += &format!("shield={}\nweb_dark={}\n", b(self.shield), b(self.web_dark));
+        o += &format!(
+            "shield={}\nweb_dark={}\nwindow_wallpaper={}\n",
+            b(self.shield),
+            b(self.web_dark),
+            b(self.window_wallpaper)
+        );
         o += &format!(
             "ai_kind={}\nai_model={}\nai_base={}\nai_effort={}\n",
             self.ai.kind.key(),
@@ -253,6 +266,10 @@ impl Settings {
             self.ai.base_url,
             self.ai.effort
         );
+        for l in self.ai_perms.to_lines() {
+            o += &l;
+            o.push('\n');
+        }
         for n in &self.never_save {
             o += &format!("never_save={n}\n");
         }
@@ -359,6 +376,9 @@ mod tests {
         s.shield_allow = vec!["mysite.test".into()];
         s.never_save = vec!["https://bank.test".into()];
         s.web_dark = true;
+        s.window_wallpaper = true;
+        s.ai_perms.set(eve_ai::perm::Act::Click, eve_ai::perm::Policy::Ask);
+        s.ai_perms.block_site("bank.test");
         s.ai = eve_ai::Config::local();
         s.ai.model = "qwen2.5".into();
         s.sites.insert("news.test".into(), site::SiteCfg { dark: Some(true), unlock: true, css: "a{}\nb{}".into() });

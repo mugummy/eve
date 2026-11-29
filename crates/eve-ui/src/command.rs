@@ -73,14 +73,28 @@ pub enum Command {
     UseGeneratedPassword,
     /// 이 사이트에서는 비밀번호 저장을 묻지 않는다
     NeverSaveSite,
+    /// 배경 그림을 창 전체에도 깔기 / 새 탭에만
+    ToggleWindowWallpaper,
     /// AI 패널 열기/닫기
     ToggleAiPanel,
     /// AI에게 묻는다 (패널을 열고 보낸다)
     AiAsk(String),
     /// 받는 중인 답을 멈춘다
     AiStop,
-    /// 확인이 필요한 동작을 허용(true)/거절(false)
-    AiConfirm(bool),
+    /// 확인이 필요한 동작에 대한 답
+    AiConfirm(AiChoice),
+    /// 동작 종류의 권한 (act: "payment" 등, policy: "allow"/"ask"/"block")
+    AiSetPerm {
+        act: String,
+        policy: String,
+    },
+    /// AI를 쓰지 않을 사이트 더하기/빼기
+    AiBlockSite(String),
+    AiUnblockSite(String),
+    /// 카드 번호·주민번호 가리기 켬/끔
+    AiToggleMask,
+    /// AI 권한 설정을 연다
+    AiShowPermissions,
     /// 대화를 비운다
     AiNewChat,
     /// AI 설정 저장
@@ -99,6 +113,16 @@ pub enum Command {
     ExtDelete(usize),
     /// 패널의 확장 탭을 연다
     ShowExtensions,
+}
+
+/// 확인 카드에서 고른 것
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiChoice {
+    Deny,
+    /// 이번 한 번만
+    Once,
+    /// 이 대화 동안 같은 종류는 묻지 않는다 (민감한 종류는 해당 없음)
+    Session,
 }
 
 /// AI 설정 (키는 비어 있으면 바꾸지 않는다)
@@ -557,6 +581,17 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             Icon::Theme,
             cmd(Command::ToggleGlass),
         ),
+        c(
+            if f.window_wallpaper {
+                "창 배경 그림 끄기 (새 탭에만)"
+            } else {
+                "창 배경에도 그림 쓰기"
+            },
+            "wallpaper background 배경 그림 창",
+            "",
+            Icon::Theme,
+            cmd(Command::ToggleWindowWallpaper),
+        ),
         c("새 공간 만들기", "new space 공간", "", Icon::Spaces, cmd(Command::NewSpace)),
         c("공간 이름 바꾸기", "rename space 공간", "", Icon::Spaces, Run::Prefill("이름 ")),
         c("배경 그림 파일 열기", "wallpaper image 이미지 사진", "", Icon::Theme, Run::Prefill("배경 ")),
@@ -627,6 +662,13 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         Run::Prefill("확장 만들기 "),
     ));
     cmds.push(c("확장 관리", "extensions manage 확장 목록", "", Icon::Puzzle, cmd(Command::ShowExtensions)));
+    cmds.push(c(
+        "AI 권한 설정",
+        "ai permission 권한 결제 비밀번호 개인정보 허용 막기",
+        "",
+        Icon::Shield,
+        cmd(Command::AiShowPermissions),
+    ));
     if f.site.as_ref().is_some_and(|s| !s.host.is_empty()) {
         let s = f.site.as_ref().expect("위에서 확인");
         cmds.push(c(
@@ -934,6 +976,7 @@ mod tests {
             passwords: &[],
             login_menu: None,
             ai: None,
+            window_wallpaper: false,
         }
     }
 

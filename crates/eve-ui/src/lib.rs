@@ -26,11 +26,11 @@ pub mod site;
 pub mod tokens;
 pub mod wallpaper;
 
-pub use ai::{AiTab, AiView, ChatItem, ExtDraft, ExtView, PermLevel, ToolState};
+pub use ai::{AiTab, AiView, ChatItem, ConfirmView, ExtDraft, ExtView, PermLevel, PermRow, ToolState};
 pub use backdrop::Backdrop;
 pub use backdrop::Look;
 pub use chrome::{Action, ChromeState, ControlsSide, Drawn, Frame, Lamp, Painted, TabLayout, TabView, WindowAction};
-pub use command::{AiSetup, Command, HistoryView};
+pub use command::{AiChoice, AiSetup, Command, HistoryView};
 pub use memory::MemoryView;
 pub use site::{LoginMenu, SaveLogin, SiteView};
 pub use tokens::Palette;

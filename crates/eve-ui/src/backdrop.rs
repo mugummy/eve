@@ -69,6 +69,12 @@ impl Backdrop {
         p.add(RectShape::filled(screen, CornerRadius::ZERO, Color32::WHITE).with_texture(self.wall.id(), uv));
     }
 
+    /// 사각형 하나 안에만 배경 그림을 그린다 (모서리 둥글게). 창 전체 기준 좌표를 그대로 써서 유리 카드와 맞는다
+    pub fn paint_in(&self, p: &Painter, screen: Rect, r: Rect, radius: f32) {
+        let uv = self.uv(screen, r);
+        p.add(RectShape::filled(r, CornerRadius::same(radius as u8), Color32::WHITE).with_texture(self.wall.id(), uv));
+    }
+
     /// 카드 뒤 배경에서 글자가 읽히는 가장 낮은 불투명도
     pub fn alpha_behind(&self, screen: Rect, r: Rect) -> f32 {
         let uv = self.uv(screen, r);

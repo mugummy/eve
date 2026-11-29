@@ -14,7 +14,7 @@ use egui::{
 
 use crate::backdrop::{Depth, Look};
 use crate::chrome::Action;
-use crate::command::{AiSetup, Command};
+use crate::command::{AiChoice, AiSetup, Command};
 use crate::icons::{self, Icon};
 use crate::tokens::{lerp, radius};
 
@@ -35,6 +35,8 @@ pub enum ToolState {
     Done,
     Failed,
     Denied,
+    /// 권한 설정 때문에 막힘
+    Blocked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,28 @@ pub struct ExtDraft {
     pub rev: u64,
 }
 
+/// 확인 카드
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfirmView {
+    pub title: String,
+    pub detail: String,
+    /// 개인정보·비밀번호·결제가 들어 있다 (빨갛게, 매번 묻기)
+    pub sensitive: bool,
+    /// "이 대화 동안 허용"을 보일지
+    pub allow_session: bool,
+}
+
+/// 권한 설정 한 줄
+#[derive(Clone, Debug, PartialEq)]
+pub struct PermRow {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub detail: &'static str,
+    /// 0 허용, 1 묻기, 2 막기
+    pub policy: u8,
+    pub sensitive: bool,
+}
+
 /// 패널에 그릴 정보 (앱이 채운다)
 pub struct AiView<'a> {
     /// 키(또는 로컬 서버)가 준비되었는가
@@ -76,8 +100,14 @@ pub struct AiView<'a> {
     pub items: &'a [ChatItem],
     /// 답을 받는 중
     pub busy: bool,
-    /// 확인을 기다리는 동작 (제목, 설명)
-    pub confirm: Option<(String, String)>,
+    /// 확인을 기다리는 동작
+    pub confirm: Option<ConfirmView>,
+    /// 권한 설정
+    pub perms: &'a [PermRow],
+    pub blocked_sites: &'a [String],
+    pub mask: bool,
+    /// 지금 사이트 (권한 설정의 "지금 사이트 막기")
+    pub host: String,
     pub extensions: &'a [ExtView],
     pub draft: Option<&'a ExtDraft>,
     /// 확장을 만드는 중
@@ -100,6 +130,10 @@ pub struct AiUi {
     input: String,
     ext_input: String,
     setup: Option<AiSetup>,
+    /// 설정 화면의 탭: 0 연결, 1 권한
+    settings_tab: u8,
+    /// 다음 프레임에 권한 설정을 연다
+    want_perms: bool,
     code_open: bool,
     /// 고치는 중인 확장 코드 (rev, js, css)
     code: Option<(u64, String, String)>,
@@ -112,6 +146,12 @@ impl AiUi {
         self.open = true;
         self.tab = tab;
         self.focus_input = true;
+    }
+
+    /// 패널을 열고 권한 설정을 보여 준다
+    pub fn show_permissions(&mut self) {
+        self.open = true;
+        self.want_perms = true;
     }
 }
 
@@ -349,8 +389,13 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rec
         out.push(Action::Command(Command::ToggleAiPanel));
     }
     bx -= 32.0;
-    if icon_btn(ui, lk, btn(bx), Icon::Gear, "AI 연결 설정", "gear") {
+    if icon_btn(ui, lk, btn(bx), Icon::Gear, "AI 설정 (연결·권한)", "gear") {
         st.setup = if st.setup.is_some() { None } else { Some(v.setup.clone()) };
+    }
+    if st.want_perms {
+        st.want_perms = false;
+        st.setup = Some(v.setup.clone());
+        st.settings_tab = 1;
     }
     bx -= 32.0;
     if v.configured && st.tab == AiTab::Chat && icon_btn(ui, lk, btn(bx), Icon::Edit, "새 대화", "new") {
@@ -363,8 +408,17 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rec
         if st.setup.is_none() {
             st.setup = Some(v.setup.clone());
         }
-        let body = Rect::from_min_max(pos2(rect.min.x, body_top), rect.max);
-        setup_view(ui, lk, st, v, body, out);
+        // 설정: [연결 | 권한]
+        let tabs = Rect::from_min_size(pos2(rect.min.x + pad, body_top), vec2(rect.width() - 2.0 * pad, 32.0));
+        if let Some(i) = segmented(ui, lk, tabs, &["연결", "권한"], st.settings_tab as usize, "settings-tab") {
+            st.settings_tab = i as u8;
+        }
+        let body = Rect::from_min_max(pos2(rect.min.x, tabs.max.y + 6.0), rect.max);
+        if st.settings_tab == 1 {
+            perms_view(ui, lk, st, v, body, out);
+        } else {
+            setup_view(ui, lk, st, v, body, out);
+        }
         return;
     }
 
@@ -396,31 +450,64 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
     );
     // 확인 카드 (입력칸 위)
     let mut list_bottom = input.min.y - 10.0;
-    if let Some((title, detail)) = &v.confirm {
+    if let Some(c) = &v.confirm {
         let w = input.width();
-        let detail_g = p.layout(detail.clone(), FontId::proportional(12.0), lk.text_dim, w - 28.0);
-        let h = 44.0 + detail_g.size().y + 44.0;
+        let tint = if c.sensitive { danger(lk) } else { caution(lk) };
+        let detail_g = p.layout(c.detail.clone(), FontId::proportional(12.0), lk.text_dim, w - 28.0);
+        let h = 44.0 + detail_g.size().y + 48.0;
         let card = Rect::from_min_size(pos2(input.min.x, input.min.y - 10.0 - h), vec2(w, h));
-        p.rect_filled(card, CornerRadius::same(12), lerp(lk.float, caution(lk), 0.10));
+        p.rect_filled(card, CornerRadius::same(12), lerp(lk.float, tint, if c.sensitive { 0.16 } else { 0.10 }));
         p.rect_stroke(
             card,
             CornerRadius::same(12),
-            Stroke::new(1.0_f32, caution(lk).gamma_multiply(0.7)),
+            Stroke::new(1.0_f32, tint.gamma_multiply(0.75)),
             StrokeKind::Inside,
         );
-        icons::paint(&p, Rect::from_min_size(card.min + vec2(14.0, 14.0), vec2(16.0, 16.0)), Icon::Shield, caution(lk));
-        p.text(card.min + vec2(38.0, 13.0), Align2::LEFT_TOP, title, FontId::proportional(13.0), lk.text);
-        p.galley(card.min + vec2(14.0, 40.0), detail_g, lk.text_dim);
-        let right = pos2(card.max.x - 12.0, card.max.y - 40.0);
-        let (allow, r) = text_btn(ui, lk, right, "허용", true, true, "allow");
-        let (deny, _) = text_btn(ui, lk, pos2(r.min.x - 8.0, right.y), "거절", false, true, "deny");
-        // 고른 뒤에는 입력칸으로 (이어서 말할 수 있게)
-        if allow {
-            out.push(Action::Command(Command::AiConfirm(true)));
-            st.focus_input = true;
+        icons::paint(
+            &p,
+            Rect::from_min_size(card.min + vec2(14.0, 14.0), vec2(16.0, 16.0)),
+            if c.sensitive { Icon::Key } else { Icon::Shield },
+            tint,
+        );
+        let title_r = Rect::from_min_max(card.min + vec2(38.0, 12.0), pos2(card.max.x - 76.0, card.min.y + 32.0));
+        p.with_clip_rect(title_r).text(title_r.min, Align2::LEFT_TOP, &c.title, FontId::proportional(13.0), lk.text);
+        // 오른쪽 위: 권한 설정으로
+        let link = Rect::from_min_size(pos2(card.max.x - 70.0, card.min.y + 10.0), vec2(60.0, 20.0));
+        let lr = ui.interact(link, Id::new("eve-ai-confirm-perm"), Sense::click());
+        p.text(
+            link.right_center(),
+            Align2::RIGHT_CENTER,
+            "권한 설정",
+            FontId::proportional(11.5),
+            if lr.hovered() { lk.text } else { lk.accent },
+        );
+        if lr.on_hover_text("AI가 할 수 있는 일 정하기").clicked() {
+            st.setup = Some(v.setup.clone());
+            st.settings_tab = 1;
         }
+        p.galley(card.min + vec2(14.0, 40.0), detail_g, lk.text_dim);
+        // 버튼: [거절] [대화 동안 허용] [이번만 허용]
+        let right = pos2(card.max.x - 12.0, card.max.y - 42.0);
+        let mut choice = None;
+        let (once, r) = text_btn(ui, lk, right, "이번만 허용", true, true, "allow-once");
+        if once {
+            choice = Some(AiChoice::Once);
+        }
+        let mut x = r.min.x - 8.0;
+        if c.allow_session {
+            let (sess, r2) = text_btn(ui, lk, pos2(x, right.y), "대화 동안 허용", false, true, "allow-session");
+            if sess {
+                choice = Some(AiChoice::Session);
+            }
+            x = r2.min.x - 8.0;
+        }
+        let (deny, _) = text_btn(ui, lk, pos2(x, right.y), "거절", false, true, "deny");
         if deny {
-            out.push(Action::Command(Command::AiConfirm(false)));
+            choice = Some(AiChoice::Deny);
+        }
+        // 고른 뒤에는 입력칸으로 (이어서 말할 수 있게)
+        if let Some(ch) = choice {
+            out.push(Action::Command(Command::AiConfirm(ch)));
             st.focus_input = true;
         }
         list_bottom = card.min.y - 8.0;
@@ -589,9 +676,13 @@ fn item(ui: &mut Ui, lk: &Look, it: &ChatItem, w: f32, i: usize) {
                     ToolState::Denied => {
                         ui.painter().circle_stroke(r.center(), 3.5, Stroke::new(1.2_f32, lk.text_faint));
                     }
+                    ToolState::Blocked => {
+                        ui.painter().circle_stroke(r.center(), 3.5, Stroke::new(1.4_f32, danger(lk)));
+                    }
                 }
                 let suffix = match state {
                     ToolState::Denied => " · 거절함",
+                    ToolState::Blocked => " · 권한 설정으로 막힘",
                     ToolState::Failed => " · 실패",
                     _ => "",
                 };
@@ -793,6 +884,188 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
             st.setup = None;
         }
     }
+}
+
+/// 허용·묻기·막기 고르기 (민감한 것은 허용을 고를 수 없다). 바뀌었으면 새 값
+fn policy_pick(ui: &mut Ui, lk: &Look, r: Rect, sel: u8, sensitive: bool, key: &str) -> Option<u8> {
+    let p = ui.painter().clone();
+    p.rect_filled(r, CornerRadius::same(radius::CONTROL), lk.hover);
+    let labels = ["허용", "묻기", "막기"];
+    let w = r.width() / 3.0;
+    let mut out = None;
+    for (i, l) in labels.iter().enumerate() {
+        let cell = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height())).shrink(2.0);
+        let locked = sensitive && i == 0;
+        let resp =
+            ui.interact(cell, Id::new(("eve-ai-perm", key, i)), if locked { Sense::hover() } else { Sense::click() });
+        let on = sel as usize == i;
+        if on {
+            let c = match i {
+                0 => lk.accent,
+                1 => caution(lk),
+                _ => danger(lk),
+            };
+            p.rect_filled(cell, CornerRadius::same(radius::CONTROL - 2), lerp(lk.float, c, 0.35));
+        } else if resp.hovered() && !locked {
+            p.rect_filled(cell, CornerRadius::same(radius::CONTROL - 2), lk.selected);
+        }
+        let color = if locked {
+            lk.text_faint.gamma_multiply(0.6)
+        } else if on {
+            lk.text
+        } else {
+            lk.text_dim
+        };
+        p.text(cell.center(), Align2::CENTER_CENTER, *l, FontId::proportional(12.0), color);
+        if locked {
+            resp.on_hover_text("민감한 항목은 늘 허용할 수 없습니다 (매번 묻거나 막기)");
+        } else if resp.clicked() && !on {
+            out = Some(i as u8);
+        }
+    }
+    out
+}
+
+/// 권한 설정: 동작 종류마다 허용·묻기·막기, AI를 쓰지 않을 사이트, 개인정보 가리기
+fn perms_view(ui: &mut Ui, lk: &Look, _st: &mut AiUi, v: &AiView, body: Rect, out: &mut Vec<Action>) {
+    let area = Rect::from_min_max(pos2(body.min.x + 4.0, body.min.y), pos2(body.max.x - 4.0, body.max.y - 8.0));
+    let mut child = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
+    egui::ScrollArea::vertical().id_salt("eve-ai-perms").auto_shrink([false, false]).show(&mut child, |ui| {
+        let w = ui.available_width() - 20.0;
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.set_width(w);
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(
+                            "AI가 브라우저에서 할 수 있는 일을 정합니다. 개인정보·비밀번호·결제는 늘 묻거나 막습니다.",
+                        )
+                        .size(12.0)
+                        .color(lk.text_dim),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(8.0);
+                let mut last_sensitive = false;
+                for row in v.perms {
+                    if row.sensitive && !last_sensitive {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("민감한 정보").size(11.5).color(danger(lk)));
+                        ui.add_space(2.0);
+                    }
+                    last_sensitive = row.sensitive;
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 50.0), Sense::hover());
+                    let p = ui.painter().clone();
+                    let pick = Rect::from_min_size(pos2(r.max.x - 138.0, r.min.y + 9.0), vec2(138.0, 28.0));
+                    let tr = Rect::from_min_max(r.min, pos2(pick.min.x - 8.0, r.max.y));
+                    let pc = p.with_clip_rect(tr);
+                    pc.text(
+                        pos2(tr.min.x, r.min.y + 8.0),
+                        Align2::LEFT_TOP,
+                        row.label,
+                        FontId::proportional(13.0),
+                        lk.text,
+                    );
+                    pc.text(
+                        pos2(tr.min.x, r.min.y + 27.0),
+                        Align2::LEFT_TOP,
+                        row.detail,
+                        FontId::proportional(11.0),
+                        lk.text_faint,
+                    );
+                    let resp = ui.interact(tr, Id::new(("eve-ai-perm-row", row.key)), Sense::hover());
+                    resp.on_hover_text(row.detail);
+                    if let Some(n) = policy_pick(ui, lk, pick, row.policy, row.sensitive, row.key) {
+                        let policy = ["allow", "ask", "block"][n as usize].to_string();
+                        out.push(Action::Command(Command::AiSetPerm { act: row.key.to_string(), policy }));
+                    }
+                }
+
+                // AI를 쓰지 않을 사이트
+                ui.add_space(14.0);
+                ui.label(egui::RichText::new("AI를 쓰지 않을 사이트").size(13.0).color(lk.text));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new("이 사이트는 AI가 읽지도, 이동하지도, 누르지도 않습니다 (은행·병원 등)")
+                            .size(11.0)
+                            .color(lk.text_faint),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                for h in v.blocked_sites {
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+                    let p = ui.painter().clone();
+                    p.text(
+                        pos2(r.min.x + 4.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        h,
+                        FontId::proportional(12.5),
+                        lk.text,
+                    );
+                    let del = Rect::from_min_size(pos2(r.max.x - 28.0, r.min.y + 2.0), vec2(26.0, 26.0));
+                    if icon_btn(ui, lk, del, Icon::Close, "목록에서 빼기", &format!("unblock-{h}")) {
+                        out.push(Action::Command(Command::AiUnblockSite(h.clone())));
+                    }
+                }
+                let host = v.host.trim_start_matches("www.");
+                if !host.is_empty() && !v.blocked_sites.iter().any(|b| b == host) {
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
+                    let (add, _) = text_btn(
+                        ui,
+                        lk,
+                        pos2(r.max.x, r.min.y + 3.0),
+                        &format!("{host} 추가"),
+                        false,
+                        true,
+                        "block-here",
+                    );
+                    if add {
+                        out.push(Action::Command(Command::AiBlockSite(host.to_string())));
+                    }
+                } else if v.blocked_sites.is_empty() {
+                    ui.label(egui::RichText::new("없음").size(12.0).color(lk.text_faint));
+                }
+
+                // 가리기
+                ui.add_space(12.0);
+                let (r, _) = ui.allocate_exact_size(vec2(w, 44.0), Sense::hover());
+                let p = ui.painter().clone();
+                p.text(
+                    r.min + vec2(0.0, 4.0),
+                    Align2::LEFT_TOP,
+                    "카드 번호·주민번호 가리기",
+                    FontId::proportional(13.0),
+                    lk.text,
+                );
+                p.text(
+                    r.min + vec2(0.0, 23.0),
+                    Align2::LEFT_TOP,
+                    "페이지를 AI에게 보내기 전에 가립니다",
+                    FontId::proportional(11.0),
+                    lk.text_faint,
+                );
+                let sw = Rect::from_min_size(pos2(r.max.x - 40.0, r.min.y + 8.0), vec2(36.0, 20.0));
+                if crate::site::switch(ui, lk, sw, v.mask, Id::new("eve-ai-mask")) {
+                    out.push(Action::Command(Command::AiToggleMask));
+                }
+                ui.add_space(8.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(
+                            "비밀번호 보관함의 비밀번호와 민감한 칸에 적힌 값은 AI에게 보내지 않습니다.",
+                        )
+                        .size(11.0)
+                        .color(lk.text_faint),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(10.0);
+            });
+        });
+    });
 }
 
 fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: &mut Vec<Action>) {

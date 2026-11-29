@@ -94,6 +94,8 @@ pub struct Frame<'a> {
     /// 지금 공간의 테마 이름 (`wallpaper::BUILTIN`, 그림 파일이면 "file")
     pub theme: &'a str,
     pub backdrop: Option<&'a Backdrop>,
+    /// 배경 그림을 창 전체(사이드바·탭 뒤)에도 깐다. 끄면 그림은 새 탭 대시보드 안에만 보이고 창은 단색
+    pub window_wallpaper: bool,
     /// 마우스를 올린 링크 주소
     pub status: Option<&'a str>,
     /// 지금 타일 화면인가
@@ -252,9 +254,13 @@ pub fn draw(
     let mut out = Vec::new();
     let mut covers = Vec::new();
     let screen = ui.max_rect();
-    let lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen };
+    // 창(사이드바·탭·패널)은 기본이 단색. 배경 그림은 새 탭 대시보드 안에서만 (`page_lk`)
+    let chrome_bd = if f.window_wallpaper { f.backdrop } else { None };
+    let lk = Look { pal, backdrop: chrome_bd, glass: st.glass, screen };
     let lk = &lk;
-    match f.backdrop {
+    let page_lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen };
+    let page_lk = &page_lk;
+    match chrome_bd {
         Some(bd) => bd.paint_background(ui.painter(), screen),
         None => {
             ui.painter().rect_filled(screen, 0.0_f32, pal.bg);
@@ -276,7 +282,7 @@ pub fn draw(
                 Some(Rect::from_min_max(pos2(screen.max.x - w - 8.0, screen.min.y + 8.0), screen.max - vec2(8.0, 8.0)));
             page.max.x -= w + 16.0;
         }
-        let painted = paint_content(ui, lk, page);
+        let painted = paint_content(ui, page_lk, page);
         after_paint(ui, lk, st, f, screen, painted, !ai_on, &mut out, &mut covers);
         focus_overlay(ui, lk, st, f, screen, &mut out, &mut covers);
         page
@@ -317,7 +323,7 @@ pub fn draw(
             content.max.x -= w + g.max(8.0);
         }
         // 웹 페이지 자리: 앱이 Servo 화면(또는 새 탭 대시보드)을 여기에 그린다 (떠 있는 UI보다 먼저)
-        let painted = paint_content(ui, lk, content);
+        let painted = paint_content(ui, page_lk, content);
         let maximized = st.maximized;
         after_paint(ui, lk, st, f, screen, painted, maximized, &mut out, &mut covers);
         content
@@ -392,7 +398,7 @@ fn after_paint(
     let round = !(edge_to_edge && painted.pages.len() == 1);
     if round {
         for page in &painted.pages {
-            match f.backdrop {
+            match lk.backdrop {
                 Some(bd) => bd.round_corners(ui.painter(), screen, *page, layout::PAGE_RADIUS),
                 None => {
                     let mut mesh = egui::Mesh::default();

@@ -8,7 +8,7 @@
 //! 4. 결과를 모두 모으면 기록에 넣고 다시 요청 (최대 [`MAX_STEPS`]번)
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,9 +17,12 @@ use std::time::{Duration, Instant};
 
 use eve_ai::agent::{self, Element};
 use eve_ai::ext::{self, Extension};
+use eve_ai::perm::{self, Act, Decision, Permissions, Policy};
 use eve_ai::{AiError, Block, Config, Event, Kind, Message, Reply, Role, Stop, Value};
 use eve_engine::servo_backend::servo::{self, JSValue, LoadStatus};
-use eve_ui::{AiSetup, AiTab, AiView, ChatItem, ExtDraft, ExtView, PermLevel, ToolState};
+use eve_ui::{
+    AiChoice, AiSetup, AiTab, AiView, ChatItem, ConfirmView, ExtDraft, ExtView, PermLevel, PermRow, ToolState,
+};
 use url::Url;
 
 use super::Browser;
@@ -61,6 +64,8 @@ struct Call {
     /// 패널의 줄 번호
     item: usize,
     el: Option<Element>,
+    /// 확인을 물을 때의 판단 (무엇 때문에 묻는지)
+    decision: Option<Decision>,
 }
 
 struct Running {
@@ -81,6 +86,10 @@ pub(super) struct Ai {
     running: Option<Running>,
     confirm: Option<Call>,
     steps: u32,
+    /// AI 권한 (설정에 저장)
+    pub perms: Permissions,
+    /// 이 대화 동안 묻지 않기로 한 종류 (새 대화면 비운다)
+    session: HashSet<Act>,
     pub(super) draft: Option<(Extension, ExtDraft)>,
     ext_job: Option<Job>,
     ext_request: String,
@@ -91,7 +100,7 @@ pub(super) struct Ai {
 }
 
 impl Ai {
-    pub fn new(cfg: Config, dir: Option<&std::path::Path>) -> Ai {
+    pub fn new(cfg: Config, perms: Permissions, dir: Option<&std::path::Path>) -> Ai {
         Ai {
             cfg,
             items: Vec::new(),
@@ -102,6 +111,8 @@ impl Ai {
             running: None,
             confirm: None,
             steps: 0,
+            perms,
+            session: HashSet::new(),
             draft: None,
             ext_job: None,
             ext_request: String::new(),
@@ -257,11 +268,33 @@ impl Browser {
             items: &[],
             busy: self.ai.busy(),
             confirm: self.ai_confirm_text(),
+            perms: &[],
+            blocked_sites: &[],
+            mask: self.ai.perms.mask_private,
+            host: self.tabs.get(self.active).map(|t| eve_shield::host_of(&t.url)).unwrap_or_default(),
             extensions: &[],
             draft: None,
             making: self.ai.ext_job.is_some(),
             ext_error: None,
         }
+    }
+
+    /// 권한 설정 줄 (패널용)
+    pub(super) fn perm_rows(&self) -> Vec<PermRow> {
+        Act::ALL
+            .iter()
+            .map(|a| PermRow {
+                key: a.key(),
+                label: a.label(),
+                detail: a.detail(),
+                policy: match self.ai.perms.policy(*a) {
+                    Policy::Allow => 0,
+                    Policy::Ask => 1,
+                    Policy::Block => 2,
+                },
+                sensitive: a.sensitive(),
+            })
+            .collect()
     }
 
     /// 확장 목록 (패널용)
@@ -377,7 +410,7 @@ impl Browser {
             }
             self.ai.items.push(ChatItem::Tool { text, state: ToolState::Running });
             let item = self.ai.items.len() - 1;
-            self.ai.queue.push_back(Call { id, name, input, item, el });
+            self.ai.queue.push_back(Call { id, name, input, item, el, decision: None });
         }
         if over {
             self.ai.notice(format!("한 번에 {MAX_STEPS}단계까지만 진행합니다. 이어서 하려면 다시 말해 주세요."), false);
@@ -428,6 +461,84 @@ impl Browser {
             self.ai_finish(call, Err(e));
             return;
         }
+        // AI를 쓰지 않을 사이트: 그 사이트를 읽거나 조작하거나 그리로 가지 않는다
+        if let Some(host) = self.ai_blocked_target(&call) {
+            self.ai.set_tool(call.item, None, ToolState::Blocked);
+            self.ai.results.push(Block::ToolResult {
+                id: call.id,
+                content: format!(
+                    "사용자가 {host} 에서는 AI를 쓰지 않도록 설정했습니다. 이 사이트를 읽거나 조작하지 말고, 사용자에게 직접 하도록 안내하세요."
+                ),
+                is_error: true,
+            });
+            return;
+        }
+        match call.name.as_str() {
+            // 누르기·입력은 먼저 요소를 확인한 뒤(`describe`) 권한을 따진다
+            "click" | "type_text" => {
+                if self.ai_page_missing(&call) {
+                    let msg = "지금 탭은 새 탭(빈 페이지)입니다. navigate로 주소를 여세요";
+                    self.ai_finish(call, Err(msg.into()));
+                    return;
+                }
+                self.ai.running =
+                    Some(Running { call, phase: Phase::Load, slot: Rc::default(), since: Instant::now() });
+            }
+            _ => self.ai_gate(call),
+        }
+    }
+
+    fn ai_page_missing(&self, _call: &Call) -> bool {
+        self.tabs.get(self.active).is_none_or(|t| t.is_blank()) || self.active_webview().is_none()
+    }
+
+    /// 이 호출이 AI 금지 사이트를 건드리면 그 호스트
+    fn ai_blocked_target(&self, call: &Call) -> Option<String> {
+        let perms = &self.ai.perms;
+        let url = match call.name.as_str() {
+            "navigate" | "open_tab" => {
+                let raw = call.input.get("url").and_then(Value::as_str).unwrap_or("");
+                agent::normalize_url(raw).ok()?
+            }
+            "read_page" | "scroll" | "click" | "type_text" => self.tabs.get(self.active)?.url.clone(),
+            "switch_tab" => {
+                let i = call.input.get("index").and_then(Value::as_i64).unwrap_or(-1);
+                self.tabs.get(usize::try_from(i).ok()?)?.url.clone()
+            }
+            _ => return None,
+        };
+        perms
+            .site_blocked(&url)
+            .then(|| url.split("://").nth(1).unwrap_or(&url).split('/').next().unwrap_or("").to_string())
+    }
+
+    /// 권한 확인: 허용이면 실행, 묻기면 확인 카드, 막기면 거절 결과
+    fn ai_gate(&mut self, mut call: Call) {
+        let acts = perm::classify(&call.name, &call.input, call.el.as_ref());
+        let d = perm::decide(&self.ai.perms, &acts, &self.ai.session);
+        match d.policy {
+            Policy::Allow => self.ai_execute(call),
+            Policy::Ask => {
+                call.decision = Some(d);
+                self.ai.confirm = Some(call);
+                self.window.request_redraw();
+            }
+            Policy::Block => {
+                self.ai.set_tool(call.item, None, ToolState::Blocked);
+                self.ai.results.push(Block::ToolResult {
+                    id: call.id,
+                    content: format!(
+                        "사용자의 AI 권한 설정에서 '{}'(을)를 막아 두어 실행하지 않았습니다. 다른 방법으로 우회하지 말고, 사용자에게 직접 하거나 설정을 바꾸도록 안내하세요.",
+                        d.labels()
+                    ),
+                    is_error: true,
+                });
+            }
+        }
+    }
+
+    /// 실제로 실행한다 (권한 확인을 통과한 뒤)
+    fn ai_execute(&mut self, call: Call) {
         let input = call.input.clone();
         let int = |k: &str| input.get(k).and_then(Value::as_i64).unwrap_or(-1);
         let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -439,7 +550,8 @@ impl Browser {
                     .enumerate()
                     .map(|(i, t)| {
                         let here = if i == self.active { " (지금 탭)" } else { "" };
-                        format!("{i}: {} — {}{here}", if t.title.is_empty() { "(제목 없음)" } else { &t.title }, t.url)
+                        let url = if self.ai.perms.site_blocked(&t.url) { "(AI 금지 사이트)" } else { &t.url };
+                        format!("{i}: {} — {url}{here}", if t.title.is_empty() { "(제목 없음)" } else { &t.title })
                     })
                     .collect();
                 self.ai_finish(call, Ok(list.join("\n")));
@@ -482,12 +594,12 @@ impl Browser {
                 } else if self.tabs.len() == 1 {
                     self.ai_finish(call, Err("마지막 탭은 닫을 수 없습니다".into()));
                 } else {
-                    self.ai_ask_confirm(call, "탭을 닫습니다".into());
+                    let _ = self.close_tab(i as usize);
+                    self.ai_finish(call, Ok(format!("탭 {i}을 닫았습니다")));
                 }
             }
-            "read_page" | "scroll" | "click" | "type_text" => {
-                let blank = self.tabs.get(self.active).is_none_or(|t| t.is_blank());
-                if blank || self.active_webview().is_none() {
+            "read_page" | "scroll" => {
+                if self.ai_page_missing(&call) {
                     let msg = "지금 탭은 새 탭(빈 페이지)입니다. navigate로 주소를 여세요";
                     let r = if call.name == "read_page" { Ok(msg.to_string()) } else { Err(msg.to_string()) };
                     self.ai_finish(call, r);
@@ -496,17 +608,15 @@ impl Browser {
                 self.ai.running =
                     Some(Running { call, phase: Phase::Load, slot: Rc::default(), since: Instant::now() });
             }
+            "click" | "type_text" => match self.active_webview() {
+                Some(w) => self.ai_act(call, w),
+                None => self.ai_finish(call, Err("탭이 닫혔습니다".into())),
+            },
             other => {
                 let msg = format!("알 수 없는 도구: {other}");
                 self.ai_finish(call, Err(msg));
             }
         }
-    }
-
-    /// 확인 카드를 띄우고 기다린다 (설명은 그릴 때 [`Self::ai_confirm_text`]가 다시 만든다)
-    fn ai_ask_confirm(&mut self, call: Call, _reason: String) {
-        self.ai.confirm = Some(call);
-        self.window.request_redraw();
     }
 
     /// 실행 중인 도구를 살핀다. 끝났으면 true (다음 것으로)
@@ -552,8 +662,10 @@ impl Browser {
                 };
                 if run.phase == Phase::Act {
                     let r = self.ai.running.take().expect("위에서 확인");
+                    let mask = self.ai.perms.mask_private && r.call.name == "read_page";
                     let result = match result {
                         Ok(s) if s.starts_with("error:") => Err(s.trim_start_matches("error:").trim().to_string()),
+                        Ok(s) if mask => Ok(perm::mask_private(&s)),
                         other => other,
                     };
                     self.ai_finish(r.call, result);
@@ -575,12 +687,9 @@ impl Browser {
                 };
                 let text = agent::describe_call(&r.call.name, &r.call.input, Some(&el));
                 self.ai.set_tool(r.call.item, Some(text), ToolState::Running);
-                let need = agent::needs_confirm(&r.call.name, &r.call.input, Some(&el));
                 r.call.el = Some(el);
-                match need {
-                    Some(reason) => self.ai_ask_confirm(r.call, reason),
-                    None => self.ai_act(r.call, wv),
-                }
+                let _ = wv;
+                self.ai_gate(r.call);
                 true
             }
         }
@@ -605,12 +714,22 @@ impl Browser {
         self.ai.running = Some(Running { call, phase: Phase::Act, slot, since: Instant::now() });
     }
 
-    /// 확인 카드에 보일 (제목, 설명)
-    fn ai_confirm_text(&self) -> Option<(String, String)> {
+    /// 확인 카드
+    fn ai_confirm_text(&self) -> Option<ConfirmView> {
         let c = self.ai.confirm.as_ref()?;
-        let reason = agent::needs_confirm(&c.name, &c.input, c.el.as_ref()).unwrap_or_default();
+        let d = c.decision.as_ref()?;
         let what = agent::describe_call(&c.name, &c.input, c.el.as_ref());
-        Some(("이 동작을 허용할까요?".into(), format!("{reason}\n{what}")))
+        let sensitive = d.sensitive();
+        let title = if sensitive {
+            format!("민감한 동작: {}", d.labels())
+        } else {
+            "이 동작을 허용할까요?".into()
+        };
+        let mut detail = if sensitive { what } else { format!("{} · {what}", d.labels()) };
+        if sensitive {
+            detail.push_str("\n페이지를 직접 확인한 뒤 허용하세요. 이 종류는 매번 묻습니다.");
+        }
+        Some(ConfirmView { title, detail, sensitive, allow_session: !sensitive })
     }
 
     fn ai_request(&mut self) {
@@ -769,33 +888,45 @@ impl Browser {
                     j.cancel.store(true, Ordering::Relaxed);
                 }
             }
-            C::AiConfirm(ok) => {
+            C::AiConfirm(choice) => {
                 if let Some(call) = self.ai.confirm.take() {
-                    if !ok {
-                        self.ai.set_tool(call.item, None, ToolState::Denied);
-                        self.ai.results.push(Block::ToolResult {
-                            id: call.id,
-                            content: "사용자가 이 동작을 거절했습니다. 다시 시도하지 말고 어떻게 할지 물어보세요."
-                                .into(),
-                            is_error: true,
-                        });
-                    } else if call.name == "close_tab" {
-                        let i = call.input.get("index").and_then(Value::as_i64).unwrap_or(-1) as usize;
-                        if i < self.tabs.len() && self.tabs.len() > 1 {
-                            let _ = self.close_tab(i);
-                            self.ai_finish(call, Ok(format!("탭 {i}을 닫았습니다")));
-                        } else {
-                            self.ai_finish(call, Err("그 탭은 닫을 수 없습니다".into()));
+                    match choice {
+                        AiChoice::Deny => {
+                            self.ai.set_tool(call.item, None, ToolState::Denied);
+                            self.ai.results.push(Block::ToolResult {
+                                id: call.id,
+                                content: "사용자가 이 동작을 거절했습니다. 다시 시도하지 말고 어떻게 할지 물어보세요."
+                                    .into(),
+                                is_error: true,
+                            });
                         }
-                    } else if let Some(w) = self.active_webview() {
-                        self.ai_act(call, w);
-                    } else {
-                        self.ai_finish(call, Err("탭이 닫혔습니다".into()));
+                        AiChoice::Once => self.ai_execute(call),
+                        AiChoice::Session => {
+                            // 이 대화 동안 같은 종류는 묻지 않는다 (민감한 종류는 빼고)
+                            if let Some(d) = &call.decision {
+                                self.ai.session.extend(d.acts.iter().filter(|a| !a.sensitive()));
+                            }
+                            self.ai_execute(call);
+                        }
                     }
                 }
             }
+            C::AiSetPerm { act, policy } => {
+                if let (Some(a), Some(p)) = (Act::from_key(act), Policy::from_key(policy)) {
+                    self.ai.perms.set(a, p);
+                    // 더 엄하게 바꾸면 이 대화의 "계속 허용"도 거둔다
+                    if p != Policy::Allow {
+                        self.ai.session.remove(&a);
+                    }
+                }
+            }
+            C::AiBlockSite(h) => self.ai.perms.block_site(h),
+            C::AiUnblockSite(h) => self.ai.perms.unblock_site(h),
+            C::AiToggleMask => self.ai.perms.mask_private = !self.ai.perms.mask_private,
+            C::AiShowPermissions => self.chrome.ai.show_permissions(),
             C::AiNewChat => {
                 self.ai_abort("새 대화를 시작했습니다");
+                self.ai.session.clear();
                 self.ai.items.clear();
                 self.ai.history.clear();
                 self.ai.results.clear();
