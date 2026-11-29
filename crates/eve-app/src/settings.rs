@@ -11,6 +11,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use eve_ui::dashboard::Dashboard;
+
+use crate::site::{self, Sites};
 use eve_ui::{HistoryView, TabLayout};
 
 pub const HISTORY_MAX: usize = 300;
@@ -100,6 +102,15 @@ pub struct Settings {
     pub archive_after_h: u32,
     /// Eve 전체 메모리 예산 (MB). 0이면 RAM의 25%
     pub budget_mb: u32,
+    /// 광고·추적 차단
+    pub shield: bool,
+    /// 광고 차단을 끈 사이트 (호스트)
+    pub shield_allow: Vec<String>,
+    /// 사이트별 꾸미기
+    pub sites: Sites,
+    /// Eve가 어두우면 사이트에도 다크 테마를 요청 (`prefers-color-scheme: dark`). 기본은 끔:
+    /// Servo는 이때 색을 정하지 않은 페이지의 기본 글자색까지 밝게 바꿔 흰 바탕에서 읽기 어려워진다
+    pub site_theme_dark: bool,
 }
 
 impl Default for Settings {
@@ -115,6 +126,10 @@ impl Default for Settings {
             sleep_after_min: 30,
             archive_after_h: 24,
             budget_mb: 0,
+            shield: true,
+            shield_allow: Vec::new(),
+            sites: Sites::new(),
+            site_theme_dark: false,
         }
     }
 }
@@ -164,6 +179,12 @@ impl Settings {
                 (None, "sleep_after_min") => s.sleep_after_min = v.parse().unwrap_or(30),
                 (None, "archive_after_h") => s.archive_after_h = v.parse().unwrap_or(24),
                 (None, "budget_mb") => s.budget_mb = v.parse().unwrap_or(0),
+                (None, "shield") => s.shield = flag(v),
+                (None, "site_theme_dark") => s.site_theme_dark = flag(v),
+                (None, "shield_allow") if !v.is_empty() => s.shield_allow.push(v.to_ascii_lowercase()),
+                (None, k) if k.starts_with("site.") => {
+                    site::apply_line(&mut s.sites, k, v);
+                }
                 _ => {}
             }
         }
@@ -210,6 +231,14 @@ impl Settings {
             self.archive_after_h,
             self.budget_mb
         );
+        o += &format!("shield={}\nsite_theme_dark={}\n", b(self.shield), b(self.site_theme_dark));
+        for h in &self.shield_allow {
+            o += &format!("shield_allow={h}\n");
+        }
+        for l in site::to_lines(&self.sites) {
+            o += &l;
+            o.push('\n');
+        }
         for sp in &self.spaces {
             // 줄바꿈이 들어가면 파일 구조가 깨지므로 지운다
             let clean = |v: &str| v.replace(['\n', '\r'], " ");
@@ -302,6 +331,9 @@ mod tests {
         work.archive = vec![SavedTab { url: "https://old.test/".into(), title: "옛 탭".into(), at: 1_790_000_000 }];
         s.show_memory = false;
         s.sleep_after_min = 15;
+        s.shield = false;
+        s.shield_allow = vec!["mysite.test".into()];
+        s.sites.insert("news.test".into(), site::SiteCfg { dark: true, unlock: true, css: "a{}\nb{}".into() });
         work.active = 1;
         work.tiles = vec![0, 1];
         work.ratio = [0.625, 0.5];

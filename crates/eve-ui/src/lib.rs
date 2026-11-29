@@ -20,6 +20,7 @@ pub mod fonts;
 pub mod icons;
 pub mod memory;
 pub mod panes;
+pub mod site;
 pub mod tokens;
 pub mod wallpaper;
 
@@ -28,4 +29,5 @@ pub use backdrop::Look;
 pub use chrome::{Action, ChromeState, ControlsSide, Drawn, Frame, Lamp, Painted, TabLayout, TabView, WindowAction};
 pub use command::{Command, HistoryView};
 pub use memory::MemoryView;
+pub use site::{SaveLogin, SiteView};
 pub use tokens::Palette;

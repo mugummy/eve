@@ -12,6 +12,7 @@ mod cli;
 mod keyutils;
 mod look;
 mod settings;
+mod site;
 mod tabs;
 mod window;
 

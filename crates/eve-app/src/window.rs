@@ -18,6 +18,7 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui_glow::{CallbackFn, EguiGlow};
@@ -25,17 +26,20 @@ use euclid::{Point2D, Rect as ERect, Scale, Size2D};
 use eve_engine::servo_backend::{self, ReportSlot, servo};
 use eve_engine::{EngineOptions, resolve_input};
 use eve_lifecycle::{Guards, Lifecycle, Policy, TabState, Transition};
+use eve_shield::Shield;
 use eve_ui::dashboard::{self, DashUi, Dashboard, LocalTime};
 use eve_ui::panes::{self, PaneAction};
 use eve_ui::{
-    Action, Backdrop, ChromeState, Command, Frame, HistoryView, Lamp, Look, MemoryView, Painted, Palette, TabView,
-    WindowAction,
+    Action, Backdrop, ChromeState, Command, Frame, HistoryView, Lamp, Look, MemoryView, Painted, Palette, SaveLogin,
+    SiteView, TabView, WindowAction,
 };
+use eve_vault::Vault;
 use servo::{
     CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DeviceIntRect, DeviceIntSize, DevicePoint,
     EventLoopWaker, ImeEvent, InputEvent, JSValue, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, NavigationRequest, OffscreenRenderingContext, RenderingContext, Servo, WebView, WebViewBuilder,
-    WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+    MouseMoveEvent, NavigationRequest, OffscreenRenderingContext, RenderingContext, Servo, Theme, WebResourceLoad,
+    WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode,
+    WindowRenderingContext,
 };
 use url::Url;
 use winit::application::ApplicationHandler;
@@ -48,6 +52,7 @@ use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::keyutils::keyboard_event_from_winit;
 use crate::settings::{self, ARCHIVE_MAX, SavedTab, Settings, SpaceCfg};
+use crate::site::{self as sitejs, LoginSignal, Sites};
 use crate::tabs::{self, Probe, Tab, TabId};
 use crate::{cli, look};
 
@@ -125,6 +130,37 @@ struct Delegate {
     peek_requests: RefCell<Vec<Url>>,
     /// 마우스를 올린 링크 주소
     status: RefCell<Option<String>>,
+    /// 광고·추적 차단
+    shield: RefCell<Shield>,
+    /// 페이지마다 막은 요청 수
+    blocked: RefCell<HashMap<WebViewId, u32>>,
+    /// 사이트별 꾸미기
+    sites: RefCell<Sites>,
+    /// 로그인 폼 감시 (비밀번호 보관함을 열었을 때만)
+    watch_logins: Cell<bool>,
+    /// 페이지가 보낸 로그인 신호 (웹뷰, 그때 주소, 신호)
+    logins: RefCell<Vec<(WebViewId, String, LoginSignal)>>,
+    /// 사이트에 알릴 밝기 (Eve 테마가 어두우면 Dark)
+    theme: Cell<Theme>,
+}
+
+impl Delegate {
+    /// 요소 숨기기·사이트 꾸미기·로그인 감시 스크립트를 페이지에 넣는다
+    fn inject(&self, webview: &WebView) {
+        let Some(url) = webview.url().map(|u| u.to_string()) else { return };
+        if !url.starts_with("http") {
+            return;
+        }
+        let host = eve_shield::host_of(&url);
+        let hide = self.shield.borrow().hide_css(&url);
+        let sites = self.sites.borrow();
+        if let Some(js) = sitejs::page_script(hide.as_deref(), sites.get(&host)) {
+            webview.evaluate_javascript(js, |_| {});
+        }
+        if self.watch_logins.get() {
+            webview.evaluate_javascript(sitejs::LOGIN_WATCH_JS, |_| {});
+        }
+    }
 }
 
 impl WebViewDelegate for Delegate {
@@ -138,12 +174,63 @@ impl WebViewDelegate for Delegate {
         self.window.request_redraw();
     }
     fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
-        if status == LoadStatus::Complete
-            && let Some(url) = webview.url()
-        {
-            self.visited.borrow_mut().push((url.to_string(), webview.page_title().unwrap_or_default()));
+        match status {
+            LoadStatus::Started => {
+                self.blocked.borrow_mut().insert(webview.id(), 0);
+            }
+            LoadStatus::HeadParsed => self.inject(&webview),
+            LoadStatus::Complete => {
+                self.inject(&webview);
+                // 어느 사이트에나 쓰는 클래스·ID 숨기기 규칙: 페이지에 쓰인 것을 물어본다
+                if let Some(url) = webview.url()
+                    && url.scheme().starts_with("http")
+                    && self.shield.borrow().active_on(url.as_str())
+                {
+                    webview.evaluate_javascript(eve_shield::COLLECT_JS, |_| {});
+                }
+                if let Some(url) = webview.url() {
+                    self.visited.borrow_mut().push((url.to_string(), webview.page_title().unwrap_or_default()));
+                }
+            }
+            LoadStatus::Stopped => {}
         }
         self.window.request_redraw();
+    }
+    /// 광고·추적 요청을 받기 전에 막는다 (페이지 자체 이동은 막지 않는다)
+    fn load_web_resource(&self, webview: WebView, load: WebResourceLoad) {
+        if load.request.is_for_main_frame {
+            return;
+        }
+        let Some(page) = webview.url() else { return };
+        let dest = format!("{:?}", load.request.destination);
+        let block = self.shield.borrow().should_block(load.request.url.as_str(), page.as_str(), &dest);
+        if block {
+            *self.blocked.borrow_mut().entry(webview.id()).or_default() += 1;
+            let url = load.request.url.clone().into_url();
+            load.intercept(WebResourceResponse::new(url)).cancel();
+            self.window.request_redraw();
+        }
+    }
+    /// 페이지 콘솔 메시지: 로그인 감시 스크립트의 신호만 쓴다 (나머지는 보여 주지 않는다)
+    fn show_console_message(&self, webview: WebView, _level: servo::ConsoleLogLevel, message: String) {
+        if let Some((classes, ids)) = eve_shield::parse_collected(&message) {
+            let Some(url) = webview.url() else { return };
+            if let Some(css) = self.shield.borrow().generic_css(url.as_str(), &classes, &ids) {
+                let js = format!(
+                    "(function(){{var s=document.getElementById('eve-generic');if(!s){{s=document.createElement('style');\
+s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.textContent={};}})()",
+                    sitejs::js_string(&css)
+                );
+                webview.evaluate_javascript(js, |_| {});
+            }
+            return;
+        }
+        if let Some(sig) = sitejs::parse_login_signal(&message)
+            && let Some(url) = webview.url()
+        {
+            self.logins.borrow_mut().push((webview.id(), url.to_string(), sig));
+            self.window.request_redraw();
+        }
     }
     fn notify_history_changed(&self, _: WebView, _: Vec<Url>, _: usize) {
         self.window.request_redraw();
@@ -272,6 +359,18 @@ struct Browser {
     budget: u64,
     /// 탭을 재운 뒤 잠시 있다가 할당기에 남은 메모리를 OS에 돌려준다
     trim_at: Option<Instant>,
+    /// 필터 목록을 새로 받는 중이면 결과가 올 곳
+    shield_update: Option<Receiver<Result<usize, String>>>,
+    /// 비밀번호 보관함 (프로필 폴더가 있을 때)
+    vault: Option<Vault>,
+    /// 저장할지 묻는 로그인 (출처, 아이디, 비밀번호)
+    pending_login: Option<(String, String, String)>,
+    /// 이번 실행에서 "안 함"을 누른 (출처, 아이디)
+    login_declined: HashSet<(String, String)>,
+    /// 비밀번호 칸이 있는 페이지 (웹뷰, 그때 주소)
+    login_pages: HashMap<WebViewId, String>,
+    /// Eve가 어두우면 사이트에도 다크 테마를 요청
+    site_theme_dark: bool,
     cursor_pos: PhysicalPosition<f64>,
     modifiers: ModifiersState,
     resize_dir: Option<ResizeDirection>,
@@ -344,6 +443,12 @@ impl Browser {
             peek_id: Cell::new(None),
             peek_requests: RefCell::default(),
             status: RefCell::default(),
+            shield: RefCell::new(Shield::fallback()),
+            blocked: RefCell::default(),
+            sites: RefCell::default(),
+            watch_logins: Cell::new(false),
+            logins: RefCell::default(),
+            theme: Cell::new(Theme::Light),
         });
         let cfg = dir
             .as_deref()
@@ -355,6 +460,32 @@ impl Browser {
             .and_then(|d| settings::read(d, "history.tsv"))
             .map(|t| settings::parse_history(&t))
             .unwrap_or_default();
+        // 광고 차단: 캐시 → 받아 둔 목록 → 기본 목록. 목록이 오래됐으면 뒤에서 새로 받는다
+        let mut shield = eve_shield::load(dir.as_deref());
+        shield.enabled = cfg.shield;
+        for h in &cfg.shield_allow {
+            shield.set_allowed(h, true);
+        }
+        *delegate.shield.borrow_mut() = shield;
+        *delegate.sites.borrow_mut() = cfg.sites.clone();
+        let shield_update = dir.clone().filter(|d| eve_shield::needs_update(d)).map(|d| {
+            let (tx, rx) = channel();
+            std::thread::Builder::new()
+                .name("eve-filter-update".into())
+                .spawn(move || {
+                    let _ = tx.send(eve_shield::update(&d));
+                })
+                .ok();
+            rx
+        });
+        let vault = dir.as_deref().and_then(|d| match Vault::open(d) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                eprintln!("비밀번호 보관함을 열지 못했습니다: {e}");
+                None
+            }
+        });
+        delegate.watch_logins.set(vault.is_some());
         let mut chrome = ChromeState::default();
         chrome.layout = cfg.layout;
         chrome.sidebar_expanded = cfg.sidebar;
@@ -436,6 +567,12 @@ impl Browser {
             budget_mb: cfg.budget_mb,
             budget: budget_bytes(cfg.budget_mb),
             trim_at: None,
+            shield_update,
+            vault,
+            pending_login: None,
+            login_declined: HashSet::new(),
+            login_pages: HashMap::new(),
+            site_theme_dark: cfg.site_theme_dark,
             cursor_pos: PhysicalPosition::new(0.0, 0.0),
             modifiers: ModifiersState::empty(),
             resize_dir: None,
@@ -472,6 +609,7 @@ impl Browser {
             .delegate(self.delegate.clone())
             .build();
         webview.hide();
+        webview.notify_theme_change(self.delegate.theme.get());
         webview
     }
 
@@ -484,6 +622,7 @@ impl Browser {
             .delegate(self.delegate.clone())
             .build();
         webview.hide();
+        webview.notify_theme_change(self.delegate.theme.get());
         self.ctx_of.insert(webview.id(), ctx);
         webview
     }
@@ -625,6 +764,7 @@ impl Browser {
             Ok((pal, bd)) => {
                 self.palette = pal;
                 pal.apply(&self.egui.egui_ctx);
+                self.sync_site_theme();
                 self.backdrop = Some(bd);
                 self.look_key = key;
             }
@@ -682,6 +822,10 @@ impl Browser {
             sleep_after_min: self.sleep_after_min,
             archive_after_h: self.archive_after_h,
             budget_mb: self.budget_mb,
+            shield: self.delegate.shield.borrow().enabled,
+            shield_allow: self.delegate.shield.borrow().allowed_sites().cloned().collect(),
+            sites: self.delegate.sites.borrow().clone(),
+            site_theme_dark: self.site_theme_dark,
         }
     }
 
@@ -872,8 +1016,48 @@ impl Browser {
     }
 
     /// 몇 초마다: 보호 조건 반영, 수명 주기, 예산, 메모리 보고서
+    /// 페이지가 보낸 로그인 신호 처리
+    fn absorb_logins(&mut self) {
+        let signals: Vec<(WebViewId, String, LoginSignal)> = self.delegate.logins.borrow_mut().drain(..).collect();
+        for (id, url, sig) in signals {
+            match sig {
+                LoginSignal::HasForm => {
+                    self.login_pages.insert(id, url);
+                }
+                LoginSignal::Submitted(user, pass) => {
+                    let Some(origin) = eve_vault::origin_of(&url) else { continue };
+                    let Some(v) = &self.vault else { continue };
+                    if v.has(&origin, &user, &pass) || self.login_declined.contains(&(origin.clone(), user.clone())) {
+                        continue;
+                    }
+                    self.pending_login = Some((origin, user, pass));
+                }
+            }
+        }
+    }
+
     fn timers(&mut self) {
         let now = Instant::now();
+        if let Some(rx) = &self.shield_update
+            && let Ok(result) = rx.try_recv()
+        {
+            self.shield_update = None;
+            match result {
+                Ok(n) => {
+                    // 새 엔진으로 바꾸되 켬/끔과 허용 사이트는 그대로
+                    let mut fresh = eve_shield::load(self.dir.as_deref());
+                    let old = self.delegate.shield.borrow();
+                    fresh.enabled = old.enabled;
+                    for h in old.allowed_sites() {
+                        fresh.set_allowed(h, true);
+                    }
+                    drop(old);
+                    *self.delegate.shield.borrow_mut() = fresh;
+                    eprintln!("광고 차단 목록 {n}개를 새로 받았습니다");
+                }
+                Err(e) => eprintln!("광고 차단 목록을 받지 못했습니다 (다음 실행 때 다시): {e}"),
+            }
+        }
         // 할당기가 쥔 빈 메모리를 OS에 돌려주기 (탭을 재우고 3초 뒤)
         if self.trim_at.is_some_and(|t| now >= t) {
             self.trim_at = None;
@@ -1312,6 +1496,7 @@ impl Browser {
             }
         }
         self.timers();
+        self.absorb_logins();
         // 몇 초마다 점검할 수 있게 깨워 둔다
         self.egui.egui_ctx.request_repaint_after(TICK);
 
@@ -1389,6 +1574,12 @@ impl Browser {
         });
         let now = local_time();
         let recent: Vec<HistoryView> = self.history.iter().take(12).cloned().collect();
+        let (site, fill_users, passwords) = self.site_info(&webview, &url);
+        let save_login = self.pending_login.as_ref().map(|(origin, user, _)| SaveLogin {
+            origin: origin.clone(),
+            username: user.clone(),
+            update: self.vault.as_ref().is_some_and(|v| v.find(origin).iter().any(|e| &e.username == user)),
+        });
         let frame = Frame {
             tabs: &tabs,
             active: self.active,
@@ -1405,6 +1596,10 @@ impl Browser {
             tiled: matches!(view, View::Tiles(..)),
             memory,
             archived: &archived,
+            site,
+            save_login,
+            fill_users: &fill_users,
+            passwords: &passwords,
         };
         let (egui, palette, chrome) = (&mut self.egui, &self.palette, &mut self.chrome);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -1653,6 +1848,69 @@ impl Browser {
                 }
             }
             Command::ClearArchive => self.spaces[self.cur_space].archive.clear(),
+            Command::ToggleShield => {
+                let on = {
+                    let mut sh = self.delegate.shield.borrow_mut();
+                    sh.enabled = !sh.enabled;
+                    sh.enabled
+                };
+                eprintln!("광고 차단 {}", if on { "켬" } else { "끔" });
+                self.reload_active();
+            }
+            Command::ToggleShieldSite => {
+                let host = self.active_host();
+                if !host.is_empty() {
+                    let mut sh = self.delegate.shield.borrow_mut();
+                    let allowed = sh.allowed_sites().any(|h| *h == host);
+                    sh.set_allowed(&host, !allowed);
+                    drop(sh);
+                    self.reload_active();
+                }
+            }
+            Command::ToggleSiteDark => self.edit_site(|c| c.dark = !c.dark),
+            Command::ToggleSiteUnlock => {
+                // 끌 때는 이미 붙인 처리기를 뗄 수 없어 다시 불러온다
+                let was_on = self.delegate.sites.borrow().get(&self.active_host()).is_some_and(|c| c.unlock);
+                self.edit_site(|c| c.unlock = !c.unlock);
+                if was_on {
+                    self.reload_active();
+                }
+            }
+            Command::SetSiteCss(css) => self.edit_site(move |c| c.css = css),
+            Command::ToggleSitePanel => self.chrome.site_panel = !self.chrome.site_panel,
+            Command::ToggleSiteThemeDark => {
+                self.site_theme_dark = !self.site_theme_dark;
+                self.sync_site_theme();
+            }
+            Command::SaveLogin => {
+                if let (Some((origin, user, pass)), Some(v)) = (self.pending_login.take(), self.vault.as_mut())
+                    && let Err(e) = v.save(&origin, &user, &pass)
+                {
+                    eprintln!("비밀번호를 저장하지 못했습니다: {e}");
+                }
+            }
+            Command::DismissLogin => {
+                if let Some((origin, user, _)) = self.pending_login.take() {
+                    self.login_declined.insert((origin, user));
+                }
+            }
+            Command::FillLogin(i) => self.fill_login(i),
+            Command::ShowPasswords => {
+                self.chrome.site_panel = false;
+                self.chrome.open_palette_with("비밀번호 ");
+            }
+            Command::CopyPassword(i) => {
+                if let Some(e) = self.vault.as_ref().and_then(|v| v.entries().get(i)) {
+                    self.egui.egui_ctx.copy_text(e.password.clone());
+                }
+            }
+            Command::DeletePassword(i) => {
+                if let Some(v) = self.vault.as_mut()
+                    && let Err(e) = v.remove(i)
+                {
+                    eprintln!("비밀번호를 지우지 못했습니다: {e}");
+                }
+            }
         }
         self.window.request_redraw();
         Flow::Continue
@@ -1751,6 +2009,107 @@ impl Browser {
             self.forget(old.id());
             self.tabs[i].wv = Some(new);
         }
+    }
+}
+
+impl Browser {
+    /// 사이트에 알릴 밝기: 설정을 켰고 Eve가 어두울 때만 Dark (prefers-color-scheme)
+    fn sync_site_theme(&mut self) {
+        let theme = if self.site_theme_dark && self.palette.dark { Theme::Dark } else { Theme::Light };
+        if self.delegate.theme.replace(theme) != theme {
+            let all = self.tabs.iter().chain(self.spaces.iter().flat_map(|s| s.tabs.iter()));
+            for w in all.filter_map(|t| t.wv.as_ref()).chain(self.peek.iter()) {
+                w.notify_theme_change(theme);
+            }
+        }
+    }
+
+    fn active_host(&self) -> String {
+        self.tabs.get(self.active).map(|t| eve_shield::host_of(&t.url)).unwrap_or_default()
+    }
+
+    fn reload_active(&self) {
+        if let Some(w) = self.active_webview() {
+            w.reload();
+        }
+    }
+
+    /// 지금 사이트의 꾸미기를 바꾸고 페이지에 바로 다시 넣는다
+    fn edit_site(&mut self, f: impl FnOnce(&mut sitejs::SiteCfg)) {
+        let host = self.active_host();
+        if host.is_empty() {
+            return;
+        }
+        {
+            let mut sites = self.delegate.sites.borrow_mut();
+            let c = sites.entry(host.clone()).or_default();
+            f(c);
+            if c.is_empty() {
+                sites.remove(&host);
+            }
+        }
+        if let Some(w) = self.active_webview() {
+            // 다 지웠으면 빈 스타일로 덮어쓴다
+            let empty = sitejs::SiteCfg { css: " ".into(), ..Default::default() };
+            if self.delegate.sites.borrow().get(&host).is_none() {
+                if let Some(js) = sitejs::page_script(
+                    self.delegate
+                        .shield
+                        .borrow()
+                        .hide_css(&w.url().map(|u| u.to_string()).unwrap_or_default())
+                        .as_deref(),
+                    Some(&empty),
+                ) {
+                    w.evaluate_javascript(js, |_| {});
+                }
+            } else {
+                self.delegate.inject(&w);
+            }
+        }
+    }
+
+    /// 사이트 패널 정보, 채울 수 있는 아이디, 팔레트용 비밀번호 목록
+    fn site_info(&self, wv: &WebView, url: &str) -> (Option<SiteView>, Vec<String>, Vec<(String, String)>) {
+        let host = if url.starts_with("http") { eve_shield::host_of(url) } else { String::new() };
+        let sh = self.delegate.shield.borrow();
+        let origin = eve_vault::origin_of(url);
+        let saved: Vec<String> = match (&self.vault, &origin) {
+            (Some(v), Some(o)) => v.find(o).iter().map(|e| e.username.clone()).collect(),
+            _ => Vec::new(),
+        };
+        let cfg = self.delegate.sites.borrow().get(&host).cloned().unwrap_or_default();
+        let site = SiteView {
+            blocked: self.delegate.blocked.borrow().get(&wv.id()).copied().unwrap_or(0),
+            shield_enabled: sh.enabled,
+            shield_on_site: !sh.allowed_sites().any(|h| *h == host),
+            dark: cfg.dark,
+            unlock: cfg.unlock,
+            css: cfg.css,
+            lists: match sh.source {
+                eve_shield::Source::Lists => "EasyList · EasyPrivacy".into(),
+                eve_shield::Source::Fallback => "기본 목록 (전체 목록을 받는 중)".into(),
+            },
+            logins: saved.len(),
+            host,
+        };
+        // 비밀번호 칸이 있는 페이지이고, 주소가 그때와 같으면 채우기를 보여 준다
+        let on_login_page = self.login_pages.get(&wv.id()).is_some_and(|u| u == url);
+        let fill = if on_login_page && self.pending_login.is_none() { saved } else { Vec::new() };
+        let passwords = self
+            .vault
+            .as_ref()
+            .map(|v| v.entries().iter().map(|e| (e.origin.clone(), e.username.clone())).collect())
+            .unwrap_or_default();
+        (Some(site), fill, passwords)
+    }
+
+    /// 저장된 로그인으로 채운다. 지금 페이지의 출처와 저장한 출처가 같을 때만
+    fn fill_login(&mut self, i: usize) {
+        let (Some(w), Some(v)) = (self.active_webview(), &self.vault) else { return };
+        let Some(url) = w.url().map(|u| u.to_string()) else { return };
+        let Some(origin) = eve_vault::origin_of(&url) else { return };
+        let Some(e) = v.find(&origin).get(i).copied() else { return };
+        w.evaluate_javascript(sitejs::fill_js(&e.username, &e.password), |_| {});
     }
 }
 

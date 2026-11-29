@@ -13,6 +13,8 @@ repository = "https://github.com/mugummy/eve"
 eve-engine = { path = "crates/eve-engine" }
 eve-lifecycle = { path = "crates/eve-lifecycle" }
 eve-memory = { path = "crates/eve-memory" }
+eve-shield = { path = "crates/eve-shield" }
+eve-vault = { path = "crates/eve-vault" }
 eve-theme = { path = "crates/eve-theme" }
 eve-ui = { path = "crates/eve-ui" }
 

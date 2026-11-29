@@ -16,6 +16,7 @@ use crate::backdrop::{Backdrop, Depth, Look};
 use crate::command::{self, Command, HistoryView, PaletteState};
 use crate::icons::{self, Icon};
 use crate::memory::{self, MemoryView};
+use crate::site::{self, SaveLogin, SiteView};
 use crate::tokens::{Palette, layout, lerp, motion, radius, space};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -100,6 +101,14 @@ pub struct Frame<'a> {
     pub memory: Option<MemoryView>,
     /// 보관함 (팔레트에서 찾는다)
     pub archived: &'a [HistoryView],
+    /// 지금 페이지의 사이트 정보 (방패 버튼·사이트 패널)
+    pub site: Option<SiteView>,
+    /// 로그인 저장 제안
+    pub save_login: Option<SaveLogin>,
+    /// 이 페이지에 채울 수 있는 저장된 아이디
+    pub fill_users: &'a [String],
+    /// 비밀번호 보관함 (출처, 아이디) — 팔레트용. 비밀번호 자체는 넘기지 않는다
+    pub passwords: &'a [(String, String)],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +175,11 @@ pub struct ChromeState {
     /// 메모리 창이 열려 있는가
     pub memory_panel: bool,
     mem_anchor: Rect,
+    /// 사이트 패널이 열려 있는가
+    pub site_panel: bool,
+    pub(crate) site_anchor: Rect,
+    /// 사용자 CSS 고치는 중인 글
+    pub(crate) css_draft: Option<String>,
     focus_reveal: bool,
     edge_since: Option<f64>,
 }
@@ -183,6 +197,9 @@ impl Default for ChromeState {
             dock: None,
             memory_panel: false,
             mem_anchor: Rect::NOTHING,
+            site_panel: false,
+            site_anchor: Rect::NOTHING,
+            css_draft: None,
             focus_reveal: false,
             edge_since: None,
         }
@@ -301,6 +318,28 @@ pub fn draw(
             None => st.memory_panel = false,
         }
     }
+    if st.site_panel {
+        match &f.site {
+            Some(s) => match site::panel(ui, lk, st, s, &mut out) {
+                Some(card) => {
+                    covers.push(card);
+                    let clicked_out = ui.input(|i| i.pointer.primary_clicked())
+                        && ui
+                            .input(|i| i.pointer.interact_pos())
+                            .is_some_and(|p| !card.contains(p) && !st.site_anchor.contains(p));
+                    if clicked_out {
+                        st.site_panel = false;
+                        st.css_draft = None;
+                    }
+                }
+                None => {
+                    st.site_panel = false;
+                    st.css_draft = None;
+                }
+            },
+            None => st.site_panel = false,
+        }
+    }
     if st.palette.open {
         command::draw(ui, lk, st, f, &mut out);
         covers.push(screen);
@@ -349,6 +388,16 @@ fn after_paint(
             g,
             lk.text_dim,
         );
+    }
+    // 로그인 저장 제안 / 채우기 (페이지 오른쪽 위)
+    if let Some(page) = painted.pages.first().copied()
+        && !st.palette.open
+    {
+        if let Some(sl) = &f.save_login {
+            covers.push(site::save_login_card(ui, lk, page, sl, out));
+        } else if !f.fill_users.is_empty() {
+            covers.extend(site::fill_chips(ui, lk, page, f.fill_users, out));
+        }
     }
     st.dock = painted.dock;
     if let Some(text) = painted.open_palette {
@@ -597,6 +646,16 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     if icon_button(ui, pal, row(y), Icon::Back, f.can_go_back, "뒤로") {
         out.push(Action::Back);
     }
+    if let Some(s) = &f.site
+        && !s.host.is_empty()
+    {
+        y += 32.0 + space::XS;
+        let b = Rect::from_center_size(pos2(x, y + 16.0), vec2(40.0, 32.0));
+        if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+            st.site_anchor = b;
+            st.site_panel = !st.site_panel;
+        }
+    }
     y += 32.0 + space::L;
 
     // 탭 타일 (40×40). 선택 강조는 이전 탭에서 미끄러져 온다
@@ -787,7 +846,7 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     } else {
         short_url(f.url)
     };
-    let text_rect = Rect::from_min_max(addr.min + vec2(32.0, 0.0), addr.max - vec2(8.0, 0.0));
+    let text_rect = Rect::from_min_max(addr.min + vec2(32.0, 0.0), addr.max - vec2(44.0, 0.0));
     p.with_clip_rect(text_rect).text(
         pos2(text_rect.min.x, addr.center().y),
         Align2::LEFT_CENTER,
@@ -797,6 +856,15 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     );
     if resp.on_hover_text("주소 입력 (Ctrl+L) · 검색·명령 (Ctrl+K)").clicked() {
         st.open_address(f.url);
+    }
+    if let Some(s) = &f.site
+        && !s.host.is_empty()
+    {
+        let b = Rect::from_min_size(pos2(addr.max.x - 40.0, addr.min.y + 2.0), vec2(38.0, 28.0));
+        if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+            st.site_anchor = b;
+            st.site_panel = !st.site_panel;
+        }
     }
     y += 32.0 + space::S;
     space_tabs(ui, pal, st, f, Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), 28.0)), out);
@@ -994,6 +1062,16 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
     right -= 32.0;
     if icon_button(ui, pal, btn(right), Icon::Search, true, "검색·명령 (Ctrl+K)") {
         st.open_palette();
+    }
+    if let Some(s) = &f.site
+        && !s.host.is_empty()
+    {
+        right -= 40.0;
+        let b = Rect::from_min_size(pos2(right, inner.center().y - 16.0), vec2(40.0, 32.0));
+        if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+            st.site_anchor = b;
+            st.site_panel = !st.site_panel;
+        }
     }
     right -= 32.0;
     if focus_button(ui, pal, st, btn(right)) {

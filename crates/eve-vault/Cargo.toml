@@ -1,0 +1,18 @@
+[package]
+name = "eve-vault"
+description = "Eve 비밀번호 보관함: OS가 보호하는 키(Windows DPAPI·macOS 키체인)와 AES-256-GCM 암호화"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# rustls가 이미 쓰는 암호 라이브러리 (새로 빌드할 것이 없다)
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm", "alloc"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

@@ -49,6 +49,26 @@ pub enum Command {
     /// 보관함의 탭을 다시 연다
     RestoreArchived(usize),
     ClearArchive,
+    /// 광고 차단 전체 켬/끔
+    ToggleShield,
+    /// 지금 사이트에서 광고 차단 켬/끔
+    ToggleShieldSite,
+    ToggleSiteDark,
+    ToggleSiteUnlock,
+    SetSiteCss(String),
+    ToggleSitePanel,
+    /// 제안한 로그인을 저장 / 안 함
+    SaveLogin,
+    DismissLogin,
+    /// 저장된 로그인 중 i번째로 채우기 (지금 사이트 기준)
+    FillLogin(usize),
+    /// 팔레트에 비밀번호 목록
+    ShowPasswords,
+    /// 보관함 전체 i번째 비밀번호를 클립보드로 / 지우기
+    CopyPassword(usize),
+    DeletePassword(usize),
+    /// Eve가 어두울 때 사이트에도 다크 테마를 요청할지
+    ToggleSiteThemeDark,
 }
 
 /// 팔레트에 보일 기록 한 줄
@@ -218,6 +238,51 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
                     Run::Act(Action::Command(Command::TileWith(i))),
                 );
             }
+        }
+        return items;
+    }
+    let delete = q.strip_prefix("비밀번호 지우기").or_else(|| q.strip_prefix("password delete"));
+    if let Some(rest) = delete.or_else(|| q.strip_prefix("비밀번호")).or_else(|| q.strip_prefix("password")) {
+        let rest = rest.trim();
+        for (i, (origin, user)) in f.passwords.iter().enumerate() {
+            let host = origin.split("://").nth(1).unwrap_or(origin);
+            if rest.is_empty() || score(rest, host).or_else(|| score(rest, user)).is_some() {
+                let (hint, cmd) = if delete.is_some() {
+                    ("지우기", Command::DeletePassword(i))
+                } else {
+                    ("Enter: 비밀번호 복사", Command::CopyPassword(i))
+                };
+                push(
+                    &mut items,
+                    "",
+                    user.clone(),
+                    host.to_string(),
+                    hint.into(),
+                    Some(Icon::Key),
+                    Run::Act(Action::Command(cmd)),
+                );
+            }
+        }
+        if items.is_empty() {
+            push(
+                &mut items,
+                "",
+                "저장된 비밀번호가 없습니다".into(),
+                "로그인하면 저장할지 물어봅니다".into(),
+                String::new(),
+                Some(Icon::Key),
+                Run::Act(Action::AddressClosed),
+            );
+        } else if delete.is_none() && rest.is_empty() {
+            push(
+                &mut items,
+                "",
+                "비밀번호 지우기…".into(),
+                String::new(),
+                String::new(),
+                Some(Icon::Close),
+                Run::Prefill("비밀번호 지우기 "),
+            );
         }
         return items;
     }
@@ -424,7 +489,50 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             cmd(Command::ToggleMemory),
         ),
         c("보관함 보기", "archive 보관함 오래된 탭", "", Icon::Spaces, Run::Prefill("보관함 ")),
+        c(
+            if f.site.as_ref().is_some_and(|s| s.shield_enabled) {
+                "광고 차단 끄기"
+            } else {
+                "광고 차단 켜기"
+            },
+            "adblock shield 광고 추적",
+            "",
+            Icon::Shield,
+            cmd(Command::ToggleShield),
+        ),
+        c(
+            "사이트 설정 (광고 차단·다크 모드·복사 막기)",
+            "site settings dark 다크 사이트",
+            "",
+            Icon::Shield,
+            cmd(Command::ToggleSitePanel),
+        ),
+        c("비밀번호 보기", "password 비밀번호 로그인", "", Icon::Key, Run::Prefill("비밀번호 ")),
+        c(
+            "사이트에도 다크 테마 요청 (켜기/끄기)",
+            "prefers color scheme dark 다크 테마 사이트",
+            "",
+            Icon::Theme,
+            cmd(Command::ToggleSiteThemeDark),
+        ),
     ];
+    if f.site.as_ref().is_some_and(|s| !s.host.is_empty()) {
+        let s = f.site.as_ref().expect("위에서 확인");
+        cmds.push(c(
+            if s.dark { "이 사이트 다크 모드 끄기" } else { "이 사이트 다크 모드로 보기" },
+            "dark mode 다크 어둡게",
+            "",
+            Icon::Theme,
+            cmd(Command::ToggleSiteDark),
+        ));
+        cmds.push(c(
+            if s.unlock { "복사·선택 막기 다시 두기" } else { "복사·선택 막기 풀기" },
+            "unlock copy right click 우클릭 복사",
+            "",
+            Icon::Shield,
+            cmd(Command::ToggleSiteUnlock),
+        ));
+    }
     if f.tiled {
         cmds.push(c("타일 해제", "untile split 분할", "", Icon::Split, cmd(Command::Untile)));
     }
@@ -709,6 +817,10 @@ mod tests {
             tiled: false,
             memory: None,
             archived: &[],
+            site: None,
+            save_login: None,
+            fill_users: &[],
+            passwords: &[],
         }
     }
 

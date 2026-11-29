@@ -1,0 +1,261 @@
+//! 사이트별 꾸미기 (`docs/plan.md` 5장): 다크 모드로 보기, 복사·선택 막기 풀기, 사용자 CSS,
+//! 그리고 광고 차단의 요소 숨기기를 하나의 스크립트로 묶어 페이지에 넣는다.
+//!
+//! - 페이지 머리를 읽었을 때와 다 불러왔을 때 두 번 넣는다 (나중에 생기는 요소·처리기도 잡도록).
+//!   같은 `<style id="eve-site">`를 고쳐 쓰므로 여러 번 넣어도 겹치지 않는다
+//! - 사이트가 스스로 다크 테마를 갖고 있으면 그걸 쓰게, Eve가 어두우면 `prefers-color-scheme: dark`를 알린다
+//!   (앱이 `WebView::notify_theme_change`로 한다). 그래도 밝은 사이트만 "다크 모드로 보기"를 켠다
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SiteCfg {
+    /// 색을 뒤집어 어둡게 본다 (사진·영상은 원래 색)
+    pub dark: bool,
+    /// 복사·선택·오른쪽 클릭을 막는 처리를 무력화
+    pub unlock: bool,
+    /// 사용자 CSS
+    pub css: String,
+}
+
+impl SiteCfg {
+    pub fn is_empty(&self) -> bool {
+        !self.dark && !self.unlock && self.css.trim().is_empty()
+    }
+}
+
+/// 호스트 → 설정
+pub type Sites = BTreeMap<String, SiteCfg>;
+
+/// 색 뒤집기 다크 모드. 루트(html)의 배경은 화면 전체로 옮겨 그려져 필터가 안 먹으므로,
+/// 루트는 어두운 단색으로 두고 본문(body)을 뒤집는다. 사진·영상·그림은 한 번 더 뒤집어 원래 색으로
+pub const DARK_CSS: &str = "html{background:#16181c!important}\
+body{filter:invert(1) hue-rotate(180deg)!important;background-color:#fff!important;min-height:100vh}\
+img,video,picture,canvas,iframe,embed,object,svg image,[style*=\"background-image\"]\
+{filter:invert(1) hue-rotate(180deg)!important}";
+
+pub const UNLOCK_CSS: &str = "*{user-select:text!important;-webkit-user-select:text!important}";
+
+/// 페이지가 막아 둔 처리기보다 먼저(캡처 단계, window) 사건을 가로채 페이지 처리기가 실행되지 않게 한다
+const UNLOCK_JS: &str = "if(!window.__eveUnlock){window.__eveUnlock=1;\
+['contextmenu','selectstart','copy','cut','paste','dragstart','beforecopy'].forEach(function(t){\
+window.addEventListener(t,function(e){e.stopImmediatePropagation();},true);});}\
+['oncontextmenu','onselectstart','oncopy','oncut','onpaste','ondragstart'].forEach(function(p){\
+try{document[p]=null;if(document.body){document.body[p]=null;}}catch(e){}});";
+
+/// JS 문자열 글자로 (따옴표·역슬래시·줄바꿈·`</` 이스케이프)
+pub fn js_string(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\u{2028}' => o.push_str("\\u2028"),
+            '\u{2029}' => o.push_str("\\u2029"),
+            '<' => o.push_str("\\u003c"),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// 페이지에 넣을 스크립트. 넣을 것이 없으면 None
+pub fn page_script(hide_css: Option<&str>, cfg: Option<&SiteCfg>) -> Option<String> {
+    let mut css = String::new();
+    if let Some(h) = hide_css {
+        css.push_str(h);
+        css.push('\n');
+    }
+    let mut js_extra = "";
+    if let Some(c) = cfg {
+        if c.dark {
+            css.push_str(DARK_CSS);
+            css.push('\n');
+        }
+        if c.unlock {
+            css.push_str(UNLOCK_CSS);
+            css.push('\n');
+            js_extra = UNLOCK_JS;
+        }
+        if !c.css.trim().is_empty() {
+            css.push_str(&c.css);
+            css.push('\n');
+        }
+    }
+    if css.is_empty() && js_extra.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "(function(){{try{{var s=document.getElementById('eve-site');\
+if(!s){{s=document.createElement('style');s.id='eve-site';(document.head||document.documentElement).appendChild(s);}}\
+s.textContent={};{js_extra}}}catch(e){{}}}})()",
+        js_string(&css)
+    ))
+}
+
+/// 설정 파일 형식: `site.dark=호스트`, `site.unlock=호스트`, `site.css=호스트<탭>CSS(줄바꿈은 \n)`
+pub fn to_lines(sites: &Sites) -> Vec<String> {
+    let mut v = Vec::new();
+    for (host, c) in sites {
+        if c.dark {
+            v.push(format!("site.dark={host}"));
+        }
+        if c.unlock {
+            v.push(format!("site.unlock={host}"));
+        }
+        if !c.css.trim().is_empty() {
+            v.push(format!("site.css={host}\t{}", c.css.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "")));
+        }
+    }
+    v
+}
+
+pub fn apply_line(sites: &mut Sites, key: &str, value: &str) -> bool {
+    match key {
+        "site.dark" | "site.unlock" => {
+            let host = value.trim().to_ascii_lowercase();
+            if host.is_empty() {
+                return true;
+            }
+            let c = sites.entry(host).or_default();
+            if key == "site.dark" { c.dark = true } else { c.unlock = true }
+        }
+        "site.css" => {
+            let (host, css) = value.split_once('\t').unwrap_or((value, ""));
+            let host = host.trim().to_ascii_lowercase();
+            if !host.is_empty() {
+                let mut out = String::new();
+                let mut it = css.chars();
+                while let Some(c) = it.next() {
+                    if c == '\\' {
+                        match it.next() {
+                            Some('n') => out.push('\n'),
+                            Some(o) => out.push(o),
+                            None => {}
+                        }
+                    } else {
+                        out.push(c);
+                    }
+                }
+                sites.entry(host).or_default().css = out;
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// 로그인 폼 감시: 비밀번호 칸이 있으면 알리고, 폼을 보내면 아이디·비밀번호를 콘솔 신호로 알린다.
+/// 앱은 신호를 받은 웹뷰의 주소로 출처를 정한다 (페이지가 다른 출처를 사칭할 수 없다)
+pub const LOGIN_WATCH_JS: &str = "(function(){if(window.__eveLogin)return;window.__eveLogin=1;\
+var U='input[autocomplete=username],input[type=email],input[name*=user],input[name*=login],input[name*=email],input[id*=user],input[id*=email],input[type=text]';\
+function scan(){if(document.querySelector('input[type=password]'))console.log('__eve_has_login__');}\
+function grab(f){var pw=f.querySelector('input[type=password]');if(!pw||!pw.value)return;var u=f.querySelector(U);\
+console.log('__eve_login__:'+encodeURIComponent(u?u.value:'')+'|'+encodeURIComponent(pw.value));}\
+window.addEventListener('submit',function(e){if(e.target&&e.target.querySelector)grab(e.target);},true);\
+window.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('button,input[type=submit]');\
+if(b&&b.form)grab(b.form);},true);\
+window.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target&&e.target.form)grab(e.target.form);},true);\
+if(document.readyState!=='loading')scan();else document.addEventListener('DOMContentLoaded',scan);setTimeout(scan,1500);})()";
+
+/// 저장된 아이디·비밀번호를 비밀번호 칸이 있는 폼에 넣는다
+pub fn fill_js(username: &str, password: &str) -> String {
+    format!(
+        "(function(u,p){{var pw=document.querySelector('input[type=password]');if(!pw)return;var f=pw.form||document;\
+var x=f.querySelector('input[autocomplete=username],input[type=email],input[name*=user],input[name*=login],input[name*=email],input[id*=user],input[id*=email],input[type=text]');\
+function s(el,v){{el.focus();el.value=v;el.dispatchEvent(new Event('input',{{bubbles:true}}));el.dispatchEvent(new Event('change',{{bubbles:true}}));}}\
+if(x&&u)s(x,u);s(pw,p);}})({},{})",
+        js_string(username),
+        js_string(password)
+    )
+}
+
+/// 페이지가 보낸 로그인 신호
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoginSignal {
+    /// 비밀번호 칸이 있다
+    HasForm,
+    /// 폼을 보냈다 (아이디, 비밀번호)
+    Submitted(String, String),
+}
+
+pub fn parse_login_signal(msg: &str) -> Option<LoginSignal> {
+    let msg = msg.trim();
+    if msg == "__eve_has_login__" {
+        return Some(LoginSignal::HasForm);
+    }
+    let rest = msg.strip_prefix("__eve_login__:")?;
+    let (u, p) = rest.split_once('|')?;
+    let (u, p) = (percent_decode(u)?, percent_decode(p)?);
+    (!p.is_empty()).then_some(LoginSignal::Submitted(u, p))
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_signals() {
+        assert_eq!(parse_login_signal("__eve_has_login__"), Some(LoginSignal::HasForm));
+        assert_eq!(
+            parse_login_signal("__eve_login__:me%40a.test|p%7Cw%20%ED%95%9C"),
+            Some(LoginSignal::Submitted("me@a.test".into(), "p|w 한".into()))
+        );
+        assert_eq!(parse_login_signal("__eve_login__:me|"), None, "빈 비밀번호는 무시");
+        assert_eq!(parse_login_signal("hello"), None);
+        assert_eq!(parse_login_signal("__eve_login__:%zz|x"), None);
+        let js = fill_js("a\"b", "</script>");
+        assert!(js.contains("\\u003c/script>") && js.contains("a\\\"b"));
+    }
+
+    #[test]
+    fn js_strings_are_safe() {
+        assert_eq!(js_string("a\"b\\c\n</style>"), "\"a\\\"b\\\\c\\n\\u003c/style>\"");
+    }
+
+    #[test]
+    fn scripts() {
+        assert_eq!(page_script(None, None), None);
+        assert_eq!(page_script(None, Some(&SiteCfg::default())), None);
+        let s = page_script(Some(".ad{display:none!important}"), None).unwrap();
+        assert!(s.contains("eve-site") && s.contains(".ad{display:none") && !s.contains("__eveUnlock"));
+        let cfg = SiteCfg { dark: true, unlock: true, css: "body{font-size:20px}".into() };
+        let s = page_script(None, Some(&cfg)).unwrap();
+        assert!(s.contains("hue-rotate") && s.contains("__eveUnlock") && s.contains("font-size:20px"));
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let mut sites = Sites::new();
+        sites.insert("news.test".into(), SiteCfg { dark: true, unlock: false, css: "a{color:red}\nb\\c".into() });
+        sites.insert("shop.test".into(), SiteCfg { dark: false, unlock: true, css: String::new() });
+        let mut back = Sites::new();
+        for l in to_lines(&sites) {
+            let (k, v) = l.split_once('=').unwrap();
+            assert!(apply_line(&mut back, k, v));
+        }
+        assert_eq!(back, sites);
+        assert!(!apply_line(&mut back, "tab", "x"));
+    }
+}

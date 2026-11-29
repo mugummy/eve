@@ -25,6 +25,10 @@ pub enum Icon {
     Edit,
     /// 타일: 나뉜 사각형
     Split,
+    /// 광고 차단: 방패
+    Shield,
+    /// 비밀번호: 열쇠
+    Key,
 }
 
 /// 24×24 좌표를 `rect` 안으로 옮긴다.
@@ -138,6 +142,29 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 egui::StrokeKind::Middle,
             );
             poly(p, rect, &[(12.0, 5.0), (12.0, 19.0)], stroke);
+        }
+        Icon::Shield => {
+            poly(
+                p,
+                rect,
+                &[
+                    (12.0, 3.5),
+                    (19.0, 6.0),
+                    (19.0, 11.5),
+                    (17.5, 15.5),
+                    (12.0, 20.5),
+                    (6.5, 15.5),
+                    (5.0, 11.5),
+                    (5.0, 6.0),
+                    (12.0, 3.5),
+                ],
+                stroke,
+            );
+        }
+        Icon::Key => {
+            p.circle_stroke(map(rect, 8.0, 15.5), 4.0 * s, stroke);
+            poly(p, rect, &[(11.0, 12.5), (19.5, 4.0)], stroke);
+            poly(p, rect, &[(16.5, 7.0), (19.0, 9.5)], stroke);
         }
     }
 }

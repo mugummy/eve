@@ -1,0 +1,25 @@
+[package]
+name = "eve-shield"
+description = "Eve 광고·추적 차단: 필터 목록(EasyList 등)으로 요청 차단과 요소 숨기기"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+
+# 필터 목록 받기: Servo(net)와 같은 설정 → 새로 컴파일할 것이 거의 없다
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "tokio"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "webpki-tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt", "time", "net"] }
+rustls = { workspace = true }
+rustls-native-certs = "0.8"
+webpki-roots = "1"
+tower-service = "0.3"
+
+[dev-dependencies]
+eve-memory = { workspace = true }
