@@ -1,7 +1,8 @@
 import os, subprocess, time, re, sys, shutil, tempfile, statistics
-EVE='/home/user/eve/target/release/eve'
-CHROME='/opt/pw-browsers/chromium-1243/chrome-linux64/chrome'
-PAGES=[('hello (로컬)','file:///home/user/eve/tests/pages/hello.html'),('example.com','https://example.com'),('위키백과 문서','https://ko.wikipedia.org/wiki/Rust')]
+ROOT=os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+EVE=os.path.join(ROOT, 'target', 'release', 'eve')
+CHROME=os.environ.get('CHROME', 'chromium')
+PAGES=[('hello (로컬)','file://'+os.path.join(ROOT, 'tests', 'pages', 'hello.html')),('example.com','https://example.com'),('위키백과 문서','https://ko.wikipedia.org/wiki/Rust')]
 env=dict(os.environ, XDG_RUNTIME_DIR='/tmp')
 def priv(pid):
     try:
