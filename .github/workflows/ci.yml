@@ -9,8 +9,14 @@ on:
   workflow_dispatch:
 
 # 기본은 읽기만. 릴리스 작업만 따로 쓰기 권한을 받는다
+# 외부 액션은 태그가 바뀌어도 그대로이도록 커밋 해시로 고정한다 (Dependabot이 올려 준다)
 permissions:
   contents: read
+
+# 같은 브랜치에 새로 올리면 이전 실행은 멈춘다 (태그 릴리스는 멈추지 않는다)
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -26,11 +32,14 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: logic
       - name: 형식 검사
@@ -55,6 +64,22 @@ jobs:
             echo "::error title=${{ runner.os }}::${line}"
           done
 
+  # 알려진 취약점이 있는 크레이트 검사 (예외는 .cargo/audit.toml, 이유와 함께)
+  audit:
+    name: 의존성 취약점 검사
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cargo audit
+
   # Servo를 포함한 전체 빌드. 처음에는 30분 이상 걸리고, 캐시가 생기면 빨라진다
   build:
     name: 전체 빌드 (${{ matrix.os }})
@@ -66,9 +91,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: full
       - name: Linux 시스템 패키지
@@ -118,13 +147,13 @@ jobs:
           sh packaging/linux/make-tar.sh "$V"
           ls -la dist
       - name: 설치 파일 올리기
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: eve-package-${{ runner.os }}
           path: dist/*
           if-no-files-found: error
       - name: 결과물 올리기
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: eve-${{ runner.os }}
           path: |
@@ -137,14 +166,19 @@ jobs:
   # 태그(v*)를 붙였을 때만: 세 OS의 설치 파일을 모아 SHA256SUMS와 서명을 만들고 GitHub 릴리스로 올린다
   release:
     name: 릴리스
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    # 태그를 올렸을 때만 (수동 실행·PR에서는 절대 돌지 않는다)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [build, audit]
     runs-on: ubuntu-latest
+    # 서명 키는 이 환경(release)의 비밀값으로 둔다. Settings → Environments에서 승인자·태그 제한을 걸 수 있다
+    environment: release
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: eve-package-*
           path: dist
@@ -161,6 +195,7 @@ jobs:
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
           if [ -n "$EVE_UPDATE_KEY" ]; then
+            umask 077
             printf '%s\n' "$EVE_UPDATE_KEY" > "$RUNNER_TEMP/key.pem"
             openssl pkeyutl -sign -inkey "$RUNNER_TEMP/key.pem" -rawin -in SHA256SUMS -out "$RUNNER_TEMP/sig.bin"
             od -An -tx1 "$RUNNER_TEMP/sig.bin" | tr -d ' \n' > SHA256SUMS.sig
