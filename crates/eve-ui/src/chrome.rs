@@ -254,13 +254,16 @@ pub fn draw(
     let mut out = Vec::new();
     let mut covers = Vec::new();
     let screen = ui.max_rect();
-    // 창(사이드바·탭·패널)은 기본이 단색. 배경 그림은 새 탭 대시보드 안에서만 (`page_lk`)
-    let chrome_bd = if f.window_wallpaper { f.backdrop } else { None };
-    let lk = Look { pal, backdrop: chrome_bd, glass: st.glass, screen };
+    // 창 틀(사이드바·탭 줄·테두리): 기본은 젖빛 유리 — 흐린 배경 그림에 테마 색을 덮어 선명한 그림은 안 보인다.
+    // 선명한 그림은 새 탭 대시보드 안에서만 (`window_wallpaper`를 켜면 창 전체에). 유리 효과를 끄면 단색
+    let frost = if st.glass && !f.window_wallpaper && f.backdrop.is_some() { crate::backdrop::FROST } else { 0.0 };
+    let chrome_bd = if st.glass { f.backdrop } else { None };
+    let lk = Look { pal, backdrop: chrome_bd, glass: st.glass, screen, frost };
     let lk = &lk;
-    let page_lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen };
+    let page_lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen, frost };
     let page_lk = &page_lk;
     match chrome_bd {
+        Some(bd) if frost > 0.0 => bd.paint_frosted(ui.painter(), screen, pal.bg, frost),
         Some(bd) => bd.paint_background(ui.painter(), screen),
         None => {
             ui.painter().rect_filled(screen, 0.0_f32, pal.bg);
@@ -399,6 +402,9 @@ fn after_paint(
     if round {
         for page in &painted.pages {
             match lk.backdrop {
+                Some(bd) if lk.frost > 0.0 => {
+                    bd.round_corners_frosted(ui.painter(), screen, *page, layout::PAGE_RADIUS, lk.bg, lk.frost)
+                }
                 Some(bd) => bd.round_corners(ui.painter(), screen, *page, layout::PAGE_RADIUS),
                 None => {
                     let mut mesh = egui::Mesh::default();
@@ -1154,12 +1160,19 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
         right = r.min.x - space::S;
     }
 
-    // 탭: 폭 120~200px, 남는 자리에 맞춰 줄어든다
-    let n = f.tabs.len().max(1) as f32;
+    // 탭: 폭 96~200px, 남는 자리에 맞춰 줄어든다 (탭 사이 간격 4px까지 계산).
+    // 그래도 다 안 들어가면 지금 탭이 늘 보이도록 보이는 범위를 옮긴다
+    let gap = 4.0;
+    let n = f.tabs.len().max(1);
     let avail = (right - x - 36.0).max(60.0);
-    let tw = (avail / n).clamp(120.0, 200.0).min(avail);
-    let hl_x =
-        ui.ctx().animate_value_with_time(Id::new("eve-top-hl"), x + f.active as f32 * (tw + 4.0), motion::MEDIUM);
+    let tw = ((avail - gap * (n as f32 - 1.0)) / n as f32).clamp(96.0, 200.0).min(avail);
+    let fit = (((avail + gap) / (tw + gap)).floor() as usize).max(1);
+    let first = if f.active >= fit { f.active + 1 - fit } else { 0 };
+    let hl_x = ui.ctx().animate_value_with_time(
+        Id::new("eve-top-hl"),
+        x + (f.active.saturating_sub(first)) as f32 * (tw + gap),
+        motion::MEDIUM,
+    );
     let h = 32.0;
     let ty = inner.center().y - h / 2.0;
     if !f.tabs.is_empty() {
@@ -1167,15 +1180,12 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
         ui.painter().rect_filled(hl, radius::CONTROL, pal.selected);
         ui.painter().rect_stroke(hl, radius::CONTROL, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     }
-    for (i, t) in f.tabs.iter().enumerate() {
+    for (i, t) in f.tabs.iter().enumerate().skip(first).take(fit) {
         let r = Rect::from_min_size(pos2(x, ty), vec2(tw, h));
-        if r.max.x > right - 36.0 {
-            break;
-        }
         if tab_row(ui, pal, r, i, t, i == f.active, out) {
             out.push(Action::Activate(i));
         }
-        x += tw + 4.0;
+        x += tw + gap;
     }
     if icon_button(ui, pal, btn(x), Icon::Plus, true, "새 탭 (Ctrl+T)") {
         out.push(Action::NewTab);

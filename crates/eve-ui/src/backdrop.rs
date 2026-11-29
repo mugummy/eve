@@ -95,12 +95,40 @@ impl Backdrop {
     }
 }
 
+impl Backdrop {
+    /// 젖빛 유리 바탕: 흐린 배경 그림 위에 테마 색을 `tint`만큼 덮는다 (선명한 그림은 보이지 않는다)
+    pub fn paint_frosted(&self, p: &Painter, screen: Rect, color: Color32, tint: f32) {
+        let uv = self.uv(screen, screen);
+        p.add(RectShape::filled(screen, CornerRadius::ZERO, Color32::WHITE).with_texture(self.blur.id(), uv));
+        p.rect_filled(screen, 0.0_f32, with_alpha(color, tint));
+    }
+
+    /// 젖빛 바탕 위의 둥근 모서리 (모서리 밖을 바탕과 똑같이 칠한다)
+    pub fn round_corners_frosted(&self, p: &Painter, screen: Rect, r: Rect, radius: f32, color: Color32, tint: f32) {
+        let mut mesh = Mesh::with_texture(self.blur.id());
+        corner_mesh(&mut mesh, r, radius, |pt| self.uv(screen, Rect::from_min_max(pt, pt)).min);
+        p.add(mesh);
+        let mut over = Mesh::default();
+        corner_mesh_solid(&mut over, r, radius, with_alpha(color, tint));
+        p.add(over);
+    }
+}
+
+fn with_alpha(c: Color32, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// 창 틀(사이드바·탭 줄·테두리)의 젖빛 정도: 흐린 그림 위에 테마 색을 이만큼 덮는다
+pub const FROST: f32 = 0.70;
+
 /// 유리를 그릴 때 함께 넘기는 것: 색, 배경, 유리 켬/끔
 pub struct Look<'a> {
     pub pal: &'a Palette,
     pub backdrop: Option<&'a Backdrop>,
     pub glass: bool,
     pub screen: Rect,
+    /// 0보다 크면 창 바탕이 젖빛 유리 (흐린 그림 + 테마 색 덮개). 모서리도 같게 칠한다
+    pub frost: f32,
 }
 
 impl Deref for Look<'_> {
@@ -141,6 +169,10 @@ impl Look<'_> {
                 }
                 let bg = self.pal.bg;
                 p.rect_filled(r, cr, Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), (a * 255.0) as u8));
+                // 젖빛 창 틀 위의 카드는 살짝 밝게: 틀보다 한 겹 앞에 놓인 유리판처럼
+                if self.frost > 0.0 {
+                    p.rect_filled(r, cr, if dark { white(0.045) } else { white(0.25) });
+                }
             }
             _ => {
                 let face = if depth == Depth::Float { self.pal.float } else { self.pal.surface };

@@ -1305,6 +1305,7 @@ mod tests {
             backdrop: None,
             glass: false,
             screen: Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0)),
+            frost: 0.0,
         };
         let job = md_job("# 제목\n- **굵게** 와 `코드`\n```\nlet x = 1;\n```\n끝", &lk, 300.0);
         assert_eq!(job.text, "제목\n• 굵게 와 코드\n\nlet x = 1;\n\n끝");
