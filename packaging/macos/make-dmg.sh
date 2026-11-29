@@ -14,4 +14,7 @@ sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/macos/Info.plist" > "$APP/Contents
 codesign --force --deep --sign - "$APP"
 ln -s /Applications "$WORK/Applications"
 cp "$ROOT/LICENSE" "$WORK/LICENSE.txt"
-hdiutil create -volname "Eve $VERSION" -srcfolder "$WORK" -ov -format UDZO "$ROOT/dist/Eve-$VERSION-macos-arm64.dmg"
+# hdiutil이 크기를 작게 잡아 "No space left on device"로 실패하는 일이 있어 크기를 넉넉히 정해 준다
+SIZE_MB=$(( $(du -sm "$WORK" | cut -f1) * 12 / 10 + 50 ))
+hdiutil create -volname "Eve $VERSION" -srcfolder "$WORK" -fs HFS+ -size "${SIZE_MB}m" -ov -format UDZO \
+  "$ROOT/dist/Eve-$VERSION-macos-arm64.dmg"
