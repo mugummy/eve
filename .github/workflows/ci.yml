@@ -8,6 +8,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 기본은 읽기만. 릴리스 작업만 따로 쓰기 권한을 받는다
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
