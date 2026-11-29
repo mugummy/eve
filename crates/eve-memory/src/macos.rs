@@ -33,3 +33,24 @@ pub fn children(pid: Pid) -> io::Result<Vec<Pid>> {
         Ok(buf.into_iter().filter(|&p| p > 0).map(|p| p as Pid).collect())
     }
 }
+
+pub fn system_total() -> Option<u64> {
+    let mut v: u64 = 0;
+    let mut len = mem::size_of::<u64>();
+    let name = c"hw.memsize";
+    // SAFETY: 이름은 NUL로 끝나고, 결과 버퍼는 u64 크기다
+    let r =
+        unsafe { libc::sysctlbyname(name.as_ptr(), (&mut v as *mut u64).cast(), &mut len, std::ptr::null_mut(), 0) };
+    (r == 0 && v > 0).then_some(v)
+}
+
+unsafe extern "C" {
+    fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+}
+
+pub fn release_free_memory() {
+    // SAFETY: zone이 NULL이면 모든 영역, goal 0은 "가능한 만큼"
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}

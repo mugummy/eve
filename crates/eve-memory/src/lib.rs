@@ -40,6 +40,18 @@ pub fn measure(pid: Pid) -> io::Result<ProcessMemory> {
     imp::measure(pid)
 }
 
+/// 컴퓨터의 전체 RAM (메모리 예산 기본값 = 25%에 쓴다)
+pub fn system_total() -> Option<u64> {
+    imp::system_total()
+}
+
+/// 해제했지만 할당기가 쥐고 있는 메모리를 OS에 돌려준다 (탭을 재운 뒤 부른다).
+/// Linux(glibc) `malloc_trim`, macOS `malloc_zone_pressure_relief`, Windows `HeapCompact`.
+/// 돌려줄 것이 없으면 아무 일도 하지 않는다.
+pub fn release_free_memory() {
+    imp::release_free_memory()
+}
+
 /// 바로 아래 자식 프로세스 목록 (Servo 콘텐츠 프로세스를 찾는 데 쓴다).
 pub fn children(pid: Pid) -> io::Result<Vec<Pid>> {
     imp::children(pid)
@@ -89,6 +101,20 @@ pub fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_total_is_plausible() {
+        let t = system_total().expect("RAM 크기");
+        assert!(t > 256 * 1024 * 1024 && t < 64 * 1024 * 1024 * 1024 * 1024, "{t}");
+    }
+
+    #[test]
+    fn release_is_safe_to_call() {
+        let v: Vec<Vec<u8>> = (0..64).map(|_| vec![1u8; 256 * 1024]).collect();
+        drop(v);
+        release_free_memory();
+        release_free_memory();
+    }
 
     #[test]
     fn formats_sizes() {

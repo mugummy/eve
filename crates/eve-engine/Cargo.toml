@@ -9,10 +9,11 @@ repository.workspace = true
 
 [features]
 default = ["servo"]
-servo = ["dep:servo", "dep:euclid", "dep:url", "dep:tracing", "dep:rustls", "dep:dpi"]
+servo = ["dep:servo", "dep:servo-base", "dep:euclid", "dep:url", "dep:tracing", "dep:rustls", "dep:dpi"]
 
 [dependencies]
 servo = { workspace = true, optional = true }
+servo-base = { workspace = true, optional = true }
 euclid = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }

@@ -11,6 +11,7 @@ repository = "https://github.com/mugummy/eve"
 
 [workspace.dependencies]
 eve-engine = { path = "crates/eve-engine" }
+eve-lifecycle = { path = "crates/eve-lifecycle" }
 eve-memory = { path = "crates/eve-memory" }
 eve-theme = { path = "crates/eve-theme" }
 eve-ui = { path = "crates/eve-ui" }
@@ -23,6 +24,8 @@ egui = "0.34.3"
 egui_glow = { version = "0.34.3", features = ["winit"] }
 egui-winit = { version = "0.34.3", default-features = false, features = ["clipboard", "links"] }
 memmap2 = "0.9"
+# Servo의 메모리 보고서 콜백 타입이 이 크레이트에만 있다 (servo와 같은 버전으로 고정)
+servo-base = "=0.8.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

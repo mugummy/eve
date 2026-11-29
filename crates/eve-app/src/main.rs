@@ -12,6 +12,7 @@ mod cli;
 mod keyutils;
 mod look;
 mod settings;
+mod tabs;
 mod window;
 
 use std::process::ExitCode;
@@ -74,11 +75,24 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        cli::Command::Measure { url } => {
+        cli::Command::Measure { url, detail } => {
             let mut report = None;
             let me = std::process::id();
-            let result = servo_backend::load_then(&request(url.clone()), Duration::from_secs(2), || {
+            let mut breakdown = None;
+            let result = servo_backend::load_then(&request(url.clone()), Duration::from_secs(2), |servo| {
                 report = Some(eve_memory::measure_tree(me));
+                if detail {
+                    let slot = servo_backend::request_memory_report(servo);
+                    let start = std::time::Instant::now();
+                    while start.elapsed() < Duration::from_secs(10) {
+                        servo.spin_event_loop();
+                        if let Some(r) = slot.lock().ok().and_then(|mut g| g.take()) {
+                            breakdown = Some(r);
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
             });
             if let Err(e) = result {
                 eprintln!("{e}");
@@ -103,6 +117,11 @@ fn main() -> ExitCode {
                         eve_memory::format_bytes(tree.total_private()),
                         tree.count()
                     );
+                    if let Some(entries) = breakdown {
+                        print_breakdown(&entries);
+                    } else if detail {
+                        eprintln!("Servo 메모리 보고서를 받지 못했습니다");
+                    }
                     ExitCode::SUCCESS
                 }
                 Some(Err(e)) => {
@@ -112,5 +131,34 @@ fn main() -> ExitCode {
                 None => ExitCode::FAILURE,
             }
         }
+    }
+}
+
+/// `--measure --report`: Servo가 스스로 잰 메모리 내역
+fn print_breakdown(entries: &[eve_engine::MemoryEntry]) {
+    let fmt = |b: u64| eve_memory::format_bytes(b);
+    println!("\nServo 메모리 보고서 (명시적 할당, 경로 첫 부분별):");
+    for (k, v) in eve_engine::summarize(entries).iter().take(15) {
+        println!("  {:>9}  {k}", fmt(*v));
+    }
+    println!("\n페이지별:");
+    for (k, v) in eve_engine::by_url(entries) {
+        println!("  {:>9}  {k}", fmt(v));
+    }
+    println!("\n전체 측정값 (프로세스별):");
+    for e in entries.iter().filter(|e| !e.explicit) {
+        println!(
+            "  pid {:>7}{}  {:>9}  {}",
+            e.pid,
+            if e.main_process { "*" } else { " " },
+            fmt(e.bytes),
+            e.path.join("/")
+        );
+    }
+    println!("\n큰 항목 20개:");
+    let mut big: Vec<&eve_engine::MemoryEntry> = entries.iter().filter(|e| e.explicit).collect();
+    big.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    for e in big.iter().take(20) {
+        println!("  {:>9}  pid {:>7}  {}", fmt(e.bytes), e.pid, e.path.join("/"));
     }
 }

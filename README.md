@@ -6,7 +6,7 @@ Rust로 만드는 데스크톱 웹 브라우저입니다. 엔진은 [Servo](http
 - **유리 카드 UI**: 배경 그림 위에 떠 있는 반투명 카드, 배경에 맞춰 자동으로 바뀌는 색, 위젯 대시보드 ([docs/design.md](docs/design.md), [화면 시안](docs/mockup/eve-ui.html))
 - **AI**: 브라우저 조작과 말로 설명하는 확장 만들기 (5단계 예정)
 
-> 지금은 **2단계**까지 됐습니다. 탭, 주소 입력, 세로·상단 탭, 배경 그림과 유리 카드, 커맨드 팔레트(Ctrl+K), 집중 모드(Ctrl+Shift+F), 공간, 새 탭 대시보드(위젯 편집), 링크 미리보기(Shift+클릭), 타일 배치, 설정·세션 저장이 동작합니다. 다음은 3단계(메모리). 결과: [0단계](docs/phase0.md), [1단계](docs/phase1.md), [2단계 A](docs/phase2.md), [2단계 B](docs/phase2b.md)
+> 지금은 **3단계**까지 됐습니다. 탭, 주소 입력, 세로·상단 탭, 배경 그림과 유리 카드, 커맨드 팔레트(Ctrl+K), 집중 모드(Ctrl+Shift+F), 공간, 새 탭 대시보드, 링크 미리보기(Shift+클릭), 타일 배치, 잠자는 탭·메모리 표시·보관함, 설정·세션 저장이 동작합니다. 다음은 4단계(광고 차단 등 내장 기능). 결과: [0단계](docs/phase0.md), [1단계](docs/phase1.md), [2단계 A](docs/phase2.md), [2단계 B](docs/phase2b.md), [3단계](docs/phase3.md)
 
 ## 폴더 구성
 
@@ -17,7 +17,7 @@ Rust로 만드는 데스크톱 웹 브라우저입니다. 엔진은 [Servo](http
 | `crates/eve-engine` | 엔진 계층. 앱은 이 크레이트만 알고, Servo는 `servo` 기능 뒤에 숨긴다 |
 | `crates/eve-theme` | 테마 엔진: OKLCH 색 생성, 글자 대비 보정, 배경 색 분석, 유리 불투명도 |
 | `crates/eve-memory` | 프로세스별 비공유 메모리 측정 (Linux·Windows·macOS) |
-| `crates/eve-lifecycle` | 탭 수명 주기: 활성 → 백그라운드 → 동결 → 수면 → 보관 |
+| `crates/eve-lifecycle` | 탭 수명 주기: 활성 → 백그라운드 → 동결 → 수면 → 보관. 앱이 실제 웹뷰에 적용 (잠든 탭은 웹뷰를 내림) |
 
 ## 빌드
 
@@ -44,6 +44,7 @@ eve                                   # 브라우저를 연다 (지난 세션을
 eve example.com                       # 주소를 주면 그 페이지를 연다
 eve --screenshot out.png example.com  # 창 없이 그려서 PNG로 저장
 eve --measure example.com             # 창 없이 열고 프로세스별 메모리를 잰다
+eve --measure --report example.com    # Servo가 잰 메모리 내역(항목별·페이지별)까지
 eve --help
 ```
 

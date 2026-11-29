@@ -12,6 +12,7 @@ pub const USAGE: &str = "사용법:
   --timeout <초>          페이지를 기다리는 최대 시간 (기본 30)
   --single-process        웹 콘텐츠를 별도 프로세스 없이 실행
   --lean                  스레드와 메모리 캐시를 줄인 절약 모드
+  --report                --measure와 함께: Servo가 잰 메모리 내역(항목별·페이지별)
   --profile <폴더>        설정·세션·기록을 저장할 폴더 (기본: OS 설정 폴더)";
 
 #[derive(Debug, PartialEq)]
@@ -26,6 +27,8 @@ pub enum Command {
     },
     Measure {
         url: String,
+        /// Servo 메모리 보고서 내역도 출력 (`--report`)
+        detail: bool,
     },
     Help,
 }
@@ -48,6 +51,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let (mut size, mut timeout_secs, mut single_process, mut lean) = ((1280, 800), 30, false, false);
     let mut url = None;
     let mut profile = None;
+    let mut report = false;
     while let Some(a) = it.next() {
         match a.as_str() {
             "-h" | "--help" => help = true,
@@ -55,6 +59,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 screenshot = Some(PathBuf::from(it.next().ok_or("--screenshot 뒤에 저장할 파일 이름이 필요합니다")?))
             }
             "--measure" => measure = true,
+            "--report" => report = true,
             "--single-process" => single_process = true,
             "--lean" => lean = true,
             "--profile" => profile = Some(PathBuf::from(it.next().ok_or("--profile 뒤에 폴더가 필요합니다")?)),
@@ -83,7 +88,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     } else if let Some(out) = screenshot {
         Command::Screenshot { url: url.ok_or("--screenshot에는 주소가 필요합니다")?, out }
     } else if measure {
-        Command::Measure { url: url.ok_or("--measure에는 주소가 필요합니다")? }
+        Command::Measure { url: url.ok_or("--measure에는 주소가 필요합니다")?, detail: report }
     } else {
         Command::Window { url }
     };

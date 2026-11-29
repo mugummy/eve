@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use dpi::PhysicalSize;
@@ -18,7 +19,7 @@ use servo::{
 };
 use url::Url;
 
-use crate::{CaptureRequest, EngineError, EngineOptions, MemoryProfile};
+use crate::{CaptureRequest, EngineError, EngineOptions, MemoryEntry, MemoryProfile};
 
 /// 웹 콘텐츠 프로세스로 실행된 경우 그 일을 하고 `true`를 돌려준다. 이때 호출한 쪽은 바로 끝내야 한다.
 pub fn run_content_process_if_requested() -> bool {
@@ -81,13 +82,13 @@ impl WebViewDelegate for CaptureDelegate {
 
 /// 페이지를 화면 없이 그려 이미지로 돌려준다.
 pub fn capture(request: &CaptureRequest) -> Result<RgbaImage, EngineError> {
-    let image = run_headless(request, true, Duration::ZERO, || ())?;
+    let image = run_headless(request, true, Duration::ZERO, |_| ())?;
     Ok(image.expect("이미지를 요청했으므로 항상 있다"))
 }
 
 /// 페이지를 화면 없이 불러온 뒤 `settle` 동안 더 돌리고, 페이지가 열려 있는 상태에서 `after`를 부른다.
 /// 메모리 측정처럼 그림은 필요 없고 "페이지가 열린 상태"만 필요한 일에 쓴다.
-pub fn load_then<F: FnOnce()>(request: &CaptureRequest, settle: Duration, after: F) -> Result<(), EngineError> {
+pub fn load_then<F: FnOnce(&Servo)>(request: &CaptureRequest, settle: Duration, after: F) -> Result<(), EngineError> {
     run_headless(request, false, settle, after).map(|_| ())
 }
 
@@ -95,7 +96,7 @@ pub fn load_then<F: FnOnce()>(request: &CaptureRequest, settle: Duration, after:
 /// 멀티 프로세스에서 신호가 가끔 돌아오지 않는 경우가 있었다 (20번 중 2~3번, `docs/phase0.md`).
 const SCREENSHOT_FALLBACK_AFTER: Duration = Duration::from_secs(8);
 
-fn run_headless<F: FnOnce()>(
+fn run_headless<F: FnOnce(&Servo)>(
     request: &CaptureRequest,
     want_image: bool,
     settle: Duration,
@@ -166,8 +167,46 @@ fn run_headless<F: FnOnce()>(
         spin(false);
         std::thread::sleep(Duration::from_millis(4));
     }
-    after();
+    after(&servo);
     drop(webview);
     drop(servo);
     Ok(image)
+}
+
+/// 받은 메모리 보고서를 담는 칸. 보고서는 다른 스레드에서 도착한다
+pub type ReportSlot = Arc<Mutex<Option<Vec<MemoryEntry>>>>;
+
+/// Servo에 메모리 보고서를 요청한다. 모든 프로세스의 보고가 모이면 칸이 채워진다
+pub fn request_memory_report(servo: &Servo) -> ReportSlot {
+    use servo::profile_traits::mem::ReportKind;
+    let slot: ReportSlot = Arc::default();
+    let s = slot.clone();
+    let callback = servo_base::generic_channel::GenericCallback::new(
+        move |r: Result<servo::profile_traits::mem::MemoryReportResult, _>| {
+            if let Ok(result) = r {
+                let entries = result
+                    .results
+                    .into_iter()
+                    .flat_map(|p| {
+                        let (pid, main) = (p.pid, p.is_main_process);
+                        p.reports.into_iter().map(move |r| MemoryEntry {
+                            pid,
+                            main_process: main,
+                            explicit: !matches!(r.kind, ReportKind::NonExplicitSize),
+                            path: r.path,
+                            bytes: r.size as u64,
+                        })
+                    })
+                    .collect();
+                if let Ok(mut g) = s.lock() {
+                    *g = Some(entries);
+                }
+            }
+        },
+    );
+    match callback {
+        Ok(cb) => servo.create_memory_report(cb),
+        Err(e) => tracing::warn!("메모리 보고서 요청 실패: {e:?}"),
+    }
+    slot
 }

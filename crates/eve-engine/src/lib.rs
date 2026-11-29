@@ -167,3 +167,63 @@ mod tests {
         assert!(normalize_url("not a url").is_err());
     }
 }
+
+/// Servo 메모리 보고서의 한 항목
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemoryEntry {
+    pub pid: u32,
+    pub main_process: bool,
+    /// 예: `["url(https://example.com/)", "js", "gc-heap"]`
+    pub path: Vec<String>,
+    /// 명시적 할당 (합계에 넣는 값). 아니면 "resident" 같은 전체 측정값
+    pub explicit: bool,
+    pub bytes: u64,
+}
+
+/// 명시적 할당을 경로 첫 부분으로 묶어 큰 것부터. 페이지별 항목(`url(...)`)은 "페이지"로 묶는다
+pub fn summarize(entries: &[MemoryEntry]) -> Vec<(String, u64)> {
+    let mut map: std::collections::BTreeMap<String, u64> = Default::default();
+    for e in entries.iter().filter(|e| e.explicit) {
+        let head = e.path.first().cloned().unwrap_or_default();
+        let key = if head.starts_with("url(") { "페이지 (url)".to_string() } else { head };
+        *map.entry(key).or_default() += e.bytes;
+    }
+    let mut v: Vec<_> = map.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v
+}
+
+/// 페이지 주소별 명시적 할당 합계 (경로 어딘가에 `url(주소)`가 있는 항목)
+pub fn by_url(entries: &[MemoryEntry]) -> Vec<(String, u64)> {
+    let mut map: std::collections::BTreeMap<String, u64> = Default::default();
+    for e in entries.iter().filter(|e| e.explicit) {
+        if let Some(seg) = e.path.iter().find(|s| s.starts_with("url(") && s.ends_with(')')) {
+            *map.entry(seg[4..seg.len() - 1].to_string()).or_default() += e.bytes;
+        }
+    }
+    let mut v: Vec<_> = map.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    fn e(path: &[&str], bytes: u64, explicit: bool) -> MemoryEntry {
+        MemoryEntry { pid: 1, main_process: true, path: path.iter().map(|s| s.to_string()).collect(), explicit, bytes }
+    }
+
+    #[test]
+    fn groups_reports() {
+        let r = [
+            e(&["url(https://a.test/)", "js"], 10, true),
+            e(&["url(https://a.test/)", "layout"], 5, true),
+            e(&["url(https://b.test/)", "js"], 7, true),
+            e(&["webrender", "fonts"], 3, true),
+            e(&["resident"], 999, false),
+        ];
+        assert_eq!(summarize(&r), vec![("페이지 (url)".into(), 22), ("webrender".into(), 3)]);
+        assert_eq!(by_url(&r), vec![("https://a.test/".into(), 15), ("https://b.test/".into(), 7)]);
+    }
+}

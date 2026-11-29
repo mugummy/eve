@@ -15,6 +15,7 @@ use egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos
 use crate::backdrop::{Backdrop, Depth, Look};
 use crate::command::{self, Command, HistoryView, PaletteState};
 use crate::icons::{self, Icon};
+use crate::memory::{self, MemoryView};
 use crate::tokens::{Palette, layout, lerp, motion, radius, space};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -52,6 +53,8 @@ pub struct TabView {
     pub url: String,
     pub loading: bool,
     pub lamp: Lamp,
+    /// 페이지가 쓰는 메모리 (메모리 표시를 켰을 때만)
+    pub memory: Option<u64>,
 }
 
 impl TabView {
@@ -93,6 +96,10 @@ pub struct Frame<'a> {
     pub status: Option<&'a str>,
     /// 지금 타일 화면인가
     pub tiled: bool,
+    /// 메모리 표시를 켰으면 전체 사용량 등
+    pub memory: Option<MemoryView>,
+    /// 보관함 (팔레트에서 찾는다)
+    pub archived: &'a [HistoryView],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +163,9 @@ pub struct ChromeState {
     pub(crate) palette: PaletteState,
     /// 새 탭의 검색칸 자리 (있으면 팔레트를 거기에 붙여 연다)
     pub(crate) dock: Option<Rect>,
+    /// 메모리 창이 열려 있는가
+    pub memory_panel: bool,
+    mem_anchor: Rect,
     focus_reveal: bool,
     edge_since: Option<f64>,
 }
@@ -171,6 +181,8 @@ impl Default for ChromeState {
             focus: false,
             palette: PaletteState::default(),
             dock: None,
+            memory_panel: false,
+            mem_anchor: Rect::NOTHING,
             focus_reveal: false,
             edge_since: None,
         }
@@ -187,6 +199,11 @@ impl ChromeState {
     /// 빈 커맨드 팔레트를 연다 (Ctrl+K)
     pub fn open_palette(&mut self) {
         self.palette.open_with("", false);
+    }
+
+    /// 글을 미리 채워 팔레트를 연다 (예: "보관함 ")
+    pub fn open_palette_with(&mut self, text: &str) {
+        self.palette.open_with(text, false);
     }
 
     pub fn close_address(&mut self) {
@@ -265,6 +282,25 @@ pub fn draw(
         content
     };
 
+    if st.memory_panel {
+        match f.memory {
+            Some(m) => match memory::panel(ui, lk, f, &m, st.mem_anchor, &mut out) {
+                Some(card) => {
+                    covers.push(card);
+                    // 바깥을 누르면 닫는다 (전체 사용량 글자를 다시 누른 것은 제외)
+                    let clicked_out = ui.input(|i| i.pointer.primary_clicked())
+                        && ui
+                            .input(|i| i.pointer.interact_pos())
+                            .is_some_and(|p| !card.contains(p) && !st.mem_anchor.contains(p));
+                    if clicked_out {
+                        st.memory_panel = false;
+                    }
+                }
+                None => st.memory_panel = false,
+            },
+            None => st.memory_panel = false,
+        }
+    }
     if st.palette.open {
         command::draw(ui, lk, st, f, &mut out);
         covers.push(screen);
@@ -575,7 +611,8 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
         ui.painter().rect_filled(hl, 10.0_f32, pal.selected);
         ui.painter().rect_stroke(hl, 10.0_f32, Stroke::new(1.0_f32, pal.edge_strong), StrokeKind::Inside);
     }
-    let bottom_reserved = rect.max.y - space::M - 4.0 * 32.0 - 3.0 * space::XS;
+    let bottom_reserved =
+        rect.max.y - space::M - 4.0 * 32.0 - 3.0 * space::XS - if f.memory.is_some() { 26.0 } else { 0.0 };
     for (i, t) in f.tabs.iter().enumerate() {
         let r = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
         if r.max.y > bottom_reserved - tile {
@@ -599,7 +636,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
         if resp.middle_clicked() {
             out.push(Action::Close(i));
         }
-        tab_menu(&resp, i, i == f.active, out);
+        tab_menu(&resp, i, i == f.active, t.lamp == Lamp::Asleep, out);
         y += tile + space::S;
     }
     let add = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
@@ -630,6 +667,13 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     by -= 32.0 + space::XS;
     if focus_button(ui, pal, st, row(by - 16.0)) {
         out.push(Action::Command(Command::ToggleFocus));
+    }
+    if let Some(m) = &f.memory {
+        let (r, clicked) = memory::total_label(ui, pal, m, pos2(x, by - 20.0), Align2::CENTER_BOTTOM);
+        st.mem_anchor = r;
+        if clicked {
+            st.memory_panel = !st.memory_panel;
+        }
     }
 }
 
@@ -812,6 +856,13 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     if focus_button(ui, pal, st, Rect::from_min_size(pos2(inner.max.x - 96.0 - 2.0 * space::XS, b), vec2(32.0, 32.0))) {
         out.push(Action::Command(Command::ToggleFocus));
     }
+    if let Some(m) = &f.memory {
+        let (r, clicked) = memory::total_label(ui, pal, m, pos2(inner.min.x - 6.0, b + 16.0), Align2::LEFT_CENTER);
+        st.mem_anchor = r;
+        if clicked {
+            st.memory_panel = !st.memory_panel;
+        }
+    }
     if icon_button(
         ui,
         pal,
@@ -834,7 +885,22 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
     p.rect_filled(r, radius::CONTROL, lerp(Color32::TRANSPARENT, pal.hover, h));
     lamp(ui, pal, pos2(r.min.x + 12.0, r.center().y), t.lamp, t.loading, 4.0);
     let close = Rect::from_center_size(pos2(r.max.x - 14.0, r.center().y), vec2(22.0, 22.0));
-    let text_max = if hovered { close.min.x - 4.0 } else { r.max.x - 8.0 };
+    let mut text_max = if hovered { close.min.x - 4.0 } else { r.max.x - 8.0 };
+    // 탭별 메모리는 마우스를 올렸을 때만
+    if hovered {
+        let label = match (t.lamp, t.memory) {
+            (Lamp::Asleep, _) => Some("잠듦".to_string()),
+            (_, Some(b)) => Some(memory::fmt_bytes(b)),
+            _ => None,
+        };
+        if let Some(label) = label {
+            let g = ui.painter().layout_no_wrap(label, FontId::proportional(11.0), pal.text_faint);
+            let gx = close.min.x - 4.0 - g.size().x;
+            ui.painter().galley(pos2(gx, r.center().y - g.size().y / 2.0), g, pal.text_faint);
+            text_max = gx - 6.0;
+        }
+    }
+    let p = ui.painter();
     let color = if active {
         pal.text
     } else if t.lamp == Lamp::Asleep {
@@ -861,13 +927,17 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
         out.push(Action::Close(i));
         return false;
     }
-    tab_menu(&resp, i, active, out);
+    tab_menu(&resp, i, active, t.lamp == Lamp::Asleep, out);
     resp.clicked()
 }
 
 /// 탭 오른쪽 클릭 메뉴
-fn tab_menu(resp: &egui::Response, i: usize, active: bool, out: &mut Vec<Action>) {
+fn tab_menu(resp: &egui::Response, i: usize, active: bool, asleep: bool, out: &mut Vec<Action>) {
     resp.context_menu(|ui| {
+        if !active && !asleep && ui.button("탭 재우기").clicked() {
+            out.push(Action::Command(Command::SleepTab(i)));
+            ui.close();
+        }
         if !active && ui.button("옆에 타일로 열기").clicked() {
             out.push(Action::Command(Command::TileWith(i)));
             ui.close();
@@ -930,6 +1000,14 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
         out.push(Action::Command(Command::ToggleFocus));
     }
     right -= space::S;
+    if let Some(m) = &f.memory {
+        let (r, clicked) = memory::total_label(ui, pal, m, pos2(right, inner.center().y), Align2::RIGHT_CENTER);
+        st.mem_anchor = r;
+        if clicked {
+            st.memory_panel = !st.memory_panel;
+        }
+        right = r.min.x - space::S;
+    }
 
     // 탭: 폭 120~200px, 남는 자리에 맞춰 줄어든다
     let n = f.tabs.len().max(1) as f32;
@@ -1008,7 +1086,7 @@ mod tests {
     use super::*;
 
     fn tab(title: &str, url: &str) -> TabView {
-        TabView { title: title.into(), url: url.into(), loading: false, lamp: Lamp::Background }
+        TabView { title: title.into(), url: url.into(), loading: false, lamp: Lamp::Background, memory: None }
     }
 
     #[test]

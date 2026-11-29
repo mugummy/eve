@@ -1,9 +1,16 @@
 //! 브라우저 창: 테두리 없는 winit 창 하나에 egui 크롬(탭·주소·창 버튼)과 Servo 웹 페이지를 합성한다.
 //!
 //! 그리기 순서 (servoshell과 같은 방식)
-//! 1. 모든 탭의 웹뷰는 화면 밖 버퍼(`OffscreenRenderingContext`) 하나를 공유한다. 지금 보는 탭만 그린다
+//! 1. 보통 탭의 웹뷰는 화면 밖 버퍼(`OffscreenRenderingContext`) 하나를 공유한다. 지금 보는 탭만 그린다.
+//!    Peek·타일처럼 동시에 보여야 하는 웹뷰만 따로 버퍼를 쓴다
 //! 2. egui가 크롬을 배치하고, 남은 콘텐츠 영역 크기로 웹뷰 크기를 맞춘다
-//! 3. 콘텐츠 영역에 화면 밖 버퍼를 복사하고(`PaintCallback`), 그 위에 주소 입력 같은 떠 있는 UI를 그린다
+//! 3. 콘텐츠 영역에 화면 밖 버퍼를 복사하고(`PaintCallback`), 그 위에 팔레트 같은 떠 있는 UI를 그린다
+//!
+//! 탭 수명 주기 (`docs/architecture.md` 3장, `eve-lifecycle`)
+//! - 안 본 지 오래된 탭은 잠든다: 웹뷰를 내리고 주소·제목·썸네일·스크롤 위치만 남긴다
+//! - 잠든 채로 오래되면 보관함으로 간다 (탭 목록에서 숨김, 팔레트·메모리 창에서 찾는다)
+//! - Eve 전체 메모리가 예산을 넘으면 오래 안 본 탭부터 재운다
+//! - 다시 켜면 모든 탭이 잠든 채로 복원되고, 보는 탭만 불러온다
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -11,21 +18,24 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui_glow::{CallbackFn, EguiGlow};
 use euclid::{Point2D, Rect as ERect, Scale, Size2D};
-use eve_engine::servo_backend::{self, servo};
+use eve_engine::servo_backend::{self, ReportSlot, servo};
 use eve_engine::{EngineOptions, resolve_input};
+use eve_lifecycle::{Guards, Lifecycle, Policy, TabState, Transition};
 use eve_ui::dashboard::{self, DashUi, Dashboard, LocalTime};
 use eve_ui::panes::{self, PaneAction};
 use eve_ui::{
-    Action, Backdrop, ChromeState, Command, Frame, HistoryView, Lamp, Look, Painted, Palette, TabView, WindowAction,
+    Action, Backdrop, ChromeState, Command, Frame, HistoryView, Lamp, Look, MemoryView, Painted, Palette, TabView,
+    WindowAction,
 };
 use servo::{
-    CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DevicePoint, EventLoopWaker, ImeEvent,
-    InputEvent, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest,
-    OffscreenRenderingContext, RenderingContext, Servo, WebView, WebViewBuilder, WebViewDelegate, WebViewId,
-    WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+    CompositionEvent, CompositionState, CreateNewWebViewRequest, Cursor, DeviceIntRect, DeviceIntSize, DevicePoint,
+    EventLoopWaker, ImeEvent, InputEvent, JSValue, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent,
+    MouseMoveEvent, NavigationRequest, OffscreenRenderingContext, RenderingContext, Servo, WebView, WebViewBuilder,
+    WebViewDelegate, WebViewId, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use url::Url;
 use winit::application::ApplicationHandler;
@@ -37,8 +47,16 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::keyutils::keyboard_event_from_winit;
-use crate::settings::{self, Settings, SpaceCfg};
+use crate::settings::{self, ARCHIVE_MAX, SavedTab, Settings, SpaceCfg};
+use crate::tabs::{self, Probe, Tab, TabId};
 use crate::{cli, look};
+
+/// 수명 주기·예산 점검 주기
+const TICK: Duration = Duration::from_secs(5);
+/// 페이지에 보호 조건(소리·입력)과 스크롤 위치를 물어보는 주기
+const PROBE_EVERY: Duration = Duration::from_secs(20);
+/// Servo 메모리 보고서 주기 (메모리 표시를 켰을 때만)
+const REPORT_EVERY: Duration = Duration::from_secs(10);
 
 pub fn run(url: Option<String>, profile: Option<PathBuf>, options: EngineOptions) -> Result<(), Box<dyn Error>> {
     servo_backend::install_crypto_provider();
@@ -164,15 +182,13 @@ struct Space {
     name: String,
     theme: String,
     file: Option<String>,
-    tabs: Vec<WebView>,
+    /// 지금 공간이면 비어 있다 (탭은 `Browser::tabs`에 있다)
+    tabs: Vec<Tab>,
     active: usize,
-    /// 아직 열지 않은 저장된 탭 (처음 들어갈 때 연다: 안 쓰는 공간은 메모리를 쓰지 않는다)
-    pending: Vec<Url>,
-    /// 저장된 타일 (열지 않은 탭의 번호)
-    pending_tiles: Vec<usize>,
-    tiles: Vec<WebViewId>,
+    tiles: Vec<TabId>,
     ratio: [f32; 2],
     dash: Dashboard,
+    archive: Vec<SavedTab>,
 }
 
 impl Space {
@@ -183,11 +199,10 @@ impl Space {
             file: None,
             tabs: Vec::new(),
             active: 0,
-            pending: Vec::new(),
-            pending_tiles: Vec::new(),
             tiles: Vec::new(),
             ratio: [0.5, 0.5],
             dash: Dashboard::default(),
+            archive: Vec::new(),
         }
     }
 }
@@ -195,7 +210,8 @@ impl Space {
 /// 이번 프레임에 웹 페이지 자리에 그릴 것
 enum View {
     Dashboard,
-    Single(WebView),
+    /// 웹뷰와, 깨우는 중이면 그 위에 덮을 썸네일
+    Single(WebView, Option<egui::TextureHandle>),
     /// 타일: 웹뷰들과 포커스된 칸
     Tiles(Vec<WebView>, usize),
 }
@@ -209,8 +225,8 @@ struct Browser {
     palette: Palette,
     chrome: ChromeState,
     delegate: Rc<Delegate>,
-    /// 지금 공간의 탭. 다른 공간의 탭은 `spaces[i].tabs`에 숨겨 둔다
-    tabs: Vec<WebView>,
+    /// 지금 공간의 탭. 다른 공간의 탭은 `spaces[i].tabs`에 둔다
+    tabs: Vec<Tab>,
     active: usize,
     spaces: Vec<Space>,
     cur_space: usize,
@@ -232,15 +248,57 @@ struct Browser {
     shown: HashSet<WebViewId>,
     /// 이번 프레임에 그린 웹 페이지 자리 (마우스를 보낼 곳). Peek가 열려 있으면 Peek만
     hits: Vec<(egui::Rect, WebView)>,
-    tiles: Vec<WebViewId>,
+    tiles: Vec<TabId>,
     ratio: [f32; 2],
     peek: Option<WebView>,
     dash_ui: DashUi,
+    // 수명 주기와 메모리
+    life: Lifecycle,
+    next_id: TabId,
+    started: Instant,
+    probes: Rc<RefCell<HashMap<TabId, Probe>>>,
+    last_tick: Instant,
+    last_probe: Instant,
+    last_report: Instant,
+    report: Option<ReportSlot>,
+    /// Eve 전체 비공유 메모리 (OS가 잰 값)
+    mem_total: u64,
+    /// 페이지 주소별 메모리 (Servo 보고서)
+    tab_mem: HashMap<String, u64>,
+    show_memory: bool,
+    sleep_after_min: u32,
+    archive_after_h: u32,
+    budget_mb: u32,
+    budget: u64,
+    /// 탭을 재운 뒤 잠시 있다가 할당기에 남은 메모리를 OS에 돌려준다
+    trim_at: Option<Instant>,
     cursor_pos: PhysicalPosition<f64>,
     modifiers: ModifiersState,
     resize_dir: Option<ResizeDirection>,
     ime_for_page: bool,
     title: String,
+}
+
+fn policy(sleep_after_min: u32, archive_after_h: u32) -> Policy {
+    Policy {
+        // 동결은 Servo에 아직 해당 기능이 없어 표시만 바뀐다 (숨긴 탭은 이미 그리기를 멈춘다)
+        freeze_after: Duration::from_secs(60),
+        sleep_after: (sleep_after_min > 0).then(|| Duration::from_secs(sleep_after_min as u64 * 60)),
+        archive_after: (archive_after_h > 0).then(|| Duration::from_secs(archive_after_h as u64 * 3600)),
+    }
+}
+
+/// 예산: 설정값(MB), 0이면 RAM의 25% (`docs/architecture.md` 4장)
+fn budget_bytes(budget_mb: u32) -> u64 {
+    if budget_mb > 0 {
+        budget_mb as u64 * 1024 * 1024
+    } else {
+        eve_memory::system_total().map(|t| t / 4).unwrap_or(4 << 30)
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 impl Browser {
@@ -302,19 +360,38 @@ impl Browser {
         chrome.sidebar_expanded = cfg.sidebar;
         chrome.focus = cfg.focus;
         chrome.glass = cfg.glass;
-        let spaces = cfg
+
+        // 지난 세션의 탭은 모두 잠든 채로 복원한다 (보는 탭만 불러온다)
+        let mut life = Lifecycle::new(policy(cfg.sleep_after_min, cfg.archive_after_h));
+        let mut next_id: TabId = 1;
+        let spaces: Vec<Space> = cfg
             .spaces
             .iter()
-            .map(|sp| Space {
-                file: sp.file.clone(),
-                active: sp.active,
-                pending: sp.tabs.iter().filter_map(|t| Url::parse(t).ok()).collect(),
-                pending_tiles: sp.tiles.clone(),
-                ratio: sp.ratio,
-                dash: sp.dash.clone(),
-                ..Space::new(sp.name.clone(), sp.theme.clone())
+            .map(|sp| {
+                let tabs: Vec<Tab> = sp
+                    .tabs
+                    .iter()
+                    .map(|t| {
+                        let id = next_id;
+                        next_id += 1;
+                        life.open_asleep(id, Duration::ZERO);
+                        Tab::asleep(id, t.url.clone(), t.title.clone())
+                    })
+                    .collect();
+                let tiles = sp.tiles.iter().filter_map(|&k| tabs.get(k)).map(|t| t.id).collect();
+                Space {
+                    file: sp.file.clone(),
+                    active: sp.active,
+                    tabs,
+                    tiles,
+                    ratio: sp.ratio,
+                    dash: sp.dash.clone(),
+                    archive: sp.archive.clone(),
+                    ..Space::new(sp.name.clone(), sp.theme.clone())
+                }
             })
             .collect();
+        let now = Instant::now();
         let mut b = Browser {
             window,
             window_ctx,
@@ -343,33 +420,49 @@ impl Browser {
             ratio: [0.5, 0.5],
             peek: None,
             dash_ui: DashUi::default(),
+            life,
+            next_id,
+            started: now,
+            probes: Rc::default(),
+            last_tick: now,
+            last_probe: now,
+            last_report: now - REPORT_EVERY,
+            report: None,
+            mem_total: 0,
+            tab_mem: HashMap::new(),
+            show_memory: cfg.show_memory,
+            sleep_after_min: cfg.sleep_after_min,
+            archive_after_h: cfg.archive_after_h,
+            budget_mb: cfg.budget_mb,
+            budget: budget_bytes(cfg.budget_mb),
+            trim_at: None,
             cursor_pos: PhysicalPosition::new(0.0, 0.0),
             modifiers: ModifiersState::empty(),
             resize_dir: None,
             ime_for_page: true,
             title: String::new(),
         };
-        // 지난 세션의 탭을 열고, 주소를 받았으면 새 탭으로 더한다. 아무것도 없으면 기본 페이지
+        // 주소를 받았으면 새 탭으로 더한다. 열 탭이 하나도 없으면 기본 페이지
         let first = cfg.active_space.min(b.spaces.len() - 1);
-        let empty = b.spaces[first].pending.is_empty();
-        let start = url.or_else(|| empty.then(|| Url::parse(cli::DEFAULT_URL).expect("고정 주소")));
-        if let Some(u) = start.clone()
-            && empty
-        {
-            b.spaces[first].pending.push(u);
+        let start =
+            url.or_else(|| b.spaces[first].tabs.is_empty().then(|| Url::parse(cli::DEFAULT_URL).expect("고정 주소")));
+        if let Some(u) = start {
+            let tab = b.make_tab(u);
+            let sp = &mut b.spaces[first];
+            sp.tabs.push(tab);
+            sp.active = sp.tabs.len() - 1;
         }
         b.enter_space(first);
-        if let Some(u) = start
-            && !empty
-        {
-            b.new_tab(u);
-        }
         b.saved = b.settings().to_text();
         Ok(b)
     }
 
     fn scale(&self) -> f32 {
         self.window.scale_factor() as f32
+    }
+
+    fn now(&self) -> Duration {
+        self.started.elapsed()
     }
 
     fn build_webview(&self, url: Url) -> WebView {
@@ -399,41 +492,68 @@ impl Browser {
         self.ctx_of.get(&wv.id()).cloned().unwrap_or_else(|| self.offscreen.clone())
     }
 
-    /// 웹뷰를 놓아 준다 (닫힘). 따로 그리던 영역도 함께
+    /// 웹뷰를 놓아 준다 (닫거나 재울 때). 따로 그리던 영역도 함께
     fn forget(&mut self, id: WebViewId) {
         self.ctx_of.remove(&id);
         self.shown.remove(&id);
-        self.tiles.retain(|t| *t != id);
-        if self.tiles.len() < 2 {
-            self.tiles.clear();
-        }
+    }
+
+    fn alloc_id(&mut self) -> TabId {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    /// 깨어 있는 새 탭 (목록에는 아직 넣지 않는다)
+    fn make_tab(&mut self, url: Url) -> Tab {
+        let id = self.alloc_id();
+        let wv = self.build_webview(url);
+        let now = self.now();
+        self.life.open(id, now);
+        Tab::awake(id, wv)
     }
 
     fn new_tab(&mut self, url: Url) {
-        let webview = self.build_webview(url);
-        self.tabs.push(webview);
+        let tab = self.make_tab(url);
+        self.tabs.push(tab);
         self.activate(self.tabs.len() - 1);
+    }
+
+    fn index_of(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// 어느 공간에 있든 탭을 찾는다
+    fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        if let Some(i) = self.index_of(id) {
+            return self.tabs.get_mut(i);
+        }
+        self.spaces.iter_mut().flat_map(|s| s.tabs.iter_mut()).find(|t| t.id == id)
+    }
+
+    fn active_webview(&self) -> Option<WebView> {
+        self.tabs.get(self.active).and_then(|t| t.wv.clone())
+    }
+
+    /// 지금 화면에 보이는 탭들 (타일이면 타일 전부)
+    fn visible_ids(&self) -> Vec<TabId> {
+        let Some(a) = self.tabs.get(self.active) else { return Vec::new() };
+        if self.tiles.len() >= 2 && self.tiles.contains(&a.id) { self.tiles.clone() } else { vec![a.id] }
+    }
+
+    fn focus_life(&mut self) {
+        let Some(a) = self.tabs.get(self.active).map(|t| t.id) else { return };
+        let visible = self.visible_ids();
+        let now = self.now();
+        self.life.focus(a, &visible, now);
     }
 
     /// 공간 `i`로 들어간다. 지금 탭은 먼저 `spaces[cur_space]`에 넣어 두어야 한다 (`switch_space`가 한다)
     fn enter_space(&mut self, i: usize) {
         let i = i.min(self.spaces.len() - 1);
         self.cur_space = i;
-        let pending = std::mem::take(&mut self.spaces[i].pending);
-        let pending_tiles = std::mem::take(&mut self.spaces[i].pending_tiles);
-        let mut tabs = std::mem::take(&mut self.spaces[i].tabs);
-        let mut tiles = std::mem::take(&mut self.spaces[i].tiles);
-        for (k, url) in pending.into_iter().enumerate() {
-            // 타일의 두 번째 칸부터는 따로 그려야 한다
-            let own = pending_tiles.iter().skip(1).any(|&t| t == k);
-            let wv = if own { self.build_own(url) } else { self.build_webview(url) };
-            tabs.push(wv);
-        }
-        if !pending_tiles.is_empty() {
-            tiles = pending_tiles.iter().filter_map(|&k| tabs.get(k)).map(|w| w.id()).collect();
-        }
-        self.tabs = tabs;
-        self.tiles = tiles;
+        self.tabs = std::mem::take(&mut self.spaces[i].tabs);
+        self.tiles = std::mem::take(&mut self.spaces[i].tiles);
         self.ratio = self.spaces[i].ratio;
         let want = self.spaces[i].active.min(self.tabs.len().saturating_sub(1));
         if self.tabs.is_empty() {
@@ -452,10 +572,13 @@ impl Browser {
             return;
         }
         self.close_peek();
-        for w in &self.tabs {
-            w.set_focused(false);
-            if self.shown.remove(&w.id()) {
-                w.hide();
+        self.capture_thumb(self.active);
+        for t in &self.tabs {
+            if let Some(w) = &t.wv {
+                w.set_focused(false);
+                if self.shown.remove(&w.id()) {
+                    w.hide();
+                }
             }
         }
         let cur = &mut self.spaces[self.cur_space];
@@ -480,8 +603,11 @@ impl Browser {
             return;
         }
         self.close_peek();
-        for w in std::mem::take(&mut self.tabs) {
-            self.forget(w.id());
+        for t in std::mem::take(&mut self.tabs) {
+            self.life.close(t.id);
+            if let Some(w) = t.wv {
+                self.forget(w.id());
+            }
         }
         self.spaces.remove(self.cur_space);
         let next = self.cur_space.saturating_sub(1);
@@ -522,32 +648,23 @@ impl Browser {
             .iter()
             .enumerate()
             .map(|(i, sp)| {
-                // (주소, 웹뷰 id) — 열지 않은 탭은 id가 없다
-                let (list, active, tiles, ratio): (Vec<(String, Option<WebViewId>)>, usize, Vec<WebViewId>, [f32; 2]) =
-                    if i == self.cur_space {
-                        let l = self.tabs.iter().map(|w| (url_of(w), Some(w.id()))).collect();
-                        (l, self.active, self.tiles.clone(), self.ratio)
-                    } else if !sp.pending.is_empty() {
-                        let l = sp.pending.iter().map(|u| (u.to_string(), None)).collect();
-                        (l, sp.active, Vec::new(), sp.ratio)
-                    } else {
-                        let l = sp.tabs.iter().map(|w| (url_of(w), Some(w.id()))).collect();
-                        (l, sp.active, sp.tiles.clone(), sp.ratio)
-                    };
-                // 빈 탭(새 탭)은 저장하지 않는다. 번호가 당겨지므로 타일 번호도 맞춘다
-                let kept: Vec<&(String, Option<WebViewId>)> = list.iter().filter(|(u, _)| u != "about:blank").collect();
-                let tiles: Vec<usize> = if sp.pending_tiles.is_empty() || i == self.cur_space || sp.pending.is_empty() {
-                    tiles.iter().filter_map(|id| kept.iter().position(|(_, w)| *w == Some(*id))).collect()
+                let (list, active, tiles, ratio) = if i == self.cur_space {
+                    (&self.tabs, self.active, &self.tiles, self.ratio)
                 } else {
-                    sp.pending_tiles.clone()
+                    (&sp.tabs, sp.active, &sp.tiles, sp.ratio)
                 };
-                let tabs: Vec<String> = kept.iter().map(|(u, _)| u.clone()).collect();
+                // 빈 탭(새 탭)은 저장하지 않는다. 번호가 당겨지므로 타일·선택 번호도 맞춘다
+                let kept: Vec<&Tab> = list.iter().filter(|t| !t.is_blank()).collect();
+                let tiles: Vec<usize> = tiles.iter().filter_map(|id| kept.iter().position(|t| t.id == *id)).collect();
+                let active_id = list.get(active).map(|t| t.id);
+                let active = kept.iter().position(|t| Some(t.id) == active_id).unwrap_or(0);
                 SpaceCfg {
                     name: sp.name.clone(),
                     theme: sp.theme.clone(),
                     file: sp.file.clone(),
-                    active: active.min(tabs.len().saturating_sub(1)),
-                    tabs,
+                    active,
+                    tabs: kept.iter().map(|t| SavedTab::new(&t.url, &t.title)).collect(),
+                    archive: sp.archive.clone(),
                     dash: sp.dash.clone(),
                     tiles: if tiles.len() >= 2 { tiles } else { Vec::new() },
                     ratio,
@@ -561,6 +678,10 @@ impl Browser {
             glass: self.chrome.glass,
             spaces,
             active_space: self.cur_space,
+            show_memory: self.show_memory,
+            sleep_after_min: self.sleep_after_min,
+            archive_after_h: self.archive_after_h,
+            budget_mb: self.budget_mb,
         }
     }
 
@@ -582,24 +703,252 @@ impl Browser {
         }
     }
 
-    /// 탭을 바꾼다. 안 보이는 탭은 숨겨서 Servo가 그리기와 타이머를 줄이게 한다.
+    /// 탭을 바꾼다. 잠든 탭이면 깨운다. 떠나는 탭은 마지막 화면을 썸네일로 남긴다.
     /// 보이기·숨기기는 그릴 때 `sync_visibility`가 맞춘다.
     fn activate(&mut self, index: usize) {
-        if let Some(old) = self.tabs.get(self.active)
-            && self.active != index
-        {
-            old.set_focused(false);
+        if self.tabs.is_empty() {
+            return;
         }
-        self.active = index.min(self.tabs.len().saturating_sub(1));
-        if let Some(wv) = self.tabs.get(self.active) {
-            wv.set_focused(!self.chrome.address_open() && self.peek.is_none());
+        let index = index.min(self.tabs.len() - 1);
+        if index != self.active {
+            self.capture_thumb(self.active);
+            if let Some(w) = self.tabs.get(self.active).and_then(|t| t.wv.as_ref()) {
+                w.set_focused(false);
+            }
         }
+        self.active = index;
+        // 타일이면 타일의 탭을 모두 깨운다
+        let mut wake: Vec<TabId> = vec![self.tabs[index].id];
+        if self.tiles.contains(&self.tabs[index].id) {
+            wake.extend(self.tiles.iter().copied());
+        }
+        for id in wake {
+            if let Some(i) = self.index_of(id)
+                && self.tabs[i].is_asleep()
+            {
+                self.wake(i);
+            }
+        }
+        if let Some(w) = &self.tabs[index].wv {
+            w.set_focused(!self.chrome.address_open() && self.peek.is_none());
+        }
+        self.focus_life();
         self.window.request_redraw();
+    }
+
+    /// 잠든 탭을 깨운다: 다시 불러오고, 다 불러올 때까지 썸네일을 덮어 보여 준다
+    fn wake(&mut self, i: usize) {
+        let id = self.tabs[i].id;
+        // 타일의 다른 탭이 이미 공용 영역을 쓰고 있으면 따로 그려야 한다
+        let shared_taken = self.tiles.contains(&id)
+            && self.tiles.iter().filter(|t| **t != id).any(|t| {
+                self.index_of(*t)
+                    .and_then(|k| self.tabs[k].wv.as_ref())
+                    .is_some_and(|w| !self.ctx_of.contains_key(&w.id()))
+            });
+        let url = Url::parse(&self.tabs[i].url_or_blank()).unwrap_or_else(|_| Url::parse("about:blank").expect("고정"));
+        let wv = if shared_taken { self.build_own(url) } else { self.build_webview(url) };
+        let t = &mut self.tabs[i];
+        t.waking = t.thumb.is_some() || t.scroll != (0, 0);
+        t.wv = Some(wv);
+    }
+
+    /// 탭을 재운다: 웹뷰를 내리고 주소·제목·썸네일·스크롤 위치만 남긴다. 지금 보이는 탭은 재우지 않는다
+    fn sleep_tab(&mut self, id: TabId) -> bool {
+        if self.visible_ids().contains(&id) && self.index_of(id).is_some() {
+            return false;
+        }
+        let Some(t) = self.tab_mut(id) else { return false };
+        let Some(wv) = t.wv.take() else { return false };
+        t.refresh_from(&wv);
+        t.scroll = t.guard.scroll;
+        t.waking = false;
+        t.thumb_tex = None;
+        let wid = wv.id();
+        if self.shown.remove(&wid) {
+            wv.hide();
+        }
+        self.forget(wid);
+        self.life.set_state(id, TabState::Asleep);
+        // 웹뷰를 놓으면 Servo가 페이지를 닫는다. 그 사이트의 다른 페이지가 없으면 콘텐츠 프로세스도 끝난다
+        drop(wv);
+        self.trim_at = Some(Instant::now() + Duration::from_secs(3));
+        true
+    }
+
+    /// 오래 잠든 탭을 보관함으로 (탭 목록에서 뺀다)
+    fn archive_tab(&mut self, id: TabId) {
+        let at = unix_now();
+        let push = |archive: &mut Vec<SavedTab>, t: &Tab| {
+            if !t.is_blank() {
+                archive.push(SavedTab { url: t.url.clone(), title: t.title.clone(), at });
+                if archive.len() > ARCHIVE_MAX {
+                    archive.remove(0);
+                }
+            }
+        };
+        if let Some(i) = self.index_of(id) {
+            if i == self.active || self.tabs.len() <= 1 {
+                return;
+            }
+            let t = self.tabs.remove(i);
+            if i < self.active {
+                self.active -= 1;
+            }
+            push(&mut self.spaces[self.cur_space].archive, &t);
+            self.tiles.retain(|x| *x != id);
+            if self.tiles.len() < 2 {
+                self.tiles.clear();
+            }
+            if let Some(w) = t.wv {
+                self.forget(w.id());
+            }
+        } else {
+            for sp in &mut self.spaces {
+                if let Some(i) = sp.tabs.iter().position(|t| t.id == id) {
+                    if sp.tabs.len() <= 1 {
+                        return;
+                    }
+                    let t = sp.tabs.remove(i);
+                    if i < sp.active || sp.active >= sp.tabs.len() {
+                        sp.active = sp.active.saturating_sub(1);
+                    }
+                    sp.tiles.retain(|x| *x != id);
+                    push(&mut sp.archive, &t);
+                    if let Some(w) = t.wv {
+                        self.ctx_of.remove(&w.id());
+                        self.shown.remove(&w.id());
+                    }
+                    break;
+                }
+            }
+        }
+        self.life.close(id);
+    }
+
+    /// 떠나는 탭의 마지막 화면을 작은 JPEG로 남긴다 (숨긴 웹뷰는 다시 그려지지 않으므로 지금 찍어 둔다)
+    fn capture_thumb(&mut self, i: usize) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let Some(wv) = &t.wv else { return };
+        if t.is_blank() || t.waking || !self.shown.contains(&wv.id()) {
+            return;
+        }
+        let ctx = self.ctx(wv);
+        let size = ctx.size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let _ = ctx.make_current();
+        let rect = DeviceIntRect::from_size(DeviceIntSize::new(size.width as i32, size.height as i32));
+        if let Some(img) = ctx.read_to_image(rect)
+            && let Some(jpg) = tabs::encode_thumb(&img)
+        {
+            let t = &mut self.tabs[i];
+            t.thumb = Some(jpg);
+            t.thumb_tex = None;
+        }
+    }
+
+    /// 수명 주기가 정한 상태 변화를 실제 웹뷰에 적용한다
+    fn apply_transitions(&mut self, list: Vec<Transition>) {
+        let mut slept = 0;
+        for t in list {
+            match t.to {
+                TabState::Asleep => {
+                    if self.sleep_tab(t.id) {
+                        slept += 1;
+                    } else {
+                        self.life.set_state(t.id, t.from);
+                    }
+                }
+                TabState::Archived => self.archive_tab(t.id),
+                // 동결: Servo에 해당 기능이 없어 아직 아무것도 하지 않는다
+                _ => {}
+            }
+        }
+        if slept > 0 {
+            self.window.request_redraw();
+        }
+    }
+
+    /// 몇 초마다: 보호 조건 반영, 수명 주기, 예산, 메모리 보고서
+    fn timers(&mut self) {
+        let now = Instant::now();
+        // 할당기가 쥔 빈 메모리를 OS에 돌려주기 (탭을 재우고 3초 뒤)
+        if self.trim_at.is_some_and(|t| now >= t) {
+            self.trim_at = None;
+            eve_memory::release_free_memory();
+        }
+        if now.duration_since(self.last_probe) >= PROBE_EVERY {
+            self.last_probe = now;
+            self.probe_pages();
+        }
+        if self.show_memory && now.duration_since(self.last_report) >= REPORT_EVERY && self.report.is_none() {
+            self.last_report = now;
+            self.report = Some(servo_backend::request_memory_report(&self.servo));
+        }
+        if let Some(slot) = &self.report
+            && let Some(entries) = slot.lock().ok().and_then(|mut g| g.take())
+        {
+            self.tab_mem = eve_engine::by_url(&entries).into_iter().collect();
+            self.report = None;
+        }
+        if now.duration_since(self.last_tick) < TICK {
+            return;
+        }
+        self.last_tick = now;
+        let probes: Vec<(TabId, Probe)> = self.probes.borrow().iter().map(|(k, v)| (*k, *v)).collect();
+        for (id, p) in probes {
+            if let Some(t) = self.tab_mut(id) {
+                t.guard = p;
+            }
+            self.life.set_guards(id, Guards { playing_audio: p.audio, form_dirty: p.form, ..Guards::default() });
+        }
+        let ticked = self.life.tick(self.now());
+        self.apply_transitions(ticked);
+        if let Ok(tree) = eve_memory::measure_tree(std::process::id()) {
+            self.mem_total = tree.total_private();
+            if self.mem_total > self.budget {
+                for t in self.life.tabs().to_vec() {
+                    let bytes = self.tab_url(t.id).and_then(|u| self.tab_mem.get(&u).copied()).unwrap_or(0);
+                    self.life.set_memory(t.id, bytes);
+                }
+                let reclaimed = self.life.reclaim(self.mem_total, self.budget);
+                self.apply_transitions(reclaimed);
+            }
+        }
+    }
+
+    fn tab_url(&self, id: TabId) -> Option<String> {
+        self.tabs
+            .iter()
+            .chain(self.spaces.iter().flat_map(|s| s.tabs.iter()))
+            .find(|t| t.id == id)
+            .map(|t| t.url.clone())
+    }
+
+    /// 깨어 있는 페이지에 소리 재생·입력 중인지와 스크롤 위치를 물어본다 (답은 나중에 온다)
+    fn probe_pages(&self) {
+        let all = self.tabs.iter().chain(self.spaces.iter().flat_map(|s| s.tabs.iter()));
+        for t in all {
+            let Some(wv) = &t.wv else { continue };
+            if t.is_blank() {
+                continue;
+            }
+            let (id, probes) = (t.id, self.probes.clone());
+            wv.evaluate_javascript(tabs::PROBE_JS, move |r| {
+                if let Ok(JSValue::String(s)) = r
+                    && let Some(p) = tabs::parse_probe(&s)
+                {
+                    probes.borrow_mut().insert(id, p);
+                }
+            });
+        }
     }
 
     /// 이번 프레임에 보이는 웹뷰만 `show`, 나머지는 `hide` (바뀐 것만)
     fn sync_visibility(&mut self, visible: &[WebViewId]) {
-        let all = self.tabs.iter().chain(self.peek.iter());
+        let all = self.tabs.iter().filter_map(|t| t.wv.as_ref()).chain(self.peek.iter());
         for w in all {
             let id = w.id();
             let want = visible.contains(&id);
@@ -616,7 +965,15 @@ impl Browser {
             return Flow::Continue;
         }
         let gone = self.tabs.remove(index);
-        self.forget(gone.id());
+        self.life.close(gone.id);
+        self.tiles.retain(|x| *x != gone.id);
+        if self.tiles.len() < 2 {
+            self.tiles.clear();
+        }
+        if let Some(w) = &gone.wv {
+            self.forget(w.id());
+        }
+        drop(gone);
         if self.tabs.is_empty() {
             if self.spaces.len() == 1 {
                 return Flow::Exit;
@@ -636,10 +993,6 @@ impl Browser {
         self.active = usize::MAX;
         self.activate(next.min(self.tabs.len() - 1));
         Flow::Continue
-    }
-
-    fn active_webview(&self) -> Option<WebView> {
-        self.tabs.get(self.active).cloned()
     }
 
     fn page_has_keyboard(&self) -> bool {
@@ -684,7 +1037,7 @@ impl Browser {
                 self.window.request_redraw();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                for wv in self.tabs.iter().chain(self.peek.iter()) {
+                for wv in self.tabs.iter().filter_map(|t| t.wv.as_ref()).chain(self.peek.iter()) {
                     wv.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
                 }
                 self.window.request_redraw();
@@ -720,7 +1073,7 @@ impl Browser {
                                 m.surrender_focus(id);
                             }
                         });
-                        if let Some(i) = self.tabs.iter().position(|w| w.id() == wv.id())
+                        if let Some(i) = self.tabs.iter().position(|t| t.wv.as_ref().is_some_and(|w| w.id() == wv.id()))
                             && i != self.active
                         {
                             self.activate(i);
@@ -750,11 +1103,10 @@ impl Browser {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    match self.shortcut(&event) {
-                        Some(flow) => return flow,
-                        None => {}
-                    }
+                if event.state == ElementState::Pressed
+                    && let Some(flow) = self.shortcut(&event)
+                {
+                    return flow;
                 }
                 if self.page_has_keyboard()
                     && let Some(wv) = self.key_target()
@@ -853,7 +1205,7 @@ impl Browser {
     }
 
     fn open_address(&mut self) {
-        let url = self.active_webview().and_then(|w| w.url()).map(|u| u.to_string()).unwrap_or_default();
+        let url = self.tabs.get(self.active).map(|t| t.url.clone()).unwrap_or_default();
         self.chrome.open_address(&url);
         if let Some(wv) = self.active_webview() {
             wv.set_focused(false);
@@ -897,14 +1249,17 @@ impl Browser {
         let created: Vec<WebView> = self.delegate.created.borrow_mut().drain(..).collect();
         for wv in created {
             wv.hide();
-            self.tabs.push(wv);
+            let id = self.alloc_id();
+            let now = self.now();
+            self.life.open(id, now);
+            self.tabs.push(Tab::awake(id, wv));
             self.activate(self.tabs.len() - 1);
         }
         let closed: Vec<WebViewId> = self.delegate.closed.borrow_mut().drain(..).collect();
         for id in closed {
             if self.peek.as_ref().is_some_and(|p| p.id() == id) {
                 self.close_peek();
-            } else if let Some(i) = self.tabs.iter().position(|w| w.id() == id) {
+            } else if let Some(i) = self.tabs.iter().position(|t| t.wv.as_ref().is_some_and(|w| w.id() == id)) {
                 let _ = self.close_tab(i);
             }
         }
@@ -914,25 +1269,62 @@ impl Browser {
         }
     }
 
+    fn lamp_of(&self, i: usize) -> Lamp {
+        let t = &self.tabs[i];
+        if i == self.active {
+            Lamp::Active
+        } else if t.is_asleep() {
+            Lamp::Asleep
+        } else if self.life.get(t.id).is_some_and(|l| l.state == TabState::Frozen) {
+            Lamp::Frozen
+        } else {
+            Lamp::Background
+        }
+    }
+
     fn redraw(&mut self) -> Flow {
         self.servo.spin_event_loop();
         self.absorb_servo_requests();
+        if self.tabs.is_empty() {
+            return Flow::Exit;
+        }
+        if self.tabs[self.active].is_asleep() {
+            self.activate(self.active);
+        }
         let Some(webview) = self.active_webview() else { return Flow::Exit };
         let visited: Vec<(String, String)> = self.delegate.visited.borrow_mut().drain(..).collect();
         for (url, title) in visited {
             settings::remember(&mut self.history, &url, &title);
             self.history_dirty = true;
         }
+        for t in &mut self.tabs {
+            t.refresh();
+            // 다 불러왔으면 스크롤을 되돌리고 썸네일 덮개를 걷는다
+            if t.waking
+                && let Some(w) = &t.wv
+                && w.load_status() == LoadStatus::Complete
+            {
+                if t.scroll != (0, 0) {
+                    w.evaluate_javascript(tabs::scroll_js(t.scroll), |_| {});
+                }
+                t.waking = false;
+                t.thumb_tex = None;
+            }
+        }
+        self.timers();
+        // 몇 초마다 점검할 수 있게 깨워 둔다
+        self.egui.egui_ctx.request_repaint_after(TICK);
 
-        let tabs: Vec<TabView> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(i, w)| TabView {
-                title: w.page_title().unwrap_or_default(),
-                url: w.url().map(|u| u.to_string()).unwrap_or_default(),
-                loading: w.load_status() != LoadStatus::Complete,
-                lamp: if i == self.active { Lamp::Active } else { Lamp::Background },
+        let tabs: Vec<TabView> = (0..self.tabs.len())
+            .map(|i| {
+                let t = &self.tabs[i];
+                TabView {
+                    title: t.title.clone(),
+                    url: t.url.clone(),
+                    loading: t.wv.as_ref().is_some_and(|w| w.load_status() != LoadStatus::Complete),
+                    lamp: self.lamp_of(i),
+                    memory: if self.show_memory && !t.is_asleep() { self.tab_mem.get(&t.url).copied() } else { None },
+                }
             })
             .collect();
         let url = tabs[self.active].url.clone();
@@ -946,27 +1338,35 @@ impl Browser {
         let scale = self.scale();
         let space_names: Vec<String> = self.spaces.iter().map(|s| s.name.clone()).collect();
         let status = self.delegate.status.borrow().clone();
-        let active_id = webview.id();
-        let view = if self.tiles.len() >= 2 && self.tiles.contains(&active_id) {
-            let wvs: Vec<WebView> =
-                self.tiles.iter().filter_map(|id| self.tabs.iter().find(|w| w.id() == *id)).cloned().collect();
-            let k = wvs.iter().position(|w| w.id() == active_id).unwrap_or(0);
-            View::Tiles(wvs, k)
-        } else if is_blank(&webview) {
+        let active_id = self.tabs[self.active].id;
+        let tile_wvs: Vec<WebView> =
+            self.tiles.iter().filter_map(|id| self.index_of(*id)).filter_map(|i| self.tabs[i].wv.clone()).collect();
+        let view = if self.tiles.len() >= 2 && self.tiles.contains(&active_id) && tile_wvs.len() == self.tiles.len() {
+            let k = tile_wvs.iter().position(|w| w.id() == webview.id()).unwrap_or(0);
+            View::Tiles(tile_wvs, k)
+        } else if self.tabs[self.active].is_blank() {
             View::Dashboard
         } else {
-            View::Single(webview.clone())
+            // 깨우는 중이면 썸네일을 덮는다 (텍스처는 처음 한 번만 만든다)
+            let t = &mut self.tabs[self.active];
+            if t.waking
+                && t.thumb_tex.is_none()
+                && let Some(img) = t.thumb.as_deref().and_then(tabs::decode_thumb)
+            {
+                t.thumb_tex = Some(self.egui.egui_ctx.load_texture("eve-thumb", img, egui::TextureOptions::LINEAR));
+            }
+            View::Single(webview.clone(), if t.waking { t.thumb_tex.clone() } else { None })
         };
         let mut visible: Vec<WebViewId> = match &view {
             View::Dashboard => Vec::new(),
-            View::Single(w) => vec![w.id()],
+            View::Single(w, _) => vec![w.id()],
             View::Tiles(ws, _) => ws.iter().map(|w| w.id()).collect(),
         };
         visible.extend(self.peek.iter().map(|p| p.id()));
         self.sync_visibility(&visible);
         let ctxs: HashMap<WebViewId, Rc<OffscreenRenderingContext>> = match &view {
             View::Dashboard => HashMap::new(),
-            View::Single(w) => [(w.id(), self.ctx(w))].into(),
+            View::Single(w, _) => [(w.id(), self.ctx(w))].into(),
             View::Tiles(ws, _) => ws.iter().map(|w| (w.id(), self.ctx(w))).collect(),
         };
         let peek = self.peek.clone().map(|p| {
@@ -976,6 +1376,17 @@ impl Browser {
             (p, ctx, title, url)
         });
         let theme = self.spaces[self.cur_space].theme.clone();
+        let archived: Vec<HistoryView> = self.spaces[self.cur_space]
+            .archive
+            .iter()
+            .map(|a| HistoryView { title: a.title.clone(), url: a.url.clone() })
+            .collect();
+        let memory = self.show_memory.then_some(MemoryView {
+            total: self.mem_total,
+            budget: self.budget,
+            sleep_after_min: self.sleep_after_min,
+            archived: archived.len(),
+        });
         let now = local_time();
         let recent: Vec<HistoryView> = self.history.iter().take(12).cloned().collect();
         let frame = Frame {
@@ -992,6 +1403,8 @@ impl Browser {
             backdrop: self.backdrop.as_ref(),
             status: if self.peek.is_some() { None } else { status.as_deref() },
             tiled: matches!(view, View::Tiles(..)),
+            memory,
+            archived: &archived,
         };
         let (egui, palette, chrome) = (&mut self.egui, &self.palette, &mut self.chrome);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -1001,7 +1414,6 @@ impl Browser {
         let mut hits: Vec<(egui::Rect, WebView)> = Vec::new();
         let mut pane_actions = Vec::new();
         let mut peek_out = None;
-        let mut dash_changed = false;
         egui.run(&self.window, |ui| {
             let mut paint_page = |ui: &mut egui::Ui, lk: &Look, rect: egui::Rect| -> Painted {
                 let mut painted = Painted::default();
@@ -1013,10 +1425,12 @@ impl Browser {
                         if let Some(u) = o.navigate {
                             painted.actions.push(Action::Navigate(u));
                         }
-                        dash_changed |= o.changed;
                     }
-                    View::Single(w) => {
+                    View::Single(w, thumb) => {
                         paint_webview(ui, w, &ctxs[&w.id()], rect, scale);
+                        if let Some(tex) = thumb {
+                            paint_thumb(ui, tex, rect);
+                        }
                         painted.pages.push(rect);
                         hits.push((rect, w.clone()));
                     }
@@ -1049,7 +1463,6 @@ impl Browser {
         self.content = content;
         self.covers = covers;
         self.hits = hits;
-        let _ = dash_changed; // 대시보드는 설정에 들어 있어 아래 save()가 바뀐 것을 저장한다
         for a in pane_actions {
             if let PaneAction::Remove(k) = a
                 && k < self.tiles.len()
@@ -1072,7 +1485,6 @@ impl Browser {
 
         // 페이지 위에서는 페이지가 원하는 커서, 한글 입력도 페이지로
         if self.resize_dir.is_none() && self.in_content(self.cursor_pos) {
-            // (Peek·타일 모두 마지막으로 커서를 바꾼 페이지의 커서)
             self.window.set_cursor(map_cursor(self.delegate.cursor.get()));
         }
         let page_kb = self.page_has_keyboard();
@@ -1183,15 +1595,15 @@ impl Browser {
             Command::AddFavorite(url) => {
                 let (url, title) = match url {
                     Some(u) => (resolve_input(&u), String::new()),
-                    None => match self.active_webview() {
-                        Some(w) if !is_blank(&w) => (url_of(&w), w.page_title().unwrap_or_default()),
+                    None => match self.tabs.get(self.active) {
+                        Some(t) if !t.is_blank() => (t.url.clone(), t.title.clone()),
                         _ => return Flow::Continue,
                     },
                 };
                 self.spaces[self.cur_space].dash.add_favorite(&url, &title);
             }
             Command::EditDashboard => {
-                if !self.active_webview().is_some_and(|w| is_blank(&w)) {
+                if !self.tabs.get(self.active).is_some_and(|t| t.is_blank()) {
                     self.new_tab(Url::parse("about:blank").expect("고정 주소"));
                 }
                 self.chrome.close_address();
@@ -1203,6 +1615,44 @@ impl Browser {
                 Ok(url) => self.open_peek(url),
                 Err(e) => eprintln!("주소를 열 수 없습니다: {u} ({e})"),
             },
+            Command::SleepTab(i) => {
+                if let Some(id) = self.tabs.get(i).map(|t| t.id) {
+                    self.sleep_tab(id);
+                }
+            }
+            Command::SleepUnused => {
+                let list = self.life.sleep_all_unused();
+                self.apply_transitions(list);
+            }
+            Command::SetSleepAfter(m) => {
+                self.sleep_after_min = m;
+                self.life.policy = policy(self.sleep_after_min, self.archive_after_h);
+            }
+            Command::ToggleMemory => {
+                self.show_memory = !self.show_memory;
+                if !self.show_memory {
+                    self.chrome.memory_panel = false;
+                }
+            }
+            Command::ToggleMemoryPanel => {
+                self.show_memory = true;
+                self.chrome.memory_panel = !self.chrome.memory_panel;
+            }
+            Command::ShowArchive => {
+                self.chrome.memory_panel = false;
+                self.chrome.open_palette_with("보관함 ");
+            }
+            Command::RestoreArchived(i) => {
+                let archive = &mut self.spaces[self.cur_space].archive;
+                if i < archive.len() {
+                    let a = archive.remove(i);
+                    match Url::parse(&a.url) {
+                        Ok(u) => self.new_tab(u),
+                        Err(e) => eprintln!("보관함의 주소를 열 수 없습니다: {} ({e})", a.url),
+                    }
+                }
+            }
+            Command::ClearArchive => self.spaces[self.cur_space].archive.clear(),
         }
         self.window.request_redraw();
         Flow::Continue
@@ -1234,6 +1684,7 @@ impl Browser {
             self.delegate.peek_id.set(None);
             // 웹뷰를 놓으면 Servo가 닫고, 따로 쓰던 렌더링 영역(WebRender)도 해제된다
             drop(p);
+            self.trim_at = Some(Instant::now() + Duration::from_secs(3));
         }
         if let Some(w) = self.active_webview() {
             w.set_focused(true);
@@ -1246,8 +1697,11 @@ impl Browser {
         let Some(p) = self.peek.take() else { return };
         self.delegate.peek_id.set(None);
         *self.delegate.status.borrow_mut() = None;
+        let id = self.alloc_id();
+        let now = self.now();
+        self.life.open(id, now);
         let at = (self.active + 1).min(self.tabs.len());
-        self.tabs.insert(at, p);
+        self.tabs.insert(at, Tab::awake(id, p));
         if tile {
             self.tile_with(at);
         } else {
@@ -1257,52 +1711,47 @@ impl Browser {
 
     /// 지금 탭 옆에 `i`번째 탭을 타일로 놓는다 (최대 4개)
     fn tile_with(&mut self, i: usize) {
-        let (Some(a), Some(b)) = (self.active_webview(), self.tabs.get(i).cloned()) else { return };
-        if a.id() == b.id() {
+        let (Some(a), Some(b)) = (self.tabs.get(self.active).map(|t| t.id), self.tabs.get(i).map(|t| t.id)) else {
+            return;
+        };
+        if a == b {
             return;
         }
-        if self.tiles.contains(&a.id()) {
-            if !self.tiles.contains(&b.id()) && self.tiles.len() < panes::MAX_TILES {
-                self.tiles.push(b.id());
+        if self.tiles.contains(&a) {
+            if !self.tiles.contains(&b) && self.tiles.len() < panes::MAX_TILES {
+                self.tiles.push(b);
             }
         } else {
-            self.tiles = vec![a.id(), b.id()];
+            self.tiles = vec![a, b];
         }
         self.ensure_own_contexts();
+        self.focus_life();
         self.window.request_redraw();
     }
 
-    /// 타일의 웹뷰들은 서로 다른 렌더링 영역을 써야 동시에 보인다.
-    /// 공용 영역을 쓰는 탭이 둘 이상이면, 두 번째부터 따로 그리는 영역에서 다시 연다 (페이지를 다시 불러온다)
+    /// 타일의 웹뷰들은 서로 다른 렌더링 영역을 써야 동시에 보인다. 잠든 탭은 깨우고,
+    /// 공용 영역을 쓰는 탭이 둘 이상이면 두 번째부터 따로 그리는 영역에서 다시 연다 (페이지를 다시 불러온다)
     fn ensure_own_contexts(&mut self) {
         let mut shared_used = false;
         for k in 0..self.tiles.len() {
-            let id = self.tiles[k];
-            let Some(i) = self.tabs.iter().position(|w| w.id() == id) else { continue };
-            if self.ctx_of.contains_key(&id) {
+            let Some(i) = self.index_of(self.tiles[k]) else { continue };
+            if self.tabs[i].is_asleep() {
+                self.wake(i);
+            }
+            let Some(old) = self.tabs[i].wv.clone() else { continue };
+            if self.ctx_of.contains_key(&old.id()) {
                 continue;
             }
             if !shared_used {
                 shared_used = true;
                 continue;
             }
-            let old = self.tabs[i].clone();
             let url = old.url().unwrap_or_else(|| Url::parse("about:blank").expect("고정 주소"));
             let new = self.build_own(url);
-            self.tiles[k] = new.id();
-            self.shown.remove(&old.id());
-            self.tabs[i] = new;
+            self.forget(old.id());
+            self.tabs[i].wv = Some(new);
         }
     }
-}
-
-fn url_of(w: &WebView) -> String {
-    w.url().map(|u| u.to_string()).unwrap_or_else(|| "about:blank".into())
-}
-
-/// 새 탭(빈 페이지)인가: 대시보드를 보여 준다
-fn is_blank(w: &WebView) -> bool {
-    w.url().is_none_or(|u| u.as_str() == "about:blank")
 }
 
 fn local_time() -> LocalTime {
@@ -1343,6 +1792,22 @@ fn paint_webview(ui: &mut egui::Ui, wv: &WebView, ctx: &Rc<OffscreenRenderingCon
             })),
         });
     }
+}
+
+/// 깨우는 중인 탭: 마지막 화면 썸네일을 위쪽에 맞춰 덮는다 (빈 화면 대신)
+fn paint_thumb(ui: &mut egui::Ui, tex: &egui::TextureHandle, rect: egui::Rect) {
+    let [w, h] = tex.size();
+    let shown_h = rect.width() * h as f32 / w.max(1) as f32;
+    let img = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), shown_h));
+    let p = ui.painter().with_clip_rect(rect);
+    p.rect_filled(rect, 0.0_f32, egui::Color32::WHITE);
+    p.image(tex.id(), img, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+    // 다시 불러오는 중임을 알리는 얇은 막대
+    let t = ui.input(|i| i.time) as f32;
+    let x = rect.min.x + (t * 0.8).fract() * rect.width();
+    let bar = egui::Rect::from_min_size(egui::pos2(x - 60.0, rect.min.y), egui::vec2(120.0, 2.0)).intersect(rect);
+    p.rect_filled(bar, 1.0_f32, egui::Color32::from_rgb(0x4C, 0x7D, 0xF0));
+    ui.ctx().request_repaint();
 }
 
 fn map_mouse_button(b: winit::event::MouseButton) -> Option<MouseButton> {

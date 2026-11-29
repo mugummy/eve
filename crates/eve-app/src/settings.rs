@@ -15,14 +15,51 @@ use eve_ui::{HistoryView, TabLayout};
 
 pub const HISTORY_MAX: usize = 300;
 
+/// 저장된 탭: 주소와 제목 (다시 켜면 잠든 탭으로 복원되어 제목이 바로 보인다)
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct SavedTab {
+    pub url: String,
+    pub title: String,
+    /// 보관함에 들어간 시각 (유닉스 초). 열린 탭은 0
+    pub at: u64,
+}
+
+impl SavedTab {
+    pub fn new(url: &str, title: &str) -> Self {
+        SavedTab { url: url.into(), title: title.into(), at: 0 }
+    }
+
+    fn parse(v: &str) -> Option<Self> {
+        let mut it = v.split('\t');
+        let url = it.next()?.trim().to_string();
+        let title = it.next().unwrap_or("").trim().to_string();
+        let at = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0);
+        (!url.is_empty()).then_some(SavedTab { url, title, at })
+    }
+
+    fn line(&self) -> String {
+        let c = |v: &str| v.replace(['\n', '\r', '\t'], " ");
+        if self.at > 0 {
+            format!("{}\t{}\t{}", c(&self.url), c(&self.title), self.at)
+        } else {
+            format!("{}\t{}", c(&self.url), c(&self.title))
+        }
+    }
+}
+
+/// 보관함에 둘 최대 개수 (넘으면 오래된 것부터 지운다)
+pub const ARCHIVE_MAX: usize = 200;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpaceCfg {
     pub name: String,
     /// 기본 테마 이름, 그림 파일이면 "file"
     pub theme: String,
     pub file: Option<String>,
-    pub tabs: Vec<String>,
+    pub tabs: Vec<SavedTab>,
     pub active: usize,
+    /// 오래 안 쓴 잠든 탭 (탭 목록에서는 숨기고, 팔레트·메모리 창에서 찾는다)
+    pub archive: Vec<SavedTab>,
     /// 새 탭 대시보드 (배치와 위젯 내용)
     pub dash: Dashboard,
     /// 타일로 나란히 보는 탭 번호 (2~4개, 없으면 빈 목록)
@@ -39,6 +76,7 @@ impl SpaceCfg {
             file: None,
             tabs: Vec::new(),
             active: 0,
+            archive: Vec::new(),
             dash: Dashboard::default(),
             tiles: Vec::new(),
             ratio: [0.5, 0.5],
@@ -54,6 +92,14 @@ pub struct Settings {
     pub glass: bool,
     pub spaces: Vec<SpaceCfg>,
     pub active_space: usize,
+    /// 메모리 표시 (끄면 숫자는 사라지고 등불 점만 남는다)
+    pub show_memory: bool,
+    /// 이 시간(분) 동안 안 본 탭은 재운다. 0이면 끔
+    pub sleep_after_min: u32,
+    /// 잠든 채 이 시간(시간)이 지나면 보관함으로. 0이면 끔
+    pub archive_after_h: u32,
+    /// Eve 전체 메모리 예산 (MB). 0이면 RAM의 25%
+    pub budget_mb: u32,
 }
 
 impl Default for Settings {
@@ -65,6 +111,10 @@ impl Default for Settings {
             glass: true,
             spaces: vec![SpaceCfg::new("개인", "ink")],
             active_space: 0,
+            show_memory: true,
+            sleep_after_min: 30,
+            archive_after_h: 24,
+            budget_mb: 0,
         }
     }
 }
@@ -92,7 +142,8 @@ impl Settings {
                 (Some(sp), "name") if !v.is_empty() => sp.name = v.to_string(),
                 (Some(sp), "theme") if !v.is_empty() => sp.theme = v.to_string(),
                 (Some(sp), "file") => sp.file = (!v.is_empty()).then(|| v.to_string()),
-                (Some(sp), "tab") if !v.is_empty() => sp.tabs.push(v.to_string()),
+                (Some(sp), "tab") => sp.tabs.extend(SavedTab::parse(v)),
+                (Some(sp), "archived") => sp.archive.extend(SavedTab::parse(v)),
                 (Some(sp), "active") => sp.active = v.parse().unwrap_or(0),
                 (Some(sp), "tiles") => sp.tiles = v.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
                 (Some(sp), "ratio") => {
@@ -109,6 +160,10 @@ impl Settings {
                 (None, "focus") => s.focus = flag(v),
                 (None, "glass") => s.glass = flag(v),
                 (None, "active_space") => s.active_space = v.parse().unwrap_or(0),
+                (None, "show_memory") => s.show_memory = flag(v),
+                (None, "sleep_after_min") => s.sleep_after_min = v.parse().unwrap_or(30),
+                (None, "archive_after_h") => s.archive_after_h = v.parse().unwrap_or(24),
+                (None, "budget_mb") => s.budget_mb = v.parse().unwrap_or(0),
                 _ => {}
             }
         }
@@ -120,6 +175,10 @@ impl Settings {
                 sp.theme = "ink".into();
             }
             sp.active = sp.active.min(sp.tabs.len().saturating_sub(1));
+            if sp.archive.len() > ARCHIVE_MAX {
+                let cut = sp.archive.len() - ARCHIVE_MAX;
+                sp.archive.drain(..cut);
+            }
             // 타일은 열린 탭 안에서, 겹치지 않게, 2~4개
             let n = sp.tabs.len();
             let mut seen = Vec::new();
@@ -144,6 +203,13 @@ impl Settings {
         o += &format!("layout={}\n", if self.layout == TabLayout::Top { "top" } else { "vertical" });
         o += &format!("sidebar={}\nfocus={}\nglass={}\n", b(self.sidebar), b(self.focus), b(self.glass));
         o += &format!("active_space={}\n", self.active_space);
+        o += &format!(
+            "show_memory={}\nsleep_after_min={}\narchive_after_h={}\nbudget_mb={}\n",
+            b(self.show_memory),
+            self.sleep_after_min,
+            self.archive_after_h,
+            self.budget_mb
+        );
         for sp in &self.spaces {
             // 줄바꿈이 들어가면 파일 구조가 깨지므로 지운다
             let clean = |v: &str| v.replace(['\n', '\r'], " ");
@@ -153,7 +219,10 @@ impl Settings {
             }
             o += &format!("active={}\n", sp.active);
             for t in &sp.tabs {
-                o += &format!("tab={}\n", clean(t));
+                o += &format!("tab={}\n", t.line());
+            }
+            for t in &sp.archive {
+                o += &format!("archived={}\n", t.line());
             }
             if !sp.tiles.is_empty() {
                 let list: Vec<String> = sp.tiles.iter().map(|t| t.to_string()).collect();
@@ -229,7 +298,10 @@ mod tests {
         let mut s = Settings { layout: TabLayout::Top, glass: false, active_space: 1, ..Settings::default() };
         let mut work = SpaceCfg::new("업무", "file");
         work.file = Some("C:\\사진\\산.jpg".into());
-        work.tabs = vec!["https://github.com/".into(), "https://servo.org/".into()];
+        work.tabs = vec![SavedTab::new("https://github.com/", "GitHub"), SavedTab::new("https://servo.org/", "")];
+        work.archive = vec![SavedTab { url: "https://old.test/".into(), title: "옛 탭".into(), at: 1_790_000_000 }];
+        s.show_memory = false;
+        s.sleep_after_min = 15;
         work.active = 1;
         work.tiles = vec![0, 1];
         work.ratio = [0.625, 0.5];

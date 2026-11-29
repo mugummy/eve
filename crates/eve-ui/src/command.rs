@@ -36,6 +36,19 @@ pub enum Command {
     Untile,
     /// 이 주소를 미리보기(Peek)로
     Peek(String),
+    /// 이 탭을 재운다 (웹뷰를 내리고 주소·썸네일만 남김)
+    SleepTab(usize),
+    /// 지금 보는 탭을 빼고 모두 재운다
+    SleepUnused,
+    /// 안 본 지 이만큼(분) 지나면 재운다. 0이면 끔
+    SetSleepAfter(u32),
+    ToggleMemory,
+    ToggleMemoryPanel,
+    /// 팔레트에 보관함 목록을 띄운다
+    ShowArchive,
+    /// 보관함의 탭을 다시 연다
+    RestoreArchived(usize),
+    ClearArchive,
 }
 
 /// 팔레트에 보일 기록 한 줄
@@ -208,6 +221,36 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         }
         return items;
     }
+    if let Some(rest) = q.strip_prefix("보관함").or_else(|| q.strip_prefix("archive")) {
+        let rest = rest.trim();
+        for (i, h) in f.archived.iter().enumerate().rev() {
+            if rest.is_empty() || score(rest, &h.title).or_else(|| score(rest, &h.url)).is_some() {
+                push(
+                    &mut items,
+                    "",
+                    if h.title.is_empty() { crate::chrome::short_url(&h.url) } else { h.title.clone() },
+                    crate::chrome::short_url(&h.url),
+                    "다시 열기".into(),
+                    Some(Icon::Plus),
+                    Run::Act(Action::Command(Command::RestoreArchived(i))),
+                );
+            }
+        }
+        if !f.archived.is_empty() && rest.is_empty() {
+            push(
+                &mut items,
+                "",
+                "보관함 비우기".into(),
+                format!("{}개", f.archived.len()),
+                String::new(),
+                Some(Icon::Close),
+                Run::Act(Action::Command(Command::ClearArchive)),
+            );
+        }
+        if !items.is_empty() || rest.is_empty() {
+            return items;
+        }
+    }
     if let Some(rest) = q.strip_prefix("미리보기 ").or_else(|| q.strip_prefix("peek ")) {
         let url = rest.trim().to_string();
         if !url.is_empty() {
@@ -283,6 +326,20 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         };
         scored(&mut items, it, &[&h.title, &h.url], "기록");
     }
+    if !q.is_empty() {
+        for (i, h) in f.archived.iter().enumerate().rev() {
+            let it = Item {
+                section: "보관함",
+                title: if h.title.is_empty() { crate::chrome::short_url(&h.url) } else { h.title.clone() },
+                detail: crate::chrome::short_url(&h.url),
+                hint: String::new(),
+                icon: None,
+                run: Run::Act(Action::Command(Command::RestoreArchived(i))),
+                score: 0,
+            };
+            scored(&mut items, it, &[&h.title, &h.url], "보관함");
+        }
+    }
     for (i, s) in f.spaces.iter().enumerate() {
         if i == f.active_space {
             continue;
@@ -357,6 +414,16 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         c("대시보드 편집", "dashboard widget 위젯 새 탭", "", Icon::Edit, cmd(Command::EditDashboard)),
         c("다른 탭과 나란히 보기 (타일)", "tile split 분할 나란히", "", Icon::Split, Run::Prefill("타일 ")),
         c("링크 미리보기 (Peek)", "peek preview 미리보기", "Shift+클릭", Icon::Search, Run::Prefill("미리보기 ")),
+        c("안 쓰는 탭 모두 재우기", "sleep memory 메모리 절약", "", Icon::Collapse, cmd(Command::SleepUnused)),
+        c("메모리 창 열기", "memory 메모리 사용량", "", Icon::Focus, cmd(Command::ToggleMemoryPanel)),
+        c(
+            if f.memory.is_some() { "메모리 표시 끄기" } else { "메모리 표시 켜기" },
+            "memory 메모리 표시",
+            "",
+            Icon::Focus,
+            cmd(Command::ToggleMemory),
+        ),
+        c("보관함 보기", "archive 보관함 오래된 탭", "", Icon::Spaces, Run::Prefill("보관함 ")),
     ];
     if f.tiled {
         cmds.push(c("타일 해제", "untile split 분할", "", Icon::Split, cmd(Command::Untile)));
@@ -386,12 +453,13 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         "" => 0,
         "탭" => 1,
         "기록" => 2,
-        "공간" => 3,
-        _ => 4,
+        "보관함" => 3,
+        "공간" => 4,
+        _ => 5,
     };
     items.sort_by(|a, b| order(a.section).cmp(&order(b.section)).then(b.score.cmp(&a.score)));
-    let caps = if q.is_empty() { [9, 5, 3, 3, 5] } else { [9, 4, 4, 3, 6] };
-    let mut count = [0usize; 5];
+    let caps = if q.is_empty() { [9, 5, 3, 0, 3, 5] } else { [9, 4, 4, 3, 3, 6] };
+    let mut count = [0usize; 6];
     items.retain(|i| {
         let k = order(i.section);
         count[k] += 1;
@@ -639,18 +707,27 @@ mod tests {
             backdrop: None,
             status: None,
             tiled: false,
+            memory: None,
+            archived: &[],
         }
     }
 
     #[test]
     fn palette_results() {
         let tabs = [
-            TabView { title: "GitHub".into(), url: "https://github.com/".into(), loading: false, lamp: Lamp::Active },
+            TabView {
+                title: "GitHub".into(),
+                url: "https://github.com/".into(),
+                loading: false,
+                lamp: Lamp::Active,
+                memory: None,
+            },
             TabView {
                 title: "러스트".into(),
                 url: "https://ko.wikipedia.org/".into(),
                 loading: false,
                 lamp: Lamp::Background,
+                memory: None,
             },
         ];
         let hist = [HistoryView { title: "Servo".into(), url: "https://servo.org/".into() }];

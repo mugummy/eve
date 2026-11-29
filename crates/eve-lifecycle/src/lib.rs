@@ -124,6 +124,21 @@ impl Lifecycle {
         });
     }
 
+    /// 잠든 채로 연다 (다시 켰을 때 복원한 탭: 볼 때까지 엔진에 올리지 않는다)
+    pub fn open_asleep(&mut self, id: TabId, now: Duration) {
+        self.open(id, now);
+        if let Some(t) = self.get_mut(id) {
+            t.state = TabState::Asleep;
+        }
+    }
+
+    /// 상태를 직접 정한다 (사용자가 "이 탭 재우기"를 눌렀을 때 등)
+    pub fn set_state(&mut self, id: TabId, state: TabState) {
+        if let Some(t) = self.get_mut(id) {
+            t.state = state;
+        }
+    }
+
     pub fn close(&mut self, id: TabId) {
         self.tabs.retain(|t| t.id != id);
     }
@@ -251,6 +266,17 @@ mod tests {
         }
         l.focus(1, &[], mins(0));
         l
+    }
+
+    #[test]
+    fn restored_tabs_sleep_until_focused() {
+        let mut l = Lifecycle::new(Policy::default());
+        l.open_asleep(7, mins(0));
+        assert_eq!(l.get(7).unwrap().state, TabState::Asleep);
+        l.focus(7, &[], mins(1));
+        assert_eq!(l.get(7).unwrap().state, TabState::Active);
+        l.set_state(7, TabState::Asleep);
+        assert_eq!(l.get(7).unwrap().state, TabState::Asleep);
     }
 
     #[test]

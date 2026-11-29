@@ -61,3 +61,21 @@ pub fn children(pid: Pid) -> io::Result<Vec<Pid>> {
         Ok(out)
     }
 }
+
+pub fn system_total() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: dwLength를 채운 구조체를 넘긴다
+    unsafe {
+        let mut st: MEMORYSTATUSEX = mem::zeroed();
+        st.dwLength = mem::size_of::<MEMORYSTATUSEX>() as u32;
+        (GlobalMemoryStatusEx(&mut st) != 0).then_some(st.ullTotalPhys)
+    }
+}
+
+pub fn release_free_memory() {
+    use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+    // SAFETY: 프로세스 기본 힙의 빈 블록을 합치고 쓰지 않는 페이지를 돌려준다
+    unsafe {
+        HeapCompact(GetProcessHeap(), 0);
+    }
+}

@@ -32,3 +32,23 @@ pub fn children(pid: Pid) -> io::Result<Vec<Pid>> {
     }
     Ok(out)
 }
+
+pub fn system_total() -> Option<u64> {
+    let text = fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb * 1024)
+}
+
+#[cfg(target_env = "gnu")]
+unsafe extern "C" {
+    fn malloc_trim(pad: usize) -> i32;
+}
+
+pub fn release_free_memory() {
+    // SAFETY: glibc 함수. 인자 0은 "남길 여유 없음"이며 언제 불러도 안전하다
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        malloc_trim(0);
+    }
+}
