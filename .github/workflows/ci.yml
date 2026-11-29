@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "claude/**"]
+    branches: ["main"]
     # v0.1.0 같은 태그를 붙이면 설치 파일로 GitHub 릴리스를 만든다
     tags: ["v*"]
   pull_request:
