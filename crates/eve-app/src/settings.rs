@@ -118,6 +118,12 @@ pub struct Settings {
     pub window_wallpaper: bool,
     /// 창 버튼을 오른쪽에 둔다 (기본: 왼쪽 — 웹 화면을 넓게)
     pub controls_right: bool,
+    /// 새 버전을 하루 한 번 확인한다
+    pub update_check: bool,
+    /// 마지막으로 확인한 때 (유닉스 초)
+    pub update_last: u64,
+    /// 건너뛰기로 한 버전 ("0.2.0")
+    pub update_skip: String,
     /// AI가 할 수 있는 일의 범위
     pub ai_perms: eve_ai::perm::Permissions,
 }
@@ -143,6 +149,9 @@ impl Default for Settings {
             ai: eve_ai::Config::claude(),
             window_wallpaper: false,
             controls_right: false,
+            update_check: true,
+            update_last: 0,
+            update_skip: String::new(),
             ai_perms: eve_ai::perm::Permissions::default(),
         }
     }
@@ -197,6 +206,9 @@ impl Settings {
                 (None, "web_dark") => s.web_dark = flag(v),
                 (None, "window_wallpaper") => s.window_wallpaper = flag(v),
                 (None, "controls_right") => s.controls_right = flag(v),
+                (None, "update_check") => s.update_check = flag(v),
+                (None, "update_last") => s.update_last = v.trim().parse().unwrap_or(0),
+                (None, "update_skip") => s.update_skip = v.trim().to_string(),
                 (None, k) if s.ai_perms.apply_line(k, v) => {}
                 (None, "never_save") if !v.is_empty() => s.never_save.push(v.to_string()),
                 (None, "ai_kind") => {
@@ -263,6 +275,12 @@ impl Settings {
             b(self.web_dark),
             b(self.window_wallpaper),
             b(self.controls_right)
+        );
+        o += &format!(
+            "update_check={}\nupdate_last={}\nupdate_skip={}\n",
+            b(self.update_check),
+            self.update_last,
+            self.update_skip
         );
         o += &format!(
             "ai_kind={}\nai_model={}\nai_base={}\nai_effort={}\n",
@@ -383,6 +401,9 @@ mod tests {
         s.web_dark = true;
         s.window_wallpaper = true;
         s.controls_right = true;
+        s.update_check = false;
+        s.update_last = 1_790_000_000;
+        s.update_skip = "0.2.0".into();
         s.ai_perms.set(eve_ai::perm::Act::Click, eve_ai::perm::Policy::Ask);
         s.ai_perms.block_site("bank.test");
         s.ai = eve_ai::Config::local();

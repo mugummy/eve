@@ -107,14 +107,59 @@ pub fn get(url: &str, timeout: Duration) -> Result<String, NetError> {
     String::from_utf8(buf).map_err(|_| NetError::Other(format!("{url}: UTF-8이 아닙니다")))
 }
 
+/// 파일 하나를 GET으로 받는다 (`max` 바이트까지). 넘겨주기(redirect)를 따라간다
+pub fn get_bytes(url: &str, timeout: Duration, max: usize) -> Result<Vec<u8>, NetError> {
+    let mut buf = Vec::new();
+    send(Request::get(url, timeout), |chunk| {
+        buf.extend_from_slice(chunk);
+        buf.len() <= max
+    })?;
+    if buf.len() > max {
+        return Err(NetError::Other(format!("{url}: 너무 큽니다")));
+    }
+    Ok(buf)
+}
+
 /// 요청을 보내고 응답 본문을 받는 대로 `on_chunk`에 넘긴다 (스트리밍).
 /// `on_chunk`가 `false`를 돌려주면 받기를 그만둔다. 성공 상태가 아니면 본문을 모아 [`NetError::Status`]로 돌려준다.
-pub fn send(req: Request, on_chunk: impl FnMut(&[u8]) -> bool) -> Result<(), NetError> {
+/// GET은 넘겨주기(301·302·303·307·308)를 5번까지 따라간다 (GitHub 릴리스 파일은 다른 서버로 넘겨준다)
+pub fn send(req: Request, mut on_chunk: impl FnMut(&[u8]) -> bool) -> Result<(), NetError> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| NetError::Other(e.to_string()))?;
-    rt.block_on(run(req, on_chunk))
+    let mut url = req.url.to_string();
+    for _ in 0..6 {
+        let hop = Request {
+            method: req.method,
+            url: &url,
+            headers: req.headers.clone(),
+            body: req.body.clone(),
+            timeout: req.timeout,
+            cancel: req.cancel.clone(),
+        };
+        match rt.block_on(run(hop, &mut on_chunk))? {
+            None => return Ok(()),
+            Some(next) if req.method == "GET" => url = resolve(&url, &next),
+            Some(_) => return Err(NetError::Other(format!("{url}: 다른 주소로 넘겨줬습니다"))),
+        }
+    }
+    Err(NetError::Other(format!("{url}: 넘겨주기가 너무 많습니다")))
+}
+
+/// 넘겨주기 주소(상대 주소일 수 있다) → 절대 주소
+fn resolve(base: &str, loc: &str) -> String {
+    if loc.starts_with("http://") || loc.starts_with("https://") {
+        return loc.to_string();
+    }
+    let (scheme, rest) = base.split_once("://").unwrap_or(("https", base));
+    let host = rest.split('/').next().unwrap_or("");
+    if let Some(p) = loc.strip_prefix('/') {
+        format!("{scheme}://{host}/{p}")
+    } else {
+        let dir = base.rsplit_once('/').map(|(d, _)| d).unwrap_or(base);
+        format!("{dir}/{loc}")
+    }
 }
 
 fn tls_config() -> Result<rustls::ClientConfig, NetError> {
@@ -159,7 +204,8 @@ fn cancelled(req: &Request) -> bool {
     req.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
 }
 
-async fn run(req: Request<'_>, on_chunk: impl FnMut(&[u8]) -> bool) -> Result<(), NetError> {
+/// 한 번 요청한다. 넘겨주기 응답이면 `Some(넘겨줄 주소)`
+async fn run(req: Request<'_>, on_chunk: impl FnMut(&[u8]) -> bool) -> Result<Option<String>, NetError> {
     let uri: hyper::Uri = req.url.parse().map_err(|e| NetError::Other(format!("주소: {e}")))?;
     let host = uri.host().unwrap_or("").to_string();
     let proxy_var = if uri.scheme_str() == Some("http") { "HTTP_PROXY" } else { "HTTPS_PROXY" };
@@ -193,7 +239,7 @@ async fn request<C>(
     uri: hyper::Uri,
     req: Request<'_>,
     mut on_chunk: impl FnMut(&[u8]) -> bool,
-) -> Result<(), NetError>
+) -> Result<Option<String>, NetError>
 where
     C: Service<hyper::Uri> + Clone + Send + Sync + 'static,
     C::Response: Read + Write + Connection + Unpin + Send + 'static,
@@ -222,6 +268,11 @@ where
         }
     };
     let status = resp.status();
+    if status.is_redirection()
+        && let Some(loc) = resp.headers().get("location").and_then(|v| v.to_str().ok())
+    {
+        return Ok(Some(loc.to_string()));
+    }
     let mut body: Incoming = resp.into_body();
     if !status.is_success() {
         let mut text = Vec::new();
@@ -232,7 +283,7 @@ where
         .await;
         return Err(NetError::Status { status: status.as_u16(), body: String::from_utf8_lossy(&text).into_owned() });
     }
-    read_body(&mut body, &req, &mut on_chunk).await
+    read_body(&mut body, &req, &mut on_chunk).await.map(|_| None)
 }
 
 async fn read_body(
@@ -346,6 +397,35 @@ mod tests {
         assert!(seen.starts_with("POST /v1/x HTTP/1.1"));
         assert!(seen.to_lowercase().contains("x-api-key: k"));
         assert!(seen.ends_with("{\"hi\":1}"));
+    }
+
+    #[test]
+    fn redirects_are_followed_for_get() {
+        // 첫 서버는 두 번째 서버로 넘겨준다
+        let (url2, h2) = mock("200 OK", vec!["final"], Duration::ZERO);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let target = url2.clone();
+        let h1 = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut s = s;
+            let _ = write!(s, "HTTP/1.1 302 Found\r\nlocation: {target}\r\ncontent-length: 0\r\n\r\n");
+        });
+        let got = get_bytes(&format!("http://{addr}/start"), Duration::from_secs(5), 100).unwrap();
+        assert_eq!(got, b"final");
+        h1.join().unwrap();
+        h2.join().unwrap();
+        assert_eq!(resolve("https://a.com/x/y", "/z"), "https://a.com/z");
+        assert_eq!(resolve("https://a.com/x/y", "z"), "https://a.com/x/z");
+        assert_eq!(resolve("https://a.com/x", "https://b.com/q"), "https://b.com/q");
     }
 
     #[test]

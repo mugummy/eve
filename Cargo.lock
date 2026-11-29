@@ -1692,7 +1692,7 @@ dependencies = [
 
 [[package]]
 name = "eve-ai"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "eve-net",
  "serde_json",
@@ -1700,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "eve-app"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "egui",
@@ -1714,6 +1714,7 @@ dependencies = [
  "eve-shield",
  "eve-theme",
  "eve-ui",
+ "eve-update",
  "eve-vault",
  "image",
  "objc2 0.6.5",
@@ -1722,11 +1723,12 @@ dependencies = [
  "url",
  "windows-sys 0.61.2",
  "winit",
+ "winresource",
 ]
 
 [[package]]
 name = "eve-engine"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "dpi",
  "euclid",
@@ -1739,11 +1741,11 @@ dependencies = [
 
 [[package]]
 name = "eve-lifecycle"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "eve-memory"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -1751,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "eve-net"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -1766,7 +1768,7 @@ dependencies = [
 
 [[package]]
 name = "eve-shield"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "adblock",
  "eve-memory",
@@ -1775,11 +1777,11 @@ dependencies = [
 
 [[package]]
 name = "eve-theme"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "eve-ui"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
  "eve-theme",
@@ -1788,8 +1790,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "eve-update"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "eve-net",
+ "serde_json",
+]
+
+[[package]]
 name = "eve-vault"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "security-framework",
@@ -9319,6 +9330,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winresource"
+version = "0.1.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
+dependencies = [
+ "toml 1.2.3+spec-1.1.0",
+ "version_check",
 ]
 
 [[package]]

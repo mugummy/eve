@@ -101,6 +101,8 @@ pub struct Frame<'a> {
     pub see_through: bool,
     /// 유리 카드 안에 비칠 흐린 바탕화면
     pub desk: Option<&'a crate::backdrop::Desk>,
+    /// 오른쪽 아래 알림 카드 (업데이트·정보)
+    pub info: Option<crate::info::InfoCard>,
     /// 마우스를 올린 링크 주소
     pub status: Option<&'a str>,
     /// 지금 타일 화면인가
@@ -383,6 +385,9 @@ pub fn draw(
     if let (Some(r), Some(v)) = (ai_rect, f.ai.as_ref()) {
         ai::panel(ui, lk, &mut st.ai, v, r, &mut out);
         covers.push(r);
+    }
+    if let Some(c) = &f.info {
+        covers.push(crate::info::draw(ui, lk, content, c, &mut out));
     }
     if st.palette.open {
         command::draw(ui, lk, st, f, &mut out);

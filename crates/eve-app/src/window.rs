@@ -57,6 +57,7 @@ use crate::tabs::{self, Probe, Tab, TabId};
 use crate::{cli, look};
 
 mod agent;
+mod update;
 
 /// 수명 주기·예산 점검 주기
 const TICK: Duration = Duration::from_secs(5);
@@ -453,6 +454,15 @@ struct Browser {
     /// 유리 카드 안에 비칠 흐린 바탕화면, 그리고 그것을 읽는 중인 스레드
     desk: Option<eve_ui::backdrop::Desk>,
     desk_rx: Option<Receiver<Option<(eve_ui::wallpaper::Image, egui::Vec2)>>>,
+    /// 업데이트 확인·설치와 알림 카드
+    upd: update::Updater,
+}
+
+/// 창 아이콘 (작업 표시줄·Alt+Tab). macOS는 앱 묶음의 아이콘을 쓴다
+fn window_icon() -> Option<winit::window::Icon> {
+    let img = image::load_from_memory(include_bytes!("../../../assets/icon/eve-64.png")).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    winit::window::Icon::from_rgba(img.into_raw(), w, h).ok()
 }
 
 fn policy(sleep_after_min: u32, archive_after_h: u32) -> Policy {
@@ -492,7 +502,7 @@ impl Browser {
             .with_min_inner_size(LogicalSize::new(640.0, 400.0))
             // 창 유리를 쓸 수 있으면 투명 창으로 만든다 (켜고 끄는 것은 실행 중에도 된다)
             .with_transparent(crate::glass::available());
-        let window = Rc::new(event_loop.create_window(attrs)?);
+        let window = Rc::new(event_loop.create_window(attrs.with_window_icon(window_icon()))?);
         let window_ctx = Rc::new(
             WindowRenderingContext::new(event_loop.display_handle()?, window.window_handle()?, window.inner_size())
                 .map_err(|e| format!("렌더링 영역: {e:?}"))?,
@@ -689,7 +699,9 @@ impl Browser {
             glass_ok: false,
             desk: None,
             desk_rx: None,
+            upd: update::Updater::new(cfg.update_check, cfg.update_last, cfg.update_skip.clone()),
         };
+        b.update_on_start();
         b.glass_ok = crate::glass::available();
         if b.chrome.glass && b.glass_ok {
             b.load_desktop();
@@ -992,6 +1004,9 @@ impl Browser {
             ai: self.ai.cfg.clone(),
             ai_perms: self.ai.perms.clone(),
             controls_right: self.chrome.controls == eve_ui::ControlsSide::Right,
+            update_check: self.upd.check,
+            update_last: self.upd.last,
+            update_skip: self.upd.skip.clone(),
             window_wallpaper: self.window_wallpaper,
         }
     }
@@ -1694,6 +1709,9 @@ impl Browser {
         self.timers();
         self.absorb_logins();
         self.ai_tick();
+        if self.update_tick() == Flow::Exit {
+            return Flow::Exit;
+        }
         self.poll_desktop();
         // 몇 초마다 점검할 수 있게 깨워 둔다
         self.egui.egui_ctx.request_repaint_after(TICK);
@@ -1798,6 +1816,7 @@ impl Browser {
         let frame = Frame {
             see_through,
             desk: if see_through { self.desk.as_ref() } else { None },
+            info: self.upd.card.clone(),
             window_wallpaper,
             ai: ai_view,
             tabs: &tabs,
@@ -1988,7 +2007,7 @@ impl Browser {
 
 impl Browser {
     fn command(&mut self, c: Command) -> Flow {
-        if self.ai_command(&c) {
+        if self.ai_command(&c) || self.update_command(&c) {
             return Flow::Continue;
         }
         match c {
@@ -2172,6 +2191,15 @@ impl Browser {
             | Command::ExtDelete(_)
             | Command::ShowExtensions => {}
             Command::ToggleWindowWallpaper => self.window_wallpaper = !self.window_wallpaper,
+            // 업데이트·정보 명령은 위의 `update_command`가 이미 처리했다
+            Command::UpdateCheckNow
+            | Command::UpdateInstall
+            | Command::UpdateNotes
+            | Command::UpdateSkip
+            | Command::InfoClose
+            | Command::ToggleUpdateCheck
+            | Command::ShowAbout
+            | Command::OpenUrl(_) => {}
             Command::ToggleControlsSide => {
                 self.chrome.controls = match self.chrome.controls {
                     eve_ui::ControlsSide::Left => eve_ui::ControlsSide::Right,

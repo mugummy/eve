@@ -13,7 +13,8 @@ pub const USAGE: &str = "사용법:
   --single-process        웹 콘텐츠를 별도 프로세스 없이 실행
   --lean                  스레드와 메모리 캐시를 줄인 절약 모드
   --report                --measure와 함께: Servo가 잰 메모리 내역(항목별·페이지별)
-  --profile <폴더>        설정·세션·기록을 저장할 폴더 (기본: OS 설정 폴더)";
+  --profile <폴더>        설정·세션·기록을 저장할 폴더 (기본: OS 설정 폴더)
+  --version               버전을 보여줍니다";
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
@@ -31,6 +32,7 @@ pub enum Command {
         detail: bool,
     },
     Help,
+    Version,
 }
 
 #[derive(Debug, PartialEq)]
@@ -48,6 +50,7 @@ pub const DEFAULT_URL: &str = "https://servo.org";
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut it = args.into_iter();
     let (mut screenshot, mut measure, mut help) = (None, false, false);
+    let mut version = false;
     let (mut size, mut timeout_secs, mut single_process, mut lean) = ((1280, 800), 30, false, false);
     let mut url = None;
     let mut profile = None;
@@ -55,6 +58,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-h" | "--help" => help = true,
+            "-V" | "--version" => version = true,
             "--screenshot" => {
                 screenshot = Some(PathBuf::from(it.next().ok_or("--screenshot 뒤에 저장할 파일 이름이 필요합니다")?))
             }
@@ -85,6 +89,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     }
     let command = if help {
         Command::Help
+    } else if version {
+        Command::Version
     } else if let Some(out) = screenshot {
         Command::Screenshot { url: url.ok_or("--screenshot에는 주소가 필요합니다")?, out }
     } else if measure {
@@ -122,6 +128,7 @@ mod tests {
         assert!(p("--screenshot a.png").is_err());
         assert!(p("--size 0x10 a.com").is_err());
         assert!(p("--bogus").is_err());
+        assert_eq!(p("--version").unwrap().command, Command::Version);
         assert!(p("a.com b.com").is_err());
     }
 }

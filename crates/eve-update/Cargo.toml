@@ -1,0 +1,13 @@
+[package]
+name = "eve-update"
+description = "Eve 자동 업데이트: GitHub 릴리스 확인, SHA-256·Ed25519 서명 검증, 설치 실행"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+eve-net = { workspace = true }
+serde_json = "1"
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm", "alloc"] }

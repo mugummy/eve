@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MPL-2.0"
@@ -16,6 +16,7 @@ eve-lifecycle = { path = "crates/eve-lifecycle" }
 eve-memory = { path = "crates/eve-memory" }
 eve-net = { path = "crates/eve-net" }
 eve-shield = { path = "crates/eve-shield" }
+eve-update = { path = "crates/eve-update" }
 eve-vault = { path = "crates/eve-vault" }
 eve-theme = { path = "crates/eve-theme" }
 eve-ui = { path = "crates/eve-ui" }

@@ -77,6 +77,18 @@ pub enum Command {
     NeverSaveSite,
     /// 배경 그림을 창 전체에도 깔기 / 새 탭에만
     ToggleWindowWallpaper,
+    /// 업데이트: 지금 확인 / 설치 / 바뀐 점 보기 / 나중에 / 이 버전 건너뛰기 / 자동 확인 켬·끔
+    UpdateCheckNow,
+    UpdateInstall,
+    UpdateNotes,
+    UpdateSkip,
+    /// 알림 카드 닫기
+    InfoClose,
+    ToggleUpdateCheck,
+    /// Eve 정보 (버전·라이선스)
+    ShowAbout,
+    /// 이 주소를 새 탭으로
+    OpenUrl(String),
     /// AI 패널 열기/닫기
     ToggleAiPanel,
     /// AI에게 묻는다 (패널을 열고 보낸다)
@@ -671,6 +683,8 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         Run::Prefill("확장 만들기 "),
     ));
     cmds.push(c("확장 관리", "extensions manage 확장 목록", "", Icon::Puzzle, cmd(Command::ShowExtensions)));
+    cmds.push(c("업데이트 확인", "update 업데이트 새 버전", "", Icon::Reload, cmd(Command::UpdateCheckNow)));
+    cmds.push(c("Eve 정보", "about version license 버전 라이선스 정보", "", Icon::Sparkle, cmd(Command::ShowAbout)));
     cmds.push(c(
         "AI 권한 설정",
         "ai permission 권한 결제 비밀번호 개인정보 허용 막기",
@@ -988,6 +1002,7 @@ mod tests {
             window_wallpaper: false,
             see_through: false,
             desk: None,
+            info: None,
         }
     }
 

@@ -50,6 +50,10 @@ fn main() -> ExitCode {
     };
 
     match args.command {
+        cli::Command::Version => {
+            println!("Eve {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         cli::Command::Help => {
             println!("{}", cli::USAGE);
             ExitCode::SUCCESS
