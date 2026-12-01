@@ -1891,6 +1891,7 @@ dependencies = [
  "dpi",
  "euclid",
  "eve-memory",
+ "image",
  "rustls",
  "serde_json",
  "servo",

@@ -32,3 +32,11 @@ dpi = { workspace = true, optional = true }
 name = "cef_smoke"
 harness = false
 required-features = ["cef"]
+
+[dev-dependencies]
+image = { workspace = true }
+
+# 측정 도구 (CI 측정용): cargo run -p eve-engine --features cef --example probe
+[[example]]
+name = "probe"
+required-features = ["cef"]

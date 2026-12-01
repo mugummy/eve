@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>Eve 영상 측정</title>
+<style>html,body{margin:0;background:#000;height:100%}video{width:100%;height:100%;object-fit:contain}</style>
+<video id="v" autoplay muted playsinline></video>
+<script>
+// 측정 결과는 window.__eveVideo 에 둔다 (probe가 읽는다)
+//   first_frame_ms: 페이지를 연 뒤 첫 프레임이 보이기까지
+//   dropped / total: getVideoPlaybackQuality() 의 버린 프레임 / 전체 프레임
+//   decoder: 이 형식을 재생할 수 있는지와, 하드웨어 디코딩 같은 효율 경로인지(MediaCapabilities)
+//   error: 재생 오류 (코덱이 없으면 여기에 나온다)
+const params = new URLSearchParams(location.search);
+const src = params.get('src');
+const type = params.get('type') || 'video/mp4; codecs="avc1.640028"';
+const v = document.getElementById('v');
+window.__eveVideo = { first_frame_ms: null, dropped: 0, total: 0, decoder: '', error: null, playing: false };
+
+(async () => {
+  const can = v.canPlayType(type) || 'no';
+  let eff = 'unknown';
+  try {
+    const [mime, codecs] = type.split(';').map(s => s.trim());
+    const info = await navigator.mediaCapabilities.decodingInfo({
+      type: 'file',
+      video: { contentType: type, width: 1920, height: 1080, bitrate: 8000000, framerate: 60 },
+    });
+    eff = `supported=${info.supported},smooth=${info.smooth},powerEfficient=${info.powerEfficient}`;
+  } catch (e) { eff = 'mediaCapabilities 오류: ' + e; }
+  window.__eveVideo.decoder = `canPlayType=${can};${eff}`;
+})();
+
+v.addEventListener('error', () => {
+  const e = v.error;
+  window.__eveVideo.error = e ? `${e.code}: ${e.message}` : 'unknown';
+});
+v.addEventListener('playing', () => { window.__eveVideo.playing = true; });
+if ('requestVideoFrameCallback' in v) {
+  v.requestVideoFrameCallback(() => { window.__eveVideo.first_frame_ms = Math.round(performance.now()); });
+}
+setInterval(() => {
+  const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
+  if (q) { window.__eveVideo.dropped = q.droppedVideoFrames; window.__eveVideo.total = q.totalVideoFrames; }
+}, 200);
+if (src) { v.src = src; } else { window.__eveVideo.error = 'src 가 없습니다'; }
+</script>
