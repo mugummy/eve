@@ -57,6 +57,8 @@ use crate::tabs::{self, Probe, Tab, TabId};
 use crate::{cli, look};
 
 mod agent;
+#[allow(dead_code)] // Task 6에서 창이 쓰기 시작한다
+mod pages;
 mod update;
 
 /// 수명 주기·예산 점검 주기
