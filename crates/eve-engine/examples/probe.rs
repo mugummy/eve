@@ -21,7 +21,7 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn usage() -> ! {
     eprintln!("사용: probe screenshot <url> <out.png> [--size WxH] [--wait-ms N]");
-    eprintln!("      probe memory <url>... [--settle-ms N]");
+    eprintln!("      probe memory <url>... [--settle-ms N] [--size WxH] [--until-title T]");
     eprintln!("      probe memory-of <pid>");
     eprintln!("      probe video <page-url> [--seconds N]");
     eprintln!("      probe eval <url> <js> [--seconds N]");
@@ -104,6 +104,18 @@ impl Probe {
         }
     }
 
+    fn pump_until_title(&mut self, title: &str, max: Duration) {
+        let end = Instant::now() + max;
+        while Instant::now() < end {
+            self.e.pump();
+            self.events.extend(self.e.drain_events());
+            if self.events.iter().any(|(_, ev)| matches!(ev, PageEvent::TitleChanged(t) if t == title)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn open(&mut self, url: &str, size: (u32, u32)) -> PageId {
         let p = self.e.create_page(url, size, 1.0);
         let start = Instant::now();
@@ -161,12 +173,20 @@ fn memory_json(root: u32, tabs: usize) -> serde_json::Value {
         *counts.entry(k).or_default() += 1;
     }
     let round = |v: f64| (v * 10.0).round() / 10.0;
+    let mut sorted: Vec<&procs::ProcInfo> = tree.iter().collect();
+    sorted.sort_by_key(|p| std::cmp::Reverse(p.private_bytes));
+    let list: Vec<serde_json::Value> = sorted
+        .iter()
+        .map(|p| serde_json::json!([format!("{:?}", p.kind), p.exe, round(p.private_bytes as f64 / 1048576.0)]))
+        .collect();
     serde_json::json!({
         "tabs": tabs,
         "processes": tree.len(),
         "total_private_mb": round(procs::total_private(&tree) as f64 / 1048576.0),
         "by_kind": by_kind.into_iter().map(|(k, v)| (k, round(v))).collect::<BTreeMap<_, _>>(),
         "counts": counts,
+        // 진단: 프로세스마다 종류·실행 파일·MB (큰 것부터)
+        "list": list,
     })
 }
 
@@ -224,7 +244,12 @@ fn memory(args: &[String]) {
         pages.push(pr.e.create_page(u, size, 1.0));
         pr.pump_for(Duration::from_millis(200));
     }
-    pr.pump_for(Duration::from_millis(num(&opts, "settle-ms", 3000)));
+    let settle = Duration::from_millis(num(&opts, "settle-ms", 3000));
+    match opts.get("until-title") {
+        // 페이지가 이 제목을 달면 (결과를 보냈다는 뜻) 기다림을 일찍 끝낸다. settle-ms는 최대 시간
+        Some(t) => pr.pump_until_title(t, settle),
+        None => pr.pump_for(settle),
+    }
     println!("{}", memory_json(std::process::id(), urls.len()));
     pr.finish();
 }

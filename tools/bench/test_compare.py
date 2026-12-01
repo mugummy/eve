@@ -107,5 +107,31 @@ class Table(unittest.TestCase):
         self.assertIn("2/600 (0.3%)", t)
 
 
+class Rounds(unittest.TestCase):
+    def test_median_round_is_reported(self):
+        runs = [{"total_private_mb": 1200.0, "n": "a"}, {"total_private_mb": 1000.0, "n": "b"}, {"total_private_mb": 1100.0, "n": "c"}]
+        m = compare.median_run(runs)
+        self.assertEqual(m["n"], "c")
+        self.assertEqual(m["rounds"], [1200.0, 1000.0, 1100.0])
+
+    def test_single_round_is_itself(self):
+        m = compare.median_run([{"total_private_mb": 5.0}])
+        self.assertEqual(m["total_private_mb"], 5.0)
+        self.assertEqual(m["rounds"], [5.0])
+
+
+class Waiting(unittest.TestCase):
+    def test_eve_video_stops_when_page_reports(self):
+        args = compare.eve_memory_args("probe", ["u"], 90000, (1280, 600), until_title=compare.DONE_TITLE)
+        self.assertEqual(args[args.index("--until-title") + 1], "eve-bench:done")
+
+    def test_video_page_sets_done_title(self):
+        with open(os.path.join(os.path.dirname(__file__), "../../tests/pages/video.html"), encoding="utf-8") as f:
+            self.assertIn(compare.DONE_TITLE, f.read())
+
+    def test_memory_runs_do_not_stop_early(self):
+        self.assertNotIn("--until-title", compare.eve_memory_args("probe", ["u"], 1000, (1, 1)))
+
+
 if __name__ == "__main__":
     unittest.main()

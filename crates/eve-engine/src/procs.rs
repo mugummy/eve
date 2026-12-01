@@ -14,11 +14,13 @@ pub enum ProcKind {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcInfo {
     pub pid: u32,
     pub kind: ProcKind,
     pub private_bytes: u64,
+    /// 실행 파일 이름 (진단용)
+    pub exe: String,
 }
 
 /// 명령줄로 프로세스 종류를 정한다
@@ -83,7 +85,8 @@ pub fn process_tree(root: u32) -> Vec<ProcInfo> {
         let args = split_cmdline(&cmd);
         let parent_args: Option<Vec<&str>> = parent.as_ref().map(|p| split_cmdline(p));
         let kind = if pid == root { ProcKind::Browser } else { kind_in_tree(&args, parent_args.as_deref()) };
-        out.push(ProcInfo { pid, kind, private_bytes: mem.private_bytes });
+        let exe = sys.process(Pid::from_u32(pid)).map(|p| p.name().to_string_lossy().into_owned()).unwrap_or_default();
+        out.push(ProcInfo { pid, kind, private_bytes: mem.private_bytes, exe });
         for c in eve_memory::children(pid).unwrap_or_default() {
             stack.push((c, Some(cmd.clone())));
         }
@@ -130,8 +133,8 @@ mod tests {
     #[test]
     fn total_sums() {
         let p = [
-            ProcInfo { pid: 1, kind: ProcKind::Browser, private_bytes: 10 },
-            ProcInfo { pid: 2, kind: ProcKind::Renderer, private_bytes: 5 },
+            ProcInfo { pid: 1, kind: ProcKind::Browser, private_bytes: 10, exe: String::new() },
+            ProcInfo { pid: 2, kind: ProcKind::Renderer, private_bytes: 5, exe: String::new() },
         ];
         assert_eq!(total_private(&p), 15);
     }

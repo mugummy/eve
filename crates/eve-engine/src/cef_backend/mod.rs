@@ -75,8 +75,31 @@ impl CefConfig {
     }
 }
 
+/// Linux(glibc): CEF는 크롬과 달리 PartitionAlloc을 malloc으로 쓰지 않고 glibc malloc을 쓴다 (앱 호환 때문에 CEF가 끔).
+/// glibc는 스레드마다 메모리 구역(arena)을 만들고, 크게 해제한 뒤에는 돌려주는 기준을 32MB까지 올려서
+/// 해제한 메모리가 운영체제로 돌아가지 않는다. 측정(유튜브 등 실제 사이트 10개): 1150MB → 970MB, 크롬 1018MB.
+/// 4K60 VP9 끊김·첫 프레임, DOM·캔버스 속도는 그대로였다.
+///
+/// 모든 프로세스가 `main` 맨 앞에서 `subprocess_dispatch`를 부르고, 렌더러는 그 뒤에 zygote에서 갈라지므로 모두 적용된다.
+/// `GLIBC_TUNABLES`에 malloc 설정이 있으면 (실험용) 건드리지 않는다.
+fn tune_allocator() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        if std::env::var("GLIBC_TUNABLES").is_ok_and(|t| t.contains("glibc.malloc.")) {
+            return;
+        }
+        // SAFETY: mallopt는 설정값만 바꾼다. 다른 스레드가 생기기 전(main 맨 앞)에 부른다
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 1);
+            libc::mallopt(libc::M_TRIM_THRESHOLD, 128 * 1024);
+            libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+        }
+    }
+}
+
 /// CEF 하위 프로세스면 그 일을 하고 종료 코드를 돌려준다. 브라우저(앱) 프로세스면 `None`
 pub fn subprocess_dispatch() -> Option<i32> {
+    tune_allocator();
     #[cfg(target_os = "macos")]
     {
         // macOS는 CEF 프레임워크를 직접 불러야 한다 (앱 번들 안의 위치)

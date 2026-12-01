@@ -57,6 +57,17 @@ pub fn children(pid: Pid) -> io::Result<Vec<Pid>> {
     imp::children(pid)
 }
 
+/// 자식이라고 적힌 프로세스가 정말 그 부모 뒤에 생겼는가 (시작 시각, 단위는 OS마다 같기만 하면 됨).
+/// Windows는 부모 번호를 갱신하지 않아, 끝난 프로세스의 번호를 새 프로세스가 받으면 남의 자식들이 딸려 온다
+/// (예: 앞서 닫은 크롬의 렌더러가 Eve의 자식으로 세어짐). 시간을 모르면 번호만 믿는다.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn born_after(parent_start: Option<u64>, child_start: Option<u64>) -> bool {
+    match (parent_start, child_start) {
+        (Some(p), Some(c)) => c >= p,
+        _ => true,
+    }
+}
+
 /// 프로세스와 그 자손 전체.
 #[derive(Clone, Debug, Default)]
 pub struct TreeMemory {
@@ -114,6 +125,30 @@ mod tests {
         drop(v);
         release_free_memory();
         release_free_memory();
+    }
+
+    #[test]
+    fn stale_parent_pid_is_not_a_parent() {
+        // Windows는 부모가 끝난 뒤 그 번호를 새 프로세스에 다시 준다: 자식이 "부모"보다 먼저 생겼으면 남이다
+        assert!(born_after(Some(100), Some(150)));
+        assert!(born_after(Some(100), Some(100)));
+        assert!(!born_after(Some(100), Some(50)));
+        // 시간을 모르면 (권한 없음 등) 번호만 믿는다
+        assert!(born_after(None, Some(50)));
+        assert!(born_after(Some(100), None));
+    }
+
+    #[test]
+    fn children_includes_spawned_child() {
+        let mut c = if cfg!(windows) {
+            std::process::Command::new("cmd").args(["/C", "ping -n 4 127.0.0.1 >NUL"]).spawn().unwrap()
+        } else {
+            std::process::Command::new("sleep").arg("3").spawn().unwrap()
+        };
+        let kids = children(std::process::id()).unwrap();
+        let _ = c.kill();
+        let _ = c.wait();
+        assert!(kids.contains(&c.id()), "{kids:?} 에 {} 없음", c.id());
     }
 
     #[test]

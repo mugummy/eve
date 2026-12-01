@@ -45,7 +45,9 @@ if (src) { v.src = src; } else { window.__eveVideo.error = 'src 가 없습니다
 const report = params.get('report');
 if (report) {
   setTimeout(() => {
-    fetch(report, { method: 'POST', body: JSON.stringify(window.__eveVideo) }).catch(() => {});
+    // 보낸 뒤 제목을 바꿔 측정 도구가 기다리지 않고 끝낼 수 있게 한다 (probe memory --until-title)
+    fetch(report, { method: 'POST', body: JSON.stringify(window.__eveVideo) }).catch(() => {})
+      .finally(() => { document.title = 'eve-bench:done'; });
   }, 1000 * Number(params.get('seconds') || 8));
 }
 </script>

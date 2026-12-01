@@ -55,6 +55,10 @@ _UA_OS = {"Windows": "Windows NT 10.0; Win64; x64", "Darwin": "Macintosh; Intel 
 CHROME_UA = (f"Mozilla/5.0 ({_UA_OS.get(platform.system(), 'X11; Linux x86_64')}) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 DROP_TOLERANCE = 0.01  # 크롬보다 1%p까지는 같은 것으로 본다
+# 실제 사이트는 광고·추천이 매번 달라 한 번 잰 값은 흔들린다 (같은 브라우저로 ±20%까지 봤다): 번갈아 여러 번 재고 중앙값으로
+ROUNDS = 3
+# video.html이 결과를 보낸 뒤 다는 제목 (Eve는 이 제목을 보면 기다림을 끝낸다)
+DONE_TITLE = "eve-bench:done"
 
 
 # ---------- 판정과 표 (시험: tools/bench/test_compare.py) ----------
@@ -160,12 +164,21 @@ def _is_root():
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
-def eve_memory_args(probe, urls, settle_ms, size):
-    return [probe, "memory", *urls, "--settle-ms", str(settle_ms), "--size", f"{size[0]}x{size[1]}"]
+def eve_memory_args(probe, urls, settle_ms, size, until_title=None):
+    args = [probe, "memory", *urls, "--settle-ms", str(settle_ms), "--size", f"{size[0]}x{size[1]}"]
+    if until_title:
+        args += ["--until-title", until_title]
+    return args
 
 
-def probe_memory(probe, urls, settle_ms, size=VIEW):
-    out = subprocess.run(eve_memory_args(probe, urls, settle_ms, size), capture_output=True, text=True, timeout=900)
+def median_run(runs):
+    """여러 번 잰 것 중 총 메모리가 가운데인 회차 (모든 회차의 총량은 rounds에)"""
+    ordered = sorted(runs, key=lambda r: r["total_private_mb"])
+    return {**ordered[(len(ordered) - 1) // 2], "rounds": [r["total_private_mb"] for r in runs]}
+
+
+def probe_memory(probe, urls, settle_ms, size=VIEW, until_title=None):
+    out = subprocess.run(eve_memory_args(probe, urls, settle_ms, size, until_title), capture_output=True, text=True, timeout=900)
     line = [l for l in out.stdout.splitlines() if l.startswith("{")]
     if not line:
         raise RuntimeError(f"probe memory 실패: {out.stderr[-2000:]}")
@@ -231,12 +244,23 @@ def chrome_run(chrome, urls, settle_s, probe, wait_keys=(), max_wait=90):
         out = subprocess.run([probe, "memory-of", str(p.pid)], capture_output=True, text=True, timeout=60)
         return json.loads(out.stdout.strip().splitlines()[-1])
     finally:
-        p.terminate()
-        try:
-            p.wait(10)
-        except subprocess.TimeoutExpired:
-            p.kill()
+        _kill_tree(p)
         shutil.rmtree(prof, ignore_errors=True)
+
+
+def _kill_tree(p):
+    """크롬과 그 자식들을 모두 끈다. Windows에서 terminate는 chrome.exe만 끄고 렌더러는 남아,
+    다음 측정 중에도 CPU·메모리를 쓰고, 번호가 다시 쓰이면 다른 브라우저의 자식으로 세어질 수 있었다"""
+    if platform.system() == "Windows":
+        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+    else:
+        p.terminate()
+    try:
+        p.wait(10)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait(10)
+    time.sleep(1)  # 자식들이 끝날 시간
 
 
 def chrome_viewport(chrome, base, probe):
@@ -301,17 +325,27 @@ def main():
     results = {"Eve (CEF)": {"memory": {}, "video": {}}, "Chrome": {"memory": {}, "video": {}}}
     view = chrome_viewport(a.chrome, base, a.probe)
     print(f"크롬의 페이지 크기: {view[0]}x{view[1]} (Eve도 이 크기로)", file=sys.stderr)
-    results["Eve (CEF)"]["memory"]["1"] = probe_memory(a.probe, sites[:1], settle, view)
-    results["Eve (CEF)"]["memory"]["10"] = probe_memory(a.probe, many, settle, view)
-    results["Chrome"]["memory"]["1"] = chrome_run(a.chrome, sites[:1], settle / 1000, a.probe)
-    results["Chrome"]["memory"]["10"] = chrome_run(a.chrome, many, settle / 1000, a.probe)
+    rounds = 1 if a.quick else ROUNDS
+    for tabs, urls in [("1", sites[:1]), ("10", many)]:
+        eve_runs, chrome_runs = [], []
+        for _ in range(rounds):  # 번갈아: 시간에 따라 바뀌는 사이트 내용이 두 브라우저에 고르게 가게
+            eve_runs.append(probe_memory(a.probe, urls, settle, view))
+            chrome_runs.append(chrome_run(a.chrome, urls, settle / 1000, a.probe))
+        results["Eve (CEF)"]["memory"][tabs] = median_run(eve_runs)
+        results["Chrome"]["memory"][tabs] = median_run(chrome_runs)
+    for target in results:
+        m = results[target]["memory"]["10"]
+        print(f"{target} 탭 10개 회차별 MB {m['rounds']}, 가운데 회차 프로세스:", file=sys.stderr)
+        for kind, exe, mb in m.get("list", []):
+            print(f"  {kind:9} {exe:28} {mb:8.1f}", file=sys.stderr)
 
     for target, key in [("Eve (CEF)", "eve"), ("Chrome", "chrome")]:
         urls = video_urls(base, key, seconds)
         for name, url in urls.items():
             k = f"{key}-{name}"
             if target == "Eve (CEF)":
-                probe_memory(a.probe, [url], (seconds + 5) * 1000)
+                # 크롬처럼 결과가 올 때까지 (최대 90초) 기다린다: Windows는 첫 시작이 느려 정해진 시간으로는 모자랐다
+                probe_memory(a.probe, [url], 90_000, until_title=DONE_TITLE)
             else:
                 chrome_run(a.chrome, [url], seconds, a.probe, wait_keys=[k])
             got = wait_results([k], 10)[k]

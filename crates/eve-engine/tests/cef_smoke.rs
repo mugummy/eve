@@ -243,6 +243,37 @@ fn closing_page_ends_its_renderer(h: &mut H) {
     h.e.close_page(a);
 }
 
+/// glibc의 메모리 구역(arena) 수. `malloc_info`가 구역마다 `<heap nr=…>`를 하나씩 적는다
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc_arenas() -> usize {
+    let path = std::env::temp_dir().join(format!("eve-malloc-info-{}.xml", std::process::id()));
+    let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    // SAFETY: 열고 닫는 FILE은 이 함수 안에서만 쓴다
+    unsafe {
+        let f = libc::fopen(c.as_ptr(), c"w".as_ptr());
+        assert!(!f.is_null());
+        libc::malloc_info(0, f);
+        libc::fclose(f);
+    }
+    let xml = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_file(path);
+    xml.matches("<heap nr=").count()
+}
+
+/// Linux: CEF는 크롬의 할당기(PartitionAlloc) 대신 glibc malloc을 쓴다. 스레드마다 구역이 생기면 해제한 메모리가
+/// 운영체제로 돌아가지 않아 크롬보다 메모리를 더 쓴다 → 구역을 하나로 (`subprocess_dispatch`가 모든 프로세스에서 설정)
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn allocator_keeps_one_arena(h: &mut H) {
+    let p = h.open_loaded(&format!("{}/img.html", h.server));
+    let threads = std::fs::read_dir("/proc/self/task").unwrap().count();
+    assert!(threads > 4, "CEF 스레드가 돌고 있어야 의미가 있다 ({threads})");
+    assert_eq!(glibc_arenas(), 1);
+    h.e.close_page(p);
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn allocator_keeps_one_arena(_h: &mut H) {}
+
 type Case = (&'static str, fn(&mut H));
 
 fn cases() -> Vec<Case> {
@@ -258,6 +289,7 @@ fn cases() -> Vec<Case> {
         ("frame_size_follows_resize", frame_size_follows_resize),
         ("zero_size_does_not_hang", zero_size_does_not_hang),
         ("closing_page_ends_its_renderer", closing_page_ends_its_renderer),
+        ("allocator_keeps_one_arena", allocator_keeps_one_arena),
     ]
 }
 

@@ -1892,6 +1892,7 @@ dependencies = [
  "euclid",
  "eve-memory",
  "image",
+ "libc",
  "rustls",
  "serde_json",
  "servo",
