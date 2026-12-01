@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# git pre-push 훅: 올리기 전에 공개 안전 검사 (tools/check-public.sh)
+# 설치: ln -sf ../../tools/pre-push .git/hooks/pre-push
+z=0000000000000000000000000000000000000000
+while read -r _ local_sha _ remote_sha; do
+  [ "$local_sha" = "$z" ] && continue
+  if [ "$remote_sha" = "$z" ]; then range="origin/main..$local_sha"; else range="$remote_sha..$local_sha"; fi
+  git rev-parse -q --verify origin/main >/dev/null || range="$local_sha"
+  bash "$(git rev-parse --show-toplevel)/tools/check-public.sh" "$range" || exit 1
+done

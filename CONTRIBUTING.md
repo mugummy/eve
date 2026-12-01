@@ -24,3 +24,12 @@ Eve에 관심을 가져 주셔서 고맙습니다. 이슈·제안·코드 모두
 
 ## 라이선스
 보내 주신 기여는 [MPL-2.0](LICENSE)으로 배포됩니다.
+
+## 브랜치와 공개 안전 검사
+- `main`: 공개 버전. `dev`: 작업 브랜치 (둘 다 공개되어 있다). 기능은 `dev`에서 만들고 검증되면 `main`에 합친다
+- 올리는 모든 것은 **공개 안전 검사**(`bash tools/check-public.sh`)를 통과해야 한다. CI가 매번 돌리고, 로컬에서는 훅으로 올리기 전에 돌릴 수 있다:
+  `ln -sf ../../tools/pre-push .git/hooks/pre-push`
+  - 비밀값(API 키·토큰·개인 키), 실제 메일 주소, 내 컴퓨터 경로, `.env`·키 파일·`.claude/`, 5MB 넘는 파일을 막는다
+  - 커밋 작성자 메일은 GitHub의 noreply 주소를 쓴다 (Settings → Emails → Keep my email addresses private)
+  - 의존성 라이선스는 허용형만 (`deny.toml`, `cargo deny check licenses`)
+  - 시험 데이터에는 `example.com` 같은 예시 주소만. 다른 사람이 만든 글·그림·글꼴은 라이선스를 확인하고 출처를 남긴다

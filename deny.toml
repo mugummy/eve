@@ -1,0 +1,26 @@
+# cargo deny check licenses sources bans
+# 공개 저장소 안전 검사: 의존성 라이선스가 허용형인지, 출처가 crates.io인지 확인한다 (tools/check-public.sh에서 실행)
+# 취약점 검사는 cargo audit(.cargo/audit.toml)이 맡는다
+
+[licenses]
+# 허용형 라이선스만. 여기 없는 라이선스(GPL 등 강한 copyleft)가 들어오면 실패한다
+allow = [
+    "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MPL-2.0",
+    "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unlicense", "Unicode-3.0",
+    "BSL-1.0", "CC0-1.0", "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+private = { ignore = true }
+# egui 기본 글꼴(Ubuntu·Noto 등): 글꼴 전용 허용형 라이선스. 재배포 가능, 라이선스 글은 THIRD_PARTY에 안내
+exceptions = [
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+# crates.io 밖(임의의 git 저장소 등)에서 받는 의존성을 막는다
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    # main: 공개 버전, dev: 작업 브랜치 (둘 다 공개 안전 검사를 거친다)
+    branches: ["main", "dev"]
     # v0.1.0 같은 태그를 붙이면 설치 파일로 GitHub 릴리스를 만든다
     tags: ["v*"]
   pull_request:
@@ -63,6 +64,31 @@ jobs:
           sed 's/\x1b\[[0-9;]*m//g' out.txt | grep -E "^error|^warning|panicked at|FAILED|^---- |assert|-->|Diff in|^\s+= help" | head -30 | while IFS= read -r line; do
             echo "::error title=${{ runner.os }}::${line}"
           done
+
+  # 공개 안전 검사: 비밀값·개인정보·올리면 안 되는 파일·커밋 작성자 메일·의존성 라이선스 (tools/check-public.sh)
+  public-safety:
+    name: 공개 안전 검사
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: cargo-deny 설치
+        run: cargo install cargo-deny --locked --quiet
+      - name: 검사
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # 이번에 새로 들어온 커밋들만 메시지·작성자 검사
+          if [ -n "$BASE" ]; then RANGE="$BASE..HEAD"
+          elif [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$' && git cat-file -e "$BEFORE" 2>/dev/null; then RANGE="$BEFORE..HEAD"
+          else RANGE="HEAD~1..HEAD"; git rev-parse -q --verify HEAD~1 >/dev/null || RANGE="HEAD"; fi
+          bash tools/check-public.sh "$RANGE"
 
   # 알려진 취약점이 있는 크레이트 검사 (예외는 .cargo/audit.toml, 이유와 함께)
   audit:
@@ -168,7 +194,7 @@ jobs:
     name: 릴리스
     # 태그를 올렸을 때만 (수동 실행·PR에서는 절대 돌지 않는다)
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build, audit]
+    needs: [build, audit, public-safety]
     runs-on: ubuntu-latest
     # 서명 키는 이 환경(release)의 비밀값으로 둔다. Settings → Environments에서 승인자·태그 제한을 걸 수 있다
     environment: release
