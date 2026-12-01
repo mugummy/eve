@@ -44,6 +44,14 @@ class ChromeTabs(unittest.TestCase):
         self.assertEqual(compare.verdict(eve, chrome), [])
 
 
+class ChromeArgs(unittest.TestCase):
+    def test_chrome_uses_same_viewport_as_eve(self):
+        args = compare.chrome_args("/c", "/p", 9000, sandbox=True)
+        self.assertIn(f"--window-size={compare.VIEW[0]},{compare.VIEW[1]}", args)
+        self.assertNotIn("--no-sandbox", args)
+        self.assertIn("--no-sandbox", compare.chrome_args("/c", "/p", 9000, sandbox=False))
+
+
 class Table(unittest.TestCase):
     def test_table_has_rows_for_each_target(self):
         res = {

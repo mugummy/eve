@@ -48,6 +48,8 @@ VIDEOS = {
     "h264": (["-s", "1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p"], "t264.mp4", 'video/mp4; codecs="avc1.640028"'),
     "vp9": (["-s", "3840x2160", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "12M"], "tvp9.webm", 'video/webm; codecs="vp9"'),
 }
+# 두 브라우저 모두 이 크기로 페이지를 그린다 (그리는 메모리는 화면 넓이에 비례한다. 화면 없는 크롬의 기본은 800x600)
+VIEW = (1280, 800)
 DROP_TOLERANCE = 0.01  # 크롬보다 1%p까지는 같은 것으로 본다
 
 
@@ -162,16 +164,22 @@ def _free_port():
         return s.getsockname()[1]
 
 
+def chrome_args(chrome, prof, port, sandbox):
+    args = [chrome, "--headless=new", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={prof}",
+            "--autoplay-policy=no-user-gesture-required", f"--remote-debugging-port={port}",
+            f"--window-size={VIEW[0]},{VIEW[1]}"]
+    if not sandbox:
+        args.append("--no-sandbox")
+    return args
+
+
 def chrome_run(chrome, urls, settle_s, probe):
     """크롬을 화면 없이 띄워 urls를 탭으로 열고, settle_s초 뒤 프로세스 트리 메모리.
     화면 없는 크롬은 명령줄에 주소를 여럿 주면 끝나 버리므로(종료 코드 13) 첫 주소만 주고 나머지는 DevTools로 연다"""
     prof = tempfile.mkdtemp(prefix="eve-bench-chrome-")
     port = _free_port()
-    args = [chrome, "--headless=new", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={prof}",
-            "--autoplay-policy=no-user-gesture-required", f"--remote-debugging-port={port}"]
     # Eve와 같은 조건: 루트이거나 EVE_NO_SANDBOX면 둘 다 샌드박스 없이 (Ubuntu 24.04 러너는 사용자 네임스페이스를 막는다)
-    if _is_root() or os.environ.get("EVE_NO_SANDBOX"):
-        args.append("--no-sandbox")
+    args = chrome_args(chrome, prof, port, sandbox=not (_is_root() or os.environ.get("EVE_NO_SANDBOX")))
     p = subprocess.Popen([*args, urls[0]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for u in urls[1:]:
@@ -219,6 +227,10 @@ def wait_results(keys, timeout):
 
 
 def main():
+    # Windows 콘솔(cp1252)에서도 한글 표를 출력할 수 있게
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--probe", required=True)
     ap.add_argument("--chrome", required=True)
