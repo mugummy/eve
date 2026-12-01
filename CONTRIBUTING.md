@@ -19,7 +19,7 @@ Eve에 관심을 가져 주셔서 고맙습니다. 이슈·제안·코드 모두
 
 ## 구조 한눈에
 - `eve-ui`는 엔진을 모르고, 화면에 그릴 정보(`Frame`)를 받아 사용자가 한 일(`Action`)을 돌려줍니다
-- `eve-app`이 Servo·설정·탭을 쥐고 그 둘을 잇습니다
+- `eve-app`이 크롬 엔진(`eve-engine`)·설정·탭을 쥐고 그 둘을 잇습니다
 - 자세한 설계: [docs/architecture.md](docs/architecture.md), [docs/design.md](docs/design.md)
 
 ## 라이선스

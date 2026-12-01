@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "eve-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eve-net",
  "serde_json",
@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "eve-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "eve-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cef",
  "eve-memory",
@@ -997,11 +997,11 @@ dependencies = [
 
 [[package]]
 name = "eve-lifecycle"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "eve-memory"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "eve-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -1024,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "eve-shield"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adblock",
  "eve-memory",
@@ -1033,11 +1033,11 @@ dependencies = [
 
 [[package]]
 name = "eve-theme"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "eve-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "egui",
  "eve-theme",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "eve-update"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "eve-net",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "eve-vault"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "security-framework",

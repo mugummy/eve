@@ -462,11 +462,10 @@ impl Browser {
         let refresh = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000);
         let frames = FrameDriver::new(refresh as f64 / 1000.0);
 
-        let cfg = dir
-            .as_deref()
-            .and_then(|d| settings::read(d, "settings.txt"))
-            .map(|t| Settings::parse(&t))
-            .unwrap_or_default();
+        let saved_text = dir.as_deref().and_then(|d| settings::read(d, "settings.txt"));
+        // 0.1.0(Servo)에서 넘어온 사용자: 쿠키·로그인은 엔진이 달라 옮겨 오지 못한다 → 처음 한 번 알린다
+        let engine_notice = saved_text.is_some();
+        let cfg = saved_text.map(|t| Settings::parse(&t)).unwrap_or_default();
         let history = dir
             .as_deref()
             .and_then(|d| settings::read(d, "history.tsv"))
@@ -619,6 +618,21 @@ impl Browser {
             upd: update::Updater::new(cfg.update_check, cfg.update_last, cfg.update_skip.clone()),
         };
         b.update_on_start();
+        if engine_notice && !cfg.engine_notice_shown && b.upd.card.is_none() {
+            b.upd.card = Some(eve_ui::info::InfoCard {
+                title: "Eve가 크롬 엔진으로 바뀌었습니다".into(),
+                body:
+                    "더 많은 사이트가 제대로 열리고 영상이 부드러워졌습니다. 탭·즐겨찾기·비밀번호·설정은 그대로이고, \
+                       사이트 로그인만 한 번 다시 해 주세요."
+                        .into(),
+                buttons: vec![eve_ui::info::InfoButton {
+                    label: "확인".into(),
+                    command: Command::InfoClose,
+                    primary: true,
+                }],
+                busy: false,
+            });
+        }
         b.glass_ok = crate::glass::available();
         if b.chrome.glass && b.glass_ok {
             b.load_desktop();
@@ -948,6 +962,7 @@ impl Browser {
             ai: self.ai.cfg.clone(),
             ai_perms: self.ai.perms.clone(),
             controls_right: self.chrome.controls == eve_ui::ControlsSide::Right,
+            engine_notice_shown: true,
             update_check: self.upd.check,
             update_last: self.upd.last,
             update_skip: self.upd.skip.clone(),

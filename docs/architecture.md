@@ -1,5 +1,8 @@
 # Eve 아키텍처 — 메모리 효율 설계
 
+> **0.2.0부터 엔진은 크롬 엔진(CEF)입니다.** 이 문서는 0.1.0(Servo) 때의 설계이고, 탭 수명 주기·메모리 예산·UI 원칙은 그대로 이어집니다.
+> 지금의 엔진·영상·측정 설계는 [`superpowers/specs/2026-12-01-eve-next-design.md`](superpowers/specs/2026-12-01-eve-next-design.md)를 보세요.
+
 > 목표: 같은 웹 페이지를 열었을 때 Chrome보다 **적은 상주 메모리**를 쓰고,
 > 탭이 많아지거나 오래 켜둬도 메모리가 **계속 늘지 않는** 브라우저.
 > 관련 문서: [research.md](research.md), [plan.md](plan.md)

@@ -118,6 +118,9 @@ pub struct Settings {
     pub window_wallpaper: bool,
     /// 창 버튼을 오른쪽에 둔다 (기본: 왼쪽 — 웹 화면을 넓게)
     pub controls_right: bool,
+    /// 엔진이 바뀌어(0.1.0 Servo → 크롬 엔진) 사이트에 다시 로그인해야 한다는 안내를 보였는가.
+    /// 0.1.0의 파일에는 없으므로 false → 첫 실행에 한 번 보인다
+    pub engine_notice_shown: bool,
     /// 새 버전을 하루 한 번 확인한다
     pub update_check: bool,
     /// 마지막으로 확인한 때 (유닉스 초)
@@ -149,6 +152,7 @@ impl Default for Settings {
             ai: eve_ai::Config::claude(),
             window_wallpaper: false,
             controls_right: false,
+            engine_notice_shown: false,
             update_check: true,
             update_last: 0,
             update_skip: String::new(),
@@ -206,6 +210,7 @@ impl Settings {
                 (None, "web_dark") => s.web_dark = flag(v),
                 (None, "window_wallpaper") => s.window_wallpaper = flag(v),
                 (None, "controls_right") => s.controls_right = flag(v),
+                (None, "engine_notice") => s.engine_notice_shown = flag(v),
                 (None, "update_check") => s.update_check = flag(v),
                 (None, "update_last") => s.update_last = v.trim().parse().unwrap_or(0),
                 (None, "update_skip") => s.update_skip = v.trim().to_string(),
@@ -270,11 +275,12 @@ impl Settings {
             self.budget_mb
         );
         o += &format!(
-            "shield={}\nweb_dark={}\nwindow_wallpaper={}\ncontrols_right={}\n",
+            "shield={}\nweb_dark={}\nwindow_wallpaper={}\ncontrols_right={}\nengine_notice={}\n",
             b(self.shield),
             b(self.web_dark),
             b(self.window_wallpaper),
-            b(self.controls_right)
+            b(self.controls_right),
+            b(self.engine_notice_shown)
         );
         o += &format!(
             "update_check={}\nupdate_last={}\nupdate_skip={}\n",
@@ -384,6 +390,19 @@ pub fn write(dir: &Path, name: &str, text: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn old_settings_file_shows_engine_notice_once() {
+        // 0.1.0(Servo)이 쓴 파일에는 engine_notice가 없다 → 한 번 알린다
+        let old = "sidebar=1\nfocus=0\nglass=1\nshield=1\nweb_dark=0\n";
+        let mut s = Settings::parse(old);
+        assert!(!s.engine_notice_shown);
+        s.engine_notice_shown = true;
+        let back = Settings::parse(&s.to_text());
+        assert!(back.engine_notice_shown);
+        assert_eq!(back.glass, s.glass, "다른 값은 그대로");
+    }
+
     use super::*;
 
     #[test]

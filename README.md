@@ -1,8 +1,8 @@
 # Eve
 
-**Rust와 [Servo](https://servo.org)로 만든, 가볍고 조용한 데스크톱 웹 브라우저.** Windows·macOS (Linux도 빌드됩니다)
+**Rust와 크롬 엔진([CEF](https://bitbucket.org/chromiumembedded/cef))으로 만든, 가볍고 조용한 데스크톱 웹 브라우저.** Windows·macOS (Linux도 빌드됩니다)
 
-> A lightweight desktop browser written in Rust on the Servo engine — low memory, glass-card UI, built-in ad blocking,
+> A lightweight desktop browser written in Rust on the Chromium engine (CEF) — low memory, glass-card UI, built-in ad blocking,
 > password manager, and an AI assistant with fine-grained permissions. Korean UI. Licensed under MPL-2.0.
 
 | 새 탭 대시보드 | 창 유리 (카드 사이로 바탕화면) | AI 도우미 |
@@ -61,17 +61,19 @@ SHA-256을 확인한 뒤에만** 설치합니다. 팔레트 "Eve 정보"에서 �
 
 ## 소스에서 빌드
 
-Rust 1.92 이상이 필요합니다. 처음 빌드는 Servo 때문에 20~40분 걸립니다.
+Rust 1.92 이상이 필요합니다. 크롬 엔진(CEF) 파일은 `tools/cef/fetch.sh`로 받습니다 (코덱이 든 빌드가 저장소 릴리스에 있으면 그것을,
+없으면 공식 배포판을). 빌드와 실행 때 `CEF_PATH`를 그 폴더로 둡니다.
 
 - **Windows**: Visual Studio 2022 빌드 도구(C++), LLVM(clang)
 - **macOS**: Xcode 명령줄 도구 (`xcode-select --install`)
 - **Linux (Ubuntu)**:
   ```sh
-  sudo apt-get install clang libclang-dev libfontconfig-dev libfreetype-dev libx11-dev \
-    libegl1 libegl-mesa0 libgbm1 libxkbcommon-x11-0
+  sudo apt-get install libfontconfig-dev libfreetype-dev libx11-dev libxkbcommon-x11-0 libnss3 libgbm1
   ```
+  설치 파일로 쓸 때 샌드박스를 쓸 수 없다고 나오면 한 번 `sudo sh install-sandbox.sh
 
 ```sh
+eval "$(bash tools/cef/fetch.sh linux64 ~/cef | tail -1 | sed 's/^/export /')"   # windows64·macosarm64도 같다
 cargo build --release -p eve-app
 ./target/release/eve                  # 지난 세션을 이어서 연다
 ./target/release/eve example.com      # 이 주소로
@@ -84,8 +86,10 @@ cargo build --release -p eve-app
 # 엔진 없이 빠르게 (수십 초)
 cargo test -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui -p eve-shield -p eve-vault -p eve-net -p eve-ai -p eve-update
 cargo test -p eve-engine --no-default-features
-# 전체 (Servo 포함)
-cargo test -p eve-app
+# 전체 (크롬 엔진 포함, CEF_PATH 필요)
+cargo test --workspace
+# 실제 창 연기 시험 (페이지 합성·최소화·광고 차단·다크·탭 재우기)
+./target/release/eve --smoke http://127.0.0.1:8765/hello.html   # tests/pages를 로컬 서버로
 ```
 
 ## 폴더 구성
@@ -94,7 +98,7 @@ cargo test -p eve-app
 |---|---|
 | `crates/eve-app` | 실행 파일 `eve`: 창, 탭·공간, AI 에이전트 루프, 업데이트, 설정 저장 |
 | `crates/eve-ui` | 화면 (egui): 디자인 토큰, 아이콘, 탭·사이드바, 유리 카드, 팔레트, 대시보드, Peek·타일, AI 패널, 알림 카드 |
-| `crates/eve-engine` | 엔진 계층. Servo는 `servo` 기능 뒤에 숨긴다 |
+| `crates/eve-engine` | 엔진 계층: 엔진 중립 API, 크롬 엔진(CEF) 백엔드, 화면 박자·펌프, 화면 없는 도구 |
 | `crates/eve-theme` | 테마: OKLCH 색, 글자 대비 보정, 배경 색 분석 |
 | `crates/eve-lifecycle` | 탭 수명 주기: 활성 → 백그라운드 → 동결 → 수면 → 보관 |
 | `crates/eve-memory` | 프로세스별 메모리 측정 |
@@ -123,5 +127,5 @@ cargo test -p eve-app
 
 ## 라이선스
 
-[MPL-2.0](LICENSE) (Servo와 같음). 배경 그림과 아이콘은 이 저장소에서 직접 그렸습니다.
+[MPL-2.0](LICENSE). 크롬 엔진(CEF·Chromium)의 라이선스는 [THIRD_PARTY](docs/THIRD_PARTY.md)에. 배경 그림과 아이콘은 이 저장소에서 직접 그렸습니다.
 사용한 라이브러리의 라이선스: [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)
