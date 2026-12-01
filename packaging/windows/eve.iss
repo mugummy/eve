@@ -2,6 +2,9 @@
 ; - 사용자 폴더에 설치한다 (관리자 권한 없이, 자동 업데이트도 묻지 않고 된다)
 ; - 조용히 설치(/SILENT)한 경우 끝나고 Eve를 다시 켠다 (자동 업데이트)
 
+#ifndef CefDir
+  #error CefDir가 필요합니다 (iscc /DCefDir=<CEF 폴더>)
+#endif
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -42,6 +45,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\..\target\release\eve.exe"; DestDir: "{app}"; Flags: ignoreversion
+; 크롬 엔진(CEF) 파일: CI가 /DCefDir=<CEF 폴더>로 넘긴다 (헤더·빌드 파일은 빼고)
+Source: "{#CefDir}\*"; DestDir: "{app}"; Excludes: "include\*,cmake\*,libcef_dll\*,CMakeLists.txt,archive.json,*.lib"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\docs\THIRD_PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
 

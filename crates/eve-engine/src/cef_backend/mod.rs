@@ -136,8 +136,16 @@ pub fn subprocess_dispatch() -> Option<i32> {
     tune_allocator();
     #[cfg(target_os = "macos")]
     {
-        // macOS는 CEF 프레임워크를 직접 불러야 한다 (앱 번들 안의 위치)
-        let loader = library_loader::LibraryLoader::new(&std::env::current_exe().ok()?, false);
+        // macOS는 CEF 프레임워크를 직접 불러야 한다 (앱 번들 안의 위치). 도우미 앱(eve Helper*.app)은
+        // Contents/Frameworks 안에 있어 프레임워크가 세 단계 위에 있다. 번들 밖에서 실행하면 불러올 수 없다
+        let exe = std::env::current_exe().ok()?;
+        let helper = exe.to_string_lossy().contains(".app/Contents/Frameworks/");
+        let base = exe.parent()?.join(if helper { "../../.." } else { "../Frameworks" });
+        if !base.join("Chromium Embedded Framework.framework").exists() {
+            eprintln!("CEF 프레임워크를 찾지 못했습니다 (Eve.app 안에서 실행해야 합니다): {}", base.display());
+            return Some(1);
+        }
+        let loader = library_loader::LibraryLoader::new(&exe, helper);
         if !loader.load() {
             return Some(1);
         }

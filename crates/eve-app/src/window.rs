@@ -441,6 +441,8 @@ impl Browser {
         engine_cfg.extra_switches.push("enable-precise-memory-info".into());
         if no_sandbox() {
             engine_cfg.sandbox = false;
+        } else if let Some(help) = crate::sandbox::check() {
+            return Err(help.into());
         }
         let mut engine = {
             let (c, proxy) = (clock.clone(), Mutex::new(proxy.clone()));

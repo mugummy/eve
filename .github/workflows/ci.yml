@@ -134,7 +134,7 @@ jobs:
           cargo install cargo-audit --locked --quiet
           cargo audit
 
-  # 앱 전체 빌드 + 실제 창 연기 시험 (크롬 엔진). 설치 파일 만들기는 계획 2 Task 10에서 CEF를 넣어 다시 더한다
+  # 앱 전체 빌드 + 실제 창 연기 시험 (크롬 엔진) + 설치 파일 (크롬 엔진 포함)과 설치본 연기 시험
   build:
     name: 전체 빌드 (${{ matrix.os }})
     needs: logic
@@ -207,6 +207,48 @@ jobs:
           (cd tests/pages && exec python -m http.server 8765 --bind 127.0.0.1) & sleep 2
           ./target/release/eve.exe --profile "$RUNNER_TEMP/prof" --smoke "http://127.0.0.1:8765/hello.html" | tee smoke.txt
           { echo '### 창 연기 시험'; echo '```'; cat smoke.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # 설치 파일 (크롬 엔진 포함)을 만들고, 설치된 그대로 창 연기 시험
+      - name: 설치 파일 + 설치본 연기 시험 (Linux, 샌드박스 켬)
+        if: runner.os == 'Linux'
+        run: |
+          V=$(cargo pkgid -p eve-app | sed 's/.*[@#]//')
+          sh packaging/linux/make-tar.sh "$V"
+          mkdir -p "$RUNNER_TEMP/pkg" && tar -C "$RUNNER_TEMP/pkg" -xzf "dist/Eve-$V-linux-x64.tar.gz"
+          D="$RUNNER_TEMP/pkg/Eve-$V-linux-x64"
+          sudo sh "$D/install-sandbox.sh"
+          (cd tests/pages && exec python3 -m http.server 8765 --bind 127.0.0.1) & sleep 1
+          env -u CEF_PATH -u LD_LIBRARY_PATH xvfb-run -a -s "-screen 0 1600x1000x24" "$D/eve" --profile "$RUNNER_TEMP/prof2" --smoke "http://127.0.0.1:8765/hello.html" | tee smoke.txt
+      - name: 설치 파일 + 설치본 연기 시험 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = (cargo pkgid -p eve-app) -replace '.*[@#]', ''
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=$v" "/DCefDir=$env:CEF_PATH" packaging\windows\eve.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP "eve-inst"
+          Start-Process -Wait -FilePath "dist\Eve-$v-windows-x64-setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$dir"
+          $srv = Start-Process -PassThru -WorkingDirectory tests\pages python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1"
+          Start-Sleep 2
+          & "$dir\eve.exe" --profile "$env:RUNNER_TEMP\prof2" --smoke "http://127.0.0.1:8765/hello.html" | Tee-Object smoke.txt
+          $code = $LASTEXITCODE
+          Stop-Process $srv
+          exit $code
+      - name: 설치 파일 + 앱 번들 연기 시험 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          V=$(cargo pkgid -p eve-app | sed 's/.*[@#]//')
+          sh packaging/macos/make-dmg.sh "$V"
+          (cd tests/pages && exec python3 -m http.server 8765 --bind 127.0.0.1) & sleep 1
+          env -u CEF_PATH ./target/package-macos/Eve.app/Contents/MacOS/eve --profile "$RUNNER_TEMP/prof2" --smoke "http://127.0.0.1:8765/hello.html" | tee smoke.txt
+      - name: 설치 파일 올리기
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eve-package-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
       - name: 실패 원인 요약
         if: failure()
         shell: bash

@@ -12,6 +12,7 @@
 mod cli;
 mod glass;
 mod look;
+mod sandbox;
 mod settings;
 mod site;
 mod tabs;

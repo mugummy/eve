@@ -1,7 +1,12 @@
 //! Windows 실행 파일에 아이콘과 버전 정보를 넣는다 (탐색기·작업 표시줄·설치 목록에 보인다).
+//! Linux 실행 파일은 옆 폴더의 크롬 엔진 라이브러리를 찾게 한다.
 
 fn main() {
     println!("cargo:rerun-if-changed=../../assets/icon/eve.ico");
+    // Linux: 크롬 엔진(libcef.so)을 실행 파일 옆에서 찾는다 (설치 파일은 둘을 같은 폴더에 둔다)
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

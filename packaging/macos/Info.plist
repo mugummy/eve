@@ -14,5 +14,8 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHumanReadableCopyright</key><string>MPL-2.0</string>
+    <!-- App Nap이 화면 박자·엔진 펌프를 늦추지 않게 (영상 끊김 방지) -->
+    <key>NSAppSleepDisabled</key>
+    <true/>
 </dict>
 </plist>
