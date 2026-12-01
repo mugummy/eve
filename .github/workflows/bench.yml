@@ -59,6 +59,11 @@ jobs:
         run: |
           curl -fsSL -o cft.zip "https://storage.googleapis.com/chrome-for-testing-public/$CFT_VERSION/${{ matrix.cft }}/chrome-${{ matrix.cft }}.zip"
           unzip -q cft.zip -d "$RUNNER_TEMP/cft"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # 크롬 샌드박스(AppContainer)가 압축을 푼 폴더를 읽을 수 있게 (없으면 렌더러가 뜨지 못해 페이지가 그려지지 않는다:
+            # "Sandbox cannot access executable ... Access is denied"). S-1-15-2-1/2 = 모든 앱 패키지 / 모든 제한된 앱 패키지
+            icacls "$(cygpath -w "$RUNNER_TEMP/cft")" /grant "*S-1-15-2-1:(OI)(CI)(RX)" "*S-1-15-2-2:(OI)(CI)(RX)" /T /Q
+          fi
       - name: ffmpeg
         run: |
           if ! command -v ffmpeg > /dev/null; then
