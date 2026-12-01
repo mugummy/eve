@@ -77,7 +77,9 @@ jobs:
           out="bench-${{ matrix.cef }}.md"
           rc=0
           py=python3; command -v python3 > /dev/null || py=python
-          $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" || rc=$?
+          # 크롬은 창을 띄운다: Linux는 가상 화면(Xvfb)
+          run=(); if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
+          "${run[@]}" $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" || rc=$?
           cat "$out" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       - name: 결과 올리기
