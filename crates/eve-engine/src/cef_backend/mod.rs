@@ -196,7 +196,9 @@ impl CefEngine {
             log_severity: LogSeverity::WARNING,
             ..Default::default()
         };
-        if let Some(dir) = &cfg.cef_dir {
+        // macOS는 리소스·로케일이 프레임워크 번들 안에 있어 CEF가 스스로 찾는다. 다른 폴더를 주면 하위 프로세스가
+        // 리소스를 못 찾고 끝난다 (GPU process isn't usable)
+        if let Some(dir) = cfg.cef_dir.as_ref().filter(|_| !cfg!(target_os = "macos")) {
             settings.resources_dir_path = CefString::from(dir.to_string_lossy().as_ref());
             settings.locales_dir_path = CefString::from(dir.join("locales").to_string_lossy().as_ref());
         }

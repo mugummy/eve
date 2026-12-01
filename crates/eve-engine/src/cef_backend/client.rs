@@ -341,7 +341,8 @@ wrap_life_span_handler! {
 
 fn resource_kind(t: ResourceType) -> ResourceKind {
     match t {
-        ResourceType::MAIN_FRAME | ResourceType::SUB_FRAME => ResourceKind::Document,
+        ResourceType::MAIN_FRAME => ResourceKind::Document,
+        ResourceType::SUB_FRAME => ResourceKind::Frame,
         ResourceType::SCRIPT | ResourceType::WORKER | ResourceType::SHARED_WORKER | ResourceType::SERVICE_WORKER => {
             ResourceKind::Script
         }

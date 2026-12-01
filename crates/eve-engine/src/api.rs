@@ -159,7 +159,10 @@ pub enum Frame {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceKind {
+    /// 페이지(주 프레임) 문서: 새 페이지로 이동
     Document,
+    /// iframe 문서
+    Frame,
     Script,
     Image,
     Stylesheet,

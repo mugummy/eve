@@ -17,6 +17,7 @@ use crate::site::{self, LoginSignal, SiteCfg, Sites};
 pub fn destination(k: ResourceKind) -> &'static str {
     match k {
         ResourceKind::Document => "Document",
+        ResourceKind::Frame => "IFrame",
         ResourceKind::Script => "Script",
         ResourceKind::Image => "Image",
         ResourceKind::Stylesheet => "Style",
@@ -27,10 +28,15 @@ pub fn destination(k: ResourceKind) -> &'static str {
     }
 }
 
-/// 광고·추적 요청을 받기 전에 막는다 (페이지·프레임 자체로 가는 이동은 막지 않는다). 엔진의 네트워크 스레드에서 불린다
+/// 광고·추적 요청을 받기 전에 막는다 (페이지 자체로 가는 이동은 막지 않는다, 광고 iframe은 막는다).
+/// 엔진의 네트워크 스레드에서 불린다. 페이지 이동이면 그 페이지의 차단 수를 여기서 0으로 한다
+/// (`LoadStarted` 이벤트는 늦게 와서, 그때 지우면 이미 센 차단까지 지운다)
 pub fn shield_filter(shield: Arc<RwLock<Shield>>, blocked: Arc<Mutex<HashMap<PageId, u32>>>) -> RequestFilter {
     Arc::new(move |r: &RequestInfo| {
         if r.kind == ResourceKind::Document {
+            if let Ok(mut b) = blocked.lock() {
+                b.remove(&r.page);
+            }
             return RequestVerdict::Allow;
         }
         let block = shield.read().map(|s| s.should_block(&r.url, &r.top_url, destination(r.kind))).unwrap_or(false);
@@ -141,11 +147,11 @@ mod tests {
         let shield = Arc::new(RwLock::new(Shield::fallback()));
         let blocked = Arc::new(Mutex::new(HashMap::new()));
         let f = shield_filter(shield.clone(), blocked.clone());
+        // 페이지 자체로 가는 이동은 막지 않는다 (주소가 광고 목록에 있어도)
+        assert_eq!(f(&req(1, AD, ResourceKind::Document)), RequestVerdict::Allow);
         assert_eq!(f(&req(1, AD, ResourceKind::Script)), RequestVerdict::Block);
         assert_eq!(f(&req(1, AD, ResourceKind::Script)), RequestVerdict::Block);
         assert_eq!(f(&req(2, AD, ResourceKind::Script)), RequestVerdict::Block);
-        // 페이지 자체로 가는 이동은 막지 않는다
-        assert_eq!(f(&req(1, AD, ResourceKind::Document)), RequestVerdict::Allow);
         assert_eq!(f(&req(1, "https://news.example/app.js", ResourceKind::Script)), RequestVerdict::Allow);
         assert_eq!(*blocked.lock().unwrap(), HashMap::from([(PageId(1), 2), (PageId(2), 1)]));
         // 끄면 막지 않는다
@@ -154,11 +160,26 @@ mod tests {
     }
 
     #[test]
+    fn main_document_request_resets_the_count_and_ad_frames_are_blocked() {
+        let shield = Arc::new(RwLock::new(Shield::fallback()));
+        let blocked = Arc::new(Mutex::new(HashMap::new()));
+        let f = shield_filter(shield, blocked.clone());
+        assert_eq!(f(&req(1, AD, ResourceKind::Script)), RequestVerdict::Block);
+        // 새 페이지로 이동: 그 페이지의 수를 0부터 (이벤트가 늦게 와도 지우지 않게, 필터가 직접)
+        assert_eq!(f(&req(1, "https://news.example/next", ResourceKind::Document)), RequestVerdict::Allow);
+        assert_eq!(blocked.lock().unwrap().get(&PageId(1)).copied().unwrap_or(0), 0);
+        // 광고 iframe은 막는다
+        assert_eq!(f(&req(1, "https://stats.g.doubleclick.net/frame", ResourceKind::Frame)), RequestVerdict::Block);
+        assert_eq!(blocked.lock().unwrap()[&PageId(1)], 1);
+    }
+
+    #[test]
     fn resource_kinds_map_to_shield_destinations() {
         assert_eq!(destination(ResourceKind::Script), "Script");
         assert_eq!(destination(ResourceKind::Image), "Image");
         assert_eq!(destination(ResourceKind::Stylesheet), "Style");
         assert_eq!(destination(ResourceKind::Xhr), "Json");
+        assert_eq!(eve_shield::request_type(destination(ResourceKind::Frame)), "sub_frame");
         assert_eq!(eve_shield::request_type(destination(ResourceKind::Media)), "media");
         assert_eq!(eve_shield::request_type(destination(ResourceKind::Font)), "font");
     }

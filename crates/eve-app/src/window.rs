@@ -315,6 +315,12 @@ struct Browser {
     page_cursor: CursorKind,
     /// 받는 중인 다운로드 (이름, 받은 양, 전체)
     downloads: HashMap<u32, (String, u64, Option<u64>)>,
+    /// 창이 가려졌다 (OS가 알림)
+    occluded: bool,
+    /// 받은 페이지 화면 수 (연기 시험)
+    frames_seen: u64,
+    /// 연기 시험: 창 관리자가 없어 최소화할 수 없는 환경(Xvfb)에서 최소화를 흉내 낸다
+    force_paused: bool,
     /// 잠깐 보이는 알림 (다운로드 끝 등)과 그 시각
     note: Option<(String, Instant)>,
     /// 마지막 마우스 누름 (시각, 자리, 단추, 몇 번째) — 더블클릭 판별
@@ -597,6 +603,9 @@ impl Browser {
             page_cursor: CursorKind::Default,
             downloads: HashMap::new(),
             note: None,
+            occluded: false,
+            frames_seen: 0,
+            force_paused: false,
             last_click: None,
             cursor_pos: PhysicalPosition::new(0.0, 0.0),
             modifiers: ModifiersState::empty(),
@@ -1332,18 +1341,13 @@ impl Browser {
                 }
             }
             WindowEvent::Resized(size) => {
-                match (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) {
-                    (Some(w), Some(h)) => {
-                        self.painter.on_window_resized(egui::ViewportId::ROOT, w, h);
-                        self.frames.set_paused(false);
-                    }
-                    // 최소화: 화면을 부르지 않는다 (CPU 0)
-                    _ => self.frames.set_paused(true),
+                if let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) {
+                    self.painter.on_window_resized(egui::ViewportId::ROOT, w, h);
                 }
                 self.window.request_redraw();
             }
             WindowEvent::Occluded(hidden) => {
-                self.frames.set_paused(hidden);
+                self.occluded = hidden;
                 if !hidden {
                     self.window.request_redraw();
                 }
@@ -1567,6 +1571,14 @@ impl Browser {
     /// 엔진을 돌리고 알린 일에 반응한다. 보이는 페이지의 새 화면을 받고, 때가 되면 다음 화면을 부른다
     fn engine_tick(&mut self) -> Flow {
         while self.clock.take_due(Instant::now()) {}
+        // 최소화·가려짐·크기 0이면 화면을 부르지 않는다 (CPU 0). 이벤트 순서는 OS마다 달라 매번 창 상태에서 정한다
+        let size = self.window.inner_size();
+        let hidden = self.force_paused
+            || self.occluded
+            || size.width == 0
+            || size.height == 0
+            || self.window.is_minimized() == Some(true);
+        self.frames.set_paused(hidden);
         let events = self.pages.update();
         let mut redraw = false;
         let mut logins = Vec::new();
@@ -1604,6 +1616,7 @@ impl Browser {
                 if let Some(f) = self.pages.engine.take_frame(p) {
                     let mut r = rs.renderer.write();
                     self.compose.accept(&self.egui_ctx, p, f, &mut r, &rs.device);
+                    self.frames_seen += 1;
                     self.frames.activity(now);
                     redraw = true;
                 }
@@ -1642,7 +1655,8 @@ impl Browser {
         if redraw {
             self.window.request_redraw();
         }
-        Flow::Continue
+        // 연기 시험은 그리기와 따로 돈다 (최소화한 창은 다시 그려지지 않을 수 있다)
+        self.smoke_step()
     }
 
     /// 페이지가 알린 일 하나에 반응한다
@@ -1656,9 +1670,6 @@ impl Browser {
         }
         match ev {
             PageEvent::LoadStarted => {
-                if let Ok(mut b) = self.blocked.lock() {
-                    b.remove(&page);
-                }
                 if let Some(dark) = hooks::dark_for_url(&url, self.web_dark, &self.sites) {
                     self.pages.engine.set_dark(page, dark);
                 }
@@ -2050,7 +2061,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             Vec::new(),
             &self.window,
         );
-        self.smoke_step()
+        Flow::Continue
     }
 
     fn apply(&mut self, action: Action) -> Flow {
@@ -2640,7 +2651,8 @@ struct Smoke {
 enum SmokeStage {
     WaitPage,
     Minimized(Instant),
-    Restored(Instant),
+    /// 되돌린 시각과 그때까지 받은 화면 수
+    Restored(Instant, u64),
     /// 광고 페이지를 다 불러오길 기다린다 (그 탭 번호)
     Ads(TabId, Instant),
     /// 페이지가 본 다크 모드 답을 기다린다
@@ -2691,8 +2703,16 @@ impl Browser {
                 println!("smoke ok {}x{}", img.width(), img.height());
                 sm.stage = SmokeStage::Minimized(Instant::now());
                 self.window.set_minimized(true);
-                // 창 관리자가 없는 환경(Xvfb)에서는 최소화가 오지 않으므로 직접 멈춘다
-                self.frames.set_paused(true);
+            }
+            // 창 관리자가 없는 환경(Xvfb)은 최소화가 되지 않는다: 흉내 내고 1초 더 본다
+            SmokeStage::Minimized(t)
+                if t.elapsed() > Duration::from_secs(1)
+                    && !self.force_paused
+                    && self.window.is_minimized() != Some(true) =>
+            {
+                println!("(최소화를 지원하지 않는 화면: 흉내 낸다)");
+                self.force_paused = true;
+                sm.stage = SmokeStage::Minimized(Instant::now());
             }
             SmokeStage::Minimized(t) if t.elapsed() > Duration::from_secs(1) => {
                 if self.frames.next_at().is_some() {
@@ -2700,12 +2720,15 @@ impl Browser {
                     return Flow::Exit;
                 }
                 println!("paused while minimized ok");
-                sm.stage = SmokeStage::Restored(Instant::now());
+                sm.stage = SmokeStage::Restored(Instant::now(), self.frames_seen);
                 self.window.set_minimized(false);
-                self.frames.set_paused(false);
+                self.force_paused = false;
                 self.frames.activity(Instant::now());
             }
-            SmokeStage::Restored(t) if drawn && t.elapsed() > Duration::from_millis(500) => {
+            // 되돌린 뒤 엔진이 새 화면을 보내야 한다 (최소화 전 화면이 남아 있는 것만으로는 안 된다)
+            SmokeStage::Restored(t, seen)
+                if drawn && self.frames_seen > seen && t.elapsed() > Duration::from_millis(500) =>
+            {
                 println!("redraw after restore ok");
                 // 광고 차단과 다크: 같은 탭에서 광고 페이지를 연다
                 let ads = sm.sibling("ads.html");
