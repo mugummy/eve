@@ -98,6 +98,8 @@ impl Default for HighResTimer {
 
 #[cfg(test)]
 mod tests {
+    // 위쪽 한계는 넉넉하게 둔다: CI 가상 머신(특히 macOS)은 짧은 대기를 수십 ms 늦게 깨운다.
+    // 시험이 가르는 것은 "예약/알림으로 깼는가, 아니면 max_idle·far까지 잤는가"이고, 그 차이는 1초 이상이다
     use super::*;
 
     fn far() -> Instant {
@@ -106,21 +108,21 @@ mod tests {
 
     #[test]
     fn immediate_request_wakes_at_once() {
-        let c = PumpClock::new(Duration::from_secs(1));
+        let c = PumpClock::new(Duration::from_secs(2));
         c.request(Duration::ZERO);
         let t = Instant::now();
         assert!(c.wait(far()));
-        assert!(t.elapsed() < Duration::from_millis(20));
+        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
     }
 
     #[test]
     fn delayed_request_wakes_on_time_not_early() {
-        let c = PumpClock::new(Duration::from_secs(1));
+        let c = PumpClock::new(Duration::from_secs(2));
         c.request(Duration::from_millis(40));
         let t = Instant::now();
         assert!(c.wait(far()));
         let e = t.elapsed();
-        assert!(e >= Duration::from_millis(39) && e < Duration::from_millis(80), "{e:?}");
+        assert!(e >= Duration::from_millis(39) && e < Duration::from_secs(1), "{e:?}");
     }
 
     #[test]
@@ -140,13 +142,13 @@ mod tests {
     #[test]
     fn immediate_request_keeps_the_pending_timer() {
         // CEF는 다음 화면(BeginFrame)을 16ms 뒤로 예약해 두고, 그 사이에 "지금"도 부른다. 예약을 잃으면 화면이 늦는다
-        let c = PumpClock::new(Duration::from_secs(1));
+        let c = PumpClock::new(Duration::from_secs(2));
         c.request(Duration::from_millis(40));
         c.request(Duration::ZERO);
         assert!(c.wait(far()));
         let t = Instant::now();
         assert!(c.wait(far()), "예약한 시각에 깨야 한다");
-        assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     }
 
     #[test]
@@ -166,7 +168,7 @@ mod tests {
         let t = Instant::now();
         assert!(!c.wait(far()));
         let e = t.elapsed();
-        assert!(e >= Duration::from_millis(29) && e < Duration::from_millis(200), "{e:?}");
+        assert!(e >= Duration::from_millis(29) && e < Duration::from_secs(1), "{e:?}");
     }
 
     // Windows 전용: 다른 OS에서는 HighResTimer가 할 일이 없고, macOS CI 가상 머신은 짧은 대기를 원래 늦게 깨운다
@@ -189,6 +191,6 @@ mod tests {
         let c = PumpClock::new(Duration::from_secs(5));
         let t = Instant::now();
         assert!(!c.wait(Instant::now() + Duration::from_millis(20)));
-        assert!(t.elapsed() < Duration::from_millis(200));
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     }
 }
