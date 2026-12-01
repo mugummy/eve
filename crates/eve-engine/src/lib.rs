@@ -6,8 +6,13 @@
 use std::fmt;
 use std::time::Duration;
 
+pub mod api;
+pub mod fake;
 #[cfg(feature = "servo")]
 pub mod servo_backend;
+
+pub use api::*;
+pub use fake::FakeEngine;
 
 /// 웹 콘텐츠를 어떤 프로세스에서 돌릴지.
 ///

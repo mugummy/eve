@@ -9,9 +9,13 @@ repository.workspace = true
 
 [features]
 default = ["servo"]
+# 크롬 엔진 (CEF). 계획 1의 Task 4에서 cef 크레이트가 더해진다
+cef = ["dep:wgpu"]
 servo = ["dep:servo", "dep:servo-base", "dep:euclid", "dep:url", "dep:tracing", "dep:rustls", "dep:dpi"]
 
 [dependencies]
+serde_json = "1"
+wgpu = { version = "30", optional = true }
 servo = { workspace = true, optional = true }
 servo-base = { workspace = true, optional = true }
 euclid = { workspace = true, optional = true }
