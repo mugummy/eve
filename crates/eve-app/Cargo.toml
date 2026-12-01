@@ -26,17 +26,17 @@ eve-vault = { workspace = true }
 eve-theme = { workspace = true }
 eve-ui = { workspace = true }
 egui = { workspace = true }
-egui_glow = { workspace = true }
 egui-wgpu = { workspace = true }
 wgpu = { workspace = true }
 egui-winit = { workspace = true }
 winit = { workspace = true }
-euclid = { workspace = true }
 url = { workspace = true }
 image = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 # 페이지 스크립트 결과 (엔진이 JSON 값으로 돌려준다)
 serde_json = "1"
+# wgpu 창 준비(비동기)를 기다린다
+pollster = "0.4"
 
 # 창 유리: 카드 안에 비칠 바탕화면 그림의 경로를 OS에 묻는다
 [target.'cfg(target_os = "windows")'.dependencies]

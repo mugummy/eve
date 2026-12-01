@@ -6,13 +6,11 @@ pub const USAGE: &str = "사용법:
   eve [주소]                              창을 열고 페이지를 보여줍니다
   eve --screenshot <파일.png> [옵션] <주소>  창 없이 페이지를 그려 PNG로 저장합니다
   eve --measure [옵션] <주소>               창 없이 페이지를 열고 프로세스별 메모리를 잽니다
+  eve --smoke <주소>                        창을 열어 페이지가 그려지는지 확인하고 끝냅니다 (시험용)
 
 옵션:
   --size <가로>x<세로>    렌더링 크기 (기본 1280x800)
   --timeout <초>          페이지를 기다리는 최대 시간 (기본 30)
-  --single-process        웹 콘텐츠를 별도 프로세스 없이 실행
-  --lean                  스레드와 메모리 캐시를 줄인 절약 모드
-  --report                --measure와 함께: Servo가 잰 메모리 내역(항목별·페이지별)
   --profile <폴더>        설정·세션·기록을 저장할 폴더 (기본: OS 설정 폴더)
   --version               버전을 보여줍니다";
 
@@ -28,8 +26,10 @@ pub enum Command {
     },
     Measure {
         url: String,
-        /// Servo 메모리 보고서 내역도 출력 (`--report`)
-        detail: bool,
+    },
+    /// 창을 열어 페이지가 그려지는지 보고 끝낸다 (CI)
+    Smoke {
+        url: String,
     },
     Help,
     Version,
@@ -40,21 +40,22 @@ pub struct Args {
     pub command: Command,
     pub size: (u32, u32),
     pub timeout_secs: u64,
-    pub single_process: bool,
-    pub lean: bool,
     pub profile: Option<PathBuf>,
 }
 
-pub const DEFAULT_URL: &str = "https://servo.org";
+/// 열 탭이 없을 때: 새 탭 (대시보드)
+pub const DEFAULT_URL: &str = "about:blank";
+
+/// 0.1.0(Servo)에만 있던 옵션: 알려 주고 끝낸다
+const REMOVED: &[&str] = &["--single-process", "--lean", "--report"];
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut it = args.into_iter();
-    let (mut screenshot, mut measure, mut help) = (None, false, false);
+    let (mut screenshot, mut measure, mut help, mut smoke) = (None, false, false, false);
     let mut version = false;
-    let (mut size, mut timeout_secs, mut single_process, mut lean) = ((1280, 800), 30, false, false);
+    let (mut size, mut timeout_secs) = ((1280, 800), 30);
     let mut url = None;
     let mut profile = None;
-    let mut report = false;
     while let Some(a) = it.next() {
         match a.as_str() {
             "-h" | "--help" => help = true,
@@ -63,9 +64,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 screenshot = Some(PathBuf::from(it.next().ok_or("--screenshot 뒤에 저장할 파일 이름이 필요합니다")?))
             }
             "--measure" => measure = true,
-            "--report" => report = true,
-            "--single-process" => single_process = true,
-            "--lean" => lean = true,
+            "--smoke" => smoke = true,
+            s if REMOVED.contains(&s) => return Err(format!("{s}는 예전 엔진(Servo)의 옵션이라 더는 없습니다")),
             "--profile" => profile = Some(PathBuf::from(it.next().ok_or("--profile 뒤에 폴더가 필요합니다")?)),
             "--size" => {
                 let v = it.next().ok_or("--size 뒤에 1280x800 같은 크기가 필요합니다")?;
@@ -94,11 +94,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     } else if let Some(out) = screenshot {
         Command::Screenshot { url: url.ok_or("--screenshot에는 주소가 필요합니다")?, out }
     } else if measure {
-        Command::Measure { url: url.ok_or("--measure에는 주소가 필요합니다")?, detail: report }
+        Command::Measure { url: url.ok_or("--measure에는 주소가 필요합니다")? }
+    } else if smoke {
+        Command::Smoke { url: url.ok_or("--smoke에는 주소가 필요합니다")? }
     } else {
         Command::Window { url }
     };
-    Ok(Args { command, size, timeout_secs, single_process, lean, profile })
+    Ok(Args { command, size, timeout_secs, profile })
 }
 
 #[cfg(test)]
@@ -118,9 +120,19 @@ mod tests {
 
     #[test]
     fn screenshot_with_options() {
-        let a = p("--screenshot a.png --size 800x600 --single-process --timeout 5 file:///x.html").unwrap();
+        let a = p("--screenshot a.png --size 800x600 --timeout 5 file:///x.html").unwrap();
         assert_eq!(a.command, Command::Screenshot { url: "file:///x.html".into(), out: "a.png".into() });
-        assert_eq!((a.size, a.timeout_secs, a.single_process), ((800, 600), 5, true));
+        assert_eq!((a.size, a.timeout_secs), ((800, 600), 5));
+        assert_eq!(p("--smoke file:///x.html").unwrap().command, Command::Smoke { url: "file:///x.html".into() });
+        assert!(p("--smoke").is_err());
+    }
+
+    #[test]
+    fn removed_servo_flags_are_errors() {
+        for f in ["--lean", "--single-process", "--report"] {
+            let e = p(&format!("{f} a.com")).unwrap_err();
+            assert!(e.contains(f) && e.contains("Servo"), "{e}");
+        }
     }
 
     #[test]

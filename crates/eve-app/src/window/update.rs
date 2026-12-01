@@ -84,7 +84,7 @@ impl Browser {
             return;
         }
         let (tx, rx) = channel();
-        let repaint = self.egui.egui_ctx.clone();
+        let repaint = self.egui_ctx.clone();
         let url = latest_url();
         std::thread::Builder::new()
             .name("eve-update-check".into())
@@ -214,7 +214,7 @@ impl Browser {
             return;
         }
         let (tx, rx) = channel();
-        let repaint = self.egui.egui_ctx.clone();
+        let repaint = self.egui_ctx.clone();
         let dir = std::env::temp_dir().join("eve-update");
         std::thread::Builder::new()
             .name("eve-update-download".into())

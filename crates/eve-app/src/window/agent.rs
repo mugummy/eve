@@ -19,7 +19,7 @@ use eve_ai::agent::{self, Element};
 use eve_ai::ext::{self, Extension};
 use eve_ai::perm::{self, Act, Decision, Permissions, Policy};
 use eve_ai::{AiError, Block, Config, Event, Kind, Message, Reply, Role, Stop, Value};
-use eve_engine::servo_backend::servo::{self, JSValue, LoadStatus};
+use eve_engine::Engine;
 use eve_ui::{
     AiChoice, AiSetup, AiTab, AiView, ChatItem, ConfirmView, ExtDraft, ExtView, PermLevel, PermRow, ToolState,
 };
@@ -45,7 +45,7 @@ struct Job {
     cancel: Arc<AtomicBool>,
 }
 
-type Slot = Rc<RefCell<Option<Result<String, String>>>>;
+pub(crate) type Slot = Rc<RefCell<Option<Result<String, String>>>>;
 
 #[derive(PartialEq, Eq)]
 enum Phase {
@@ -196,19 +196,23 @@ fn spawn_chat(
     Job { rx, cancel }
 }
 
-fn js_slot(wv: &servo::WebView, js: String, repaint: egui::Context) -> Slot {
+/// 페이지 스크립트 결과를 기다리는 자리. 결과는 `fill_slot`이 넣는다 (`Reply::Slot`)
+fn js_slot(pages: &mut super::Pages<eve_engine::cef_backend::CefEngine, super::Reply>, tab: u64, js: &str) -> Slot {
     let slot: Slot = Rc::default();
-    let s2 = slot.clone();
-    wv.evaluate_javascript(js, move |r| {
-        *s2.borrow_mut() = Some(match r {
-            Ok(JSValue::String(s)) => Ok(s),
-            Ok(JSValue::Undefined) | Ok(JSValue::Null) => Ok(String::new()),
-            Ok(v) => Ok(format!("{v:?}")),
-            Err(e) => Err(format!("{e:?}")),
-        });
-        repaint.request_repaint();
-    });
+    if !pages.eval(tab, js, super::Reply::Slot(slot.clone())) {
+        *slot.borrow_mut() = Some(Err("탭이 닫혔습니다".into()));
+    }
     slot
+}
+
+/// 스크립트 결과(JSON 값)를 글자로 넣는다
+pub(crate) fn fill_slot(slot: &Slot, value: Result<Value, String>) {
+    *slot.borrow_mut() = Some(match value {
+        Ok(Value::String(s)) => Ok(s),
+        Ok(Value::Null) => Ok(String::new()),
+        Ok(v) => Ok(v.to_string()),
+        Err(e) => Err(e),
+    });
 }
 
 fn level(l: ext::Level) -> PermLevel {
@@ -299,9 +303,7 @@ impl Browser {
 
     /// 확장 목록 (패널용)
     pub(super) fn ext_views(&self) -> Vec<ExtView> {
-        self.delegate
-            .exts
-            .borrow()
+        self.exts
             .iter()
             .map(|e| {
                 let hosts: Vec<String> = e
@@ -489,7 +491,7 @@ impl Browser {
     }
 
     fn ai_page_missing(&self, _call: &Call) -> bool {
-        self.tabs.get(self.active).is_none_or(|t| t.is_blank()) || self.active_webview().is_none()
+        self.tabs.get(self.active).is_none_or(|t| t.is_blank()) || self.active_page().is_none()
     }
 
     /// 이 호출이 AI 금지 사이트를 건드리면 그 호스트
@@ -570,8 +572,8 @@ impl Browser {
                     Ok(url) => {
                         if call.name == "open_tab" {
                             self.new_tab(url.clone());
-                        } else if let Some(w) = self.active_webview() {
-                            w.load(url.clone());
+                        } else if let Some(p) = self.active_page() {
+                            self.pages.engine.load(p, url.as_str());
                         } else {
                             self.new_tab(url.clone());
                         }
@@ -580,9 +582,9 @@ impl Browser {
                     Err(e) => self.ai_finish(call, Err(e)),
                 }
             }
-            "go_back" => match self.active_webview() {
-                Some(w) if w.can_go_back() => {
-                    w.go_back(1);
+            "go_back" => match (self.active_page(), self.tabs.get(self.active).map(|t| t.id)) {
+                (Some(p), Some(tab)) if self.pages.state(tab).is_some_and(|s| s.can_back) => {
+                    self.pages.engine.back(p);
                     self.ai_finish(call, Ok("뒤로 갔습니다".into()));
                 }
                 _ => self.ai_finish(call, Err("뒤로 갈 페이지가 없습니다".into())),
@@ -608,8 +610,8 @@ impl Browser {
                 self.ai.running =
                     Some(Running { call, phase: Phase::Load, slot: Rc::default(), since: Instant::now() });
             }
-            "click" | "type_text" => match self.active_webview() {
-                Some(w) => self.ai_act(call, w),
+            "click" | "type_text" => match self.active_page() {
+                Some(_) => self.ai_act(call),
                 None => self.ai_finish(call, Err("탭이 닫혔습니다".into())),
             },
             other => {
@@ -621,19 +623,21 @@ impl Browser {
 
     /// 실행 중인 도구를 살핀다. 끝났으면 true (다음 것으로)
     fn ai_poll_running(&mut self) -> bool {
-        let repaint = self.egui.egui_ctx.clone();
-        let Some(run) = self.ai.running.as_mut() else { return true };
-        let wv = self.tabs.get(self.active).and_then(|t| t.wv.clone());
-        let Some(wv) = wv else {
+        if self.ai.running.is_none() {
+            return true;
+        }
+        let tab = self.tabs.get(self.active).filter(|t| t.page.is_some()).map(|t| t.id);
+        let Some(tab) = tab else {
             let r = self.ai.running.take().expect("위에서 확인");
             self.ai_finish(r.call, Err("탭이 닫혔습니다".into()));
             return true;
         };
+        let loading = self.pages.state(tab).is_some_and(|s| s.loading);
+        let Some(run) = self.ai.running.as_mut() else { return true };
         match run.phase {
             Phase::Load => {
-                let loading = wv.load_status() != LoadStatus::Complete;
                 if loading && run.since.elapsed() < LOAD_WAIT {
-                    self.egui.egui_ctx.request_repaint_after(Duration::from_millis(150));
+                    self.egui_ctx.request_repaint_after(Duration::from_millis(150));
                     return false;
                 }
                 let i = run.call.input.get("index").and_then(Value::as_i64).unwrap_or(-1);
@@ -645,7 +649,7 @@ impl Browser {
                     }
                     _ => (format!("{AGENT_JS}\n__eveAgent.describe({i})"), Phase::Describe),
                 };
-                run.slot = js_slot(&wv, js, repaint);
+                run.slot = js_slot(&mut self.pages, tab, &js);
                 run.phase = phase;
                 run.since = Instant::now();
                 false
@@ -688,7 +692,6 @@ impl Browser {
                 let text = agent::describe_call(&r.call.name, &r.call.input, Some(&el));
                 self.ai.set_tool(r.call.item, Some(text), ToolState::Running);
                 r.call.el = Some(el);
-                let _ = wv;
                 self.ai_gate(r.call);
                 true
             }
@@ -696,7 +699,7 @@ impl Browser {
     }
 
     /// 누르기·입력을 실제로 한다
-    fn ai_act(&mut self, call: Call, wv: servo::WebView) {
+    fn ai_act(&mut self, call: Call) {
         let i = call.input.get("index").and_then(Value::as_i64).unwrap_or(-1);
         let js = match call.name.as_str() {
             "click" => format!("{AGENT_JS}\n__eveAgent.click({i})"),
@@ -710,7 +713,8 @@ impl Browser {
                 return;
             }
         };
-        let slot = js_slot(&wv, js, self.egui.egui_ctx.clone());
+        let tab = self.tabs.get(self.active).map(|t| t.id).unwrap_or_default();
+        let slot = js_slot(&mut self.pages, tab, &js);
         self.ai.running = Some(Running { call, phase: Phase::Act, slot, since: Instant::now() });
     }
 
@@ -740,7 +744,7 @@ impl Browser {
             agent::SYSTEM,
             agent::browser_tools(),
             self.ai.history.clone(),
-            self.egui.egui_ctx.clone(),
+            self.egui_ctx.clone(),
         );
         self.ai.job = Some(job);
     }
@@ -790,7 +794,7 @@ impl Browser {
             ext::GENERATOR_SYSTEM,
             vec![ext::save_tool()],
             vec![Message::user(text)],
-            self.egui.egui_ctx.clone(),
+            self.egui_ctx.clone(),
         );
         self.ai.ext_job = Some(job);
     }
@@ -840,7 +844,7 @@ impl Browser {
 
     fn save_extensions(&self) {
         let Some(p) = &self.ai.ext_path else { return };
-        let text = ext::save_all(&self.delegate.exts.borrow());
+        let text = ext::save_all(&self.exts);
         if let Err(e) = std::fs::write(p, text) {
             eprintln!("확장 목록을 저장하지 못했습니다: {e}");
         }
@@ -856,9 +860,7 @@ impl Browser {
                 } else {
                     self.chrome.ai.show(AiTab::Chat);
                 }
-                if let Some(w) = self.active_webview() {
-                    w.set_focused(!self.chrome.ai.open);
-                }
+                self.focus_page(self.active_page(), !self.chrome.ai.open);
             }
             C::ShowExtensions => self.chrome.ai.show(AiTab::Extensions),
             C::AiAsk(text) => {
@@ -969,28 +971,25 @@ impl Browser {
                     e.js = js.clone();
                     e.css = css.clone();
                     // 지금 페이지에 맞으면 바로 넣는다
-                    if let Some(w) = self.active_webview()
-                        && let Some(u) = w.url().map(|u| u.to_string())
+                    if let Some(p) = self.active_page()
+                        && let Some(u) = self.page_url(p)
                         && let Some(script) = ext::page_script(std::slice::from_ref(&e), &u)
                     {
-                        w.evaluate_javascript(script, |_| {});
+                        self.pages.engine.eval(p, &script);
                     }
-                    self.delegate.exts.borrow_mut().push(e);
+                    self.exts.push(e);
                     self.save_extensions();
                 }
             }
             C::ExtToggle(i) => {
-                if let Some(e) = self.delegate.exts.borrow_mut().get_mut(*i) {
+                if let Some(e) = self.exts.get_mut(*i) {
                     e.enabled = !e.enabled;
                 }
                 self.save_extensions();
             }
             C::ExtDelete(i) => {
-                {
-                    let mut list = self.delegate.exts.borrow_mut();
-                    if *i < list.len() {
-                        list.remove(*i);
-                    }
+                if *i < self.exts.len() {
+                    self.exts.remove(*i);
                 }
                 self.save_extensions();
             }

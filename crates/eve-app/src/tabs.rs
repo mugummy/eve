@@ -1,11 +1,14 @@
-//! 탭: 깨어 있으면 웹뷰가 있고, 잠들면 주소·제목·썸네일·스크롤 위치만 남는다 (`docs/architecture.md` 3장).
+//! 탭: 깨어 있으면 엔진 페이지가 있고, 잠들면 주소·제목·썸네일·스크롤 위치만 남는다 (`docs/architecture.md` 3장).
 //!
-//! - 탭을 떠날 때 마지막 화면을 작은 JPEG(가로 480px)로 저장한다. 숨긴 웹뷰는 다시 그려지지 않으므로
+//! - 탭을 떠날 때 마지막 화면을 작은 JPEG(가로 480px)로 저장한다. 숨긴 페이지는 다시 그려지지 않으므로
 //!   보이는 동안 찍어 둬야 한다
 //! - 깨우면 썸네일을 먼저 보여 주고 그 뒤에서 다시 불러온 다음, 스크롤 위치를 되돌린다
 //! - 소리를 재생 중이거나 입력을 고치는 중인 탭은 재우지 않는다 (주기적으로 페이지에 물어본다)
 
-use eve_engine::servo_backend::servo::{RgbaImage, WebView};
+use eve_engine::PageId;
+use eve_lifecycle::Guards;
+
+use crate::window::PageState;
 
 pub type TabId = eve_lifecycle::TabId;
 
@@ -15,8 +18,8 @@ pub const THUMB_W: u32 = 480;
 pub struct Tab {
     pub id: TabId,
     /// 없으면 잠든 탭
-    pub wv: Option<WebView>,
-    /// 잠든 탭의 주소·제목 (깨어 있는 동안에는 `refresh`로 웹뷰에서 옮겨 둔다)
+    pub page: Option<PageId>,
+    /// 잠든 탭의 주소·제목 (깨어 있는 동안에는 `refresh_from`으로 페이지 상태에서 옮겨 둔다)
     pub url: String,
     pub title: String,
     /// 마지막 화면 (JPEG)
@@ -30,17 +33,16 @@ pub struct Tab {
 }
 
 impl Tab {
-    pub fn awake(id: TabId, wv: WebView) -> Self {
+    pub fn awake(id: TabId, page: PageId) -> Self {
         let mut t = Tab::asleep(id, String::new(), String::new());
-        t.wv = Some(wv);
-        t.refresh();
+        t.page = Some(page);
         t
     }
 
     pub fn asleep(id: TabId, url: String, title: String) -> Self {
         Tab {
             id,
-            wv: None,
+            page: None,
             url,
             title,
             thumb: None,
@@ -52,22 +54,16 @@ impl Tab {
     }
 
     pub fn is_asleep(&self) -> bool {
-        self.wv.is_none()
+        self.page.is_none()
     }
 
-    /// 깨어 있으면 웹뷰의 주소·제목을 옮겨 둔다
-    pub fn refresh(&mut self) {
-        if let Some(w) = self.wv.clone() {
-            self.refresh_from(&w);
+    /// 페이지 상태의 주소·제목을 옮겨 둔다 (빈 값은 옮기지 않는다: 불러오기 전)
+    pub fn refresh_from(&mut self, s: &PageState) {
+        if !s.url.is_empty() {
+            self.url = s.url.clone();
         }
-    }
-
-    pub fn refresh_from(&mut self, w: &WebView) {
-        if let Some(u) = w.url() {
-            self.url = u.to_string();
-        }
-        if let Some(t) = w.page_title() {
-            self.title = t;
+        if !s.title.is_empty() {
+            self.title = s.title.clone();
         }
     }
 
@@ -86,20 +82,38 @@ pub struct Probe {
     pub audio: bool,
     pub form: bool,
     pub scroll: (i32, i32),
+    /// JS 메모리 (바이트, `performance.memory.usedJSHeapSize`). 메모리 창의 탭별 값
+    pub heap: u64,
 }
 
-/// 소리 재생 중인지, 입력을 고쳤는지, 스크롤 위치. 결과는 "1,0,0,1200" 같은 글자
+/// 재우면 안 되는 이유: 소리·전체 화면 중(엔진이 알림), 입력을 고침·소리(페이지가 알려 줌), 고정
+pub fn guards_of(s: &PageState, p: &Probe, pinned: bool) -> Guards {
+    Guards { playing_audio: s.audio || p.audio, sharing_screen: s.fullscreen, form_dirty: p.form, pinned_awake: pinned }
+}
+
+/// 소리 재생 중인지, 입력을 고쳤는지, 스크롤 위치, JS 메모리. 결과는 "1,0,0,1200,52428800" 같은 글자
 pub const PROBE_JS: &str = "(function(){try{\
 var a=[].slice.call(document.querySelectorAll('audio,video')).some(function(m){return !m.paused&&!m.muted&&m.currentTime>0});\
 var f=[].slice.call(document.querySelectorAll('input,textarea')).some(function(e){\
 return e.type!=='hidden'&&e.type!=='submit'&&e.type!=='button'&&e.type!=='checkbox'&&e.type!=='radio'&&e.value!==e.defaultValue});\
-return [a?1:0,f?1:0,Math.round(window.scrollX),Math.round(window.scrollY)].join(',');\
-}catch(e){return '0,0,0,0'}})()";
+var m=(performance.memory&&performance.memory.usedJSHeapSize)||0;\
+return [a?1:0,f?1:0,Math.round(window.scrollX),Math.round(window.scrollY),m].join(',');\
+}catch(e){return '0,0,0,0,0'}})()";
 
 pub fn parse_probe(s: &str) -> Option<Probe> {
     let v: Vec<i64> = s.trim().trim_matches('"').split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
-    let [a, f, x, y] = v[..] else { return None };
-    Some(Probe { audio: a == 1, form: f == 1, scroll: (x.clamp(0, 1 << 24) as i32, y.clamp(0, 1 << 24) as i32) })
+    // 4개(예전 형식)면 JS 메모리는 0
+    let (a, f, x, y, m) = match v[..] {
+        [a, f, x, y] => (a, f, x, y, 0),
+        [a, f, x, y, m] => (a, f, x, y, m),
+        _ => return None,
+    };
+    Some(Probe {
+        audio: a == 1,
+        form: f == 1,
+        scroll: (x.clamp(0, 1 << 24) as i32, y.clamp(0, 1 << 24) as i32),
+        heap: m.max(0) as u64,
+    })
 }
 
 /// 깨운 뒤 스크롤 되돌리기
@@ -108,7 +122,7 @@ pub fn scroll_js(scroll: (i32, i32)) -> String {
 }
 
 /// 화면을 가로 480px JPEG로. 빈 화면(한 가지 색)은 저장하지 않는다
-pub fn encode_thumb(img: &RgbaImage) -> Option<Vec<u8>> {
+pub fn encode_thumb(img: &image::RgbaImage) -> Option<Vec<u8>> {
     if img.width() == 0 || img.height() == 0 {
         return None;
     }
@@ -138,19 +152,49 @@ pub fn decode_thumb(bytes: &[u8]) -> Option<egui::ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::PageState;
 
     #[test]
     fn probe_parsing() {
-        assert_eq!(parse_probe("1,0,0,1200"), Some(Probe { audio: true, form: false, scroll: (0, 1200) }));
-        assert_eq!(parse_probe("\"0,1,5,6\""), Some(Probe { audio: false, form: true, scroll: (5, 6) }));
-        assert_eq!(parse_probe("0,0,-3,99999999999"), Some(Probe { audio: false, form: false, scroll: (0, 1 << 24) }));
+        assert_eq!(parse_probe("1,0,0,1200"), Some(Probe { audio: true, form: false, scroll: (0, 1200), heap: 0 }));
+        assert_eq!(parse_probe("\"0,1,5,6\""), Some(Probe { audio: false, form: true, scroll: (5, 6), heap: 0 }));
+        assert_eq!(
+            parse_probe("0,0,-3,99999999999"),
+            Some(Probe { audio: false, form: false, scroll: (0, 1 << 24), heap: 0 })
+        );
         assert_eq!(parse_probe("oops"), None);
         assert_eq!(parse_probe("1,2,3"), None);
     }
 
     #[test]
+    fn probe_parsing_reads_heap() {
+        assert_eq!(parse_probe("1,0,0,1200,52428800").map(|p| p.heap), Some(52_428_800));
+        assert_eq!(parse_probe("0,0,0,0,-5").map(|p| p.heap), Some(0));
+        assert!(PROBE_JS.contains("usedJSHeapSize"));
+    }
+
+    #[test]
+    fn audio_or_fullscreen_tab_is_never_slept() {
+        let mut s = PageState::default();
+        let p = Probe::default();
+        assert!(!guards_of(&s, &p, false).any());
+        s.audio = true;
+        assert!(guards_of(&s, &p, false).playing_audio);
+        s.audio = false;
+        s.fullscreen = true;
+        assert!(guards_of(&s, &p, false).any(), "전체 화면");
+        s.fullscreen = false;
+        assert!(
+            guards_of(&s, &Probe { audio: true, ..Probe::default() }, false).playing_audio,
+            "페이지가 알려 준 소리"
+        );
+        assert!(guards_of(&s, &Probe { form: true, ..Probe::default() }, false).form_dirty);
+        assert!(guards_of(&s, &p, true).pinned_awake);
+    }
+
+    #[test]
     fn thumbnail_round_trip() {
-        let mut img = RgbaImage::new(1280, 800);
+        let mut img = image::RgbaImage::new(1280, 800);
         for (x, y, p) in img.enumerate_pixels_mut() {
             *p = image::Rgba([(x % 256) as u8, (y % 256) as u8, 128, 255]);
         }
@@ -162,7 +206,7 @@ mod tests {
 
     #[test]
     fn blank_screens_are_not_saved() {
-        let img = RgbaImage::from_pixel(640, 400, image::Rgba([255, 255, 255, 255]));
+        let img = image::RgbaImage::from_pixel(640, 400, image::Rgba([255, 255, 255, 255]));
         assert!(encode_thumb(&img).is_none());
     }
 }

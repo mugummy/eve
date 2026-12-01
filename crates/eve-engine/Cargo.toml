@@ -1,6 +1,6 @@
 [package]
 name = "eve-engine"
-description = "Eve의 웹 엔진 계층: 엔진 추상화와 Servo 백엔드"
+description = "Eve의 웹 엔진 계층: 엔진 중립 API와 크롬 엔진(CEF) 백엔드"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["servo"]
-# 크롬 엔진 (CEF). 계획 1의 Task 4에서 cef 크레이트가 더해진다
+default = ["cef"]
+# 크롬 엔진 (CEF). 끄면 엔진 중립 API와 FakeEngine만 (CEF 없이 도는 로직 시험)
 cef = ["dep:wgpu", "dep:cef"]
-servo = ["dep:servo", "dep:servo-base", "dep:euclid", "dep:url", "dep:tracing", "dep:rustls", "dep:dpi"]
 
 [dependencies]
 serde_json = "1"
@@ -19,13 +18,6 @@ eve-memory = { workspace = true }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 wgpu = { version = "30", optional = true }
 cef = { version = "=158.0.0", optional = true, default-features = false, features = ["sandbox", "accelerated_osr"] }
-servo = { workspace = true, optional = true }
-servo-base = { workspace = true, optional = true }
-euclid = { workspace = true, optional = true }
-url = { workspace = true, optional = true }
-tracing = { workspace = true, optional = true }
-rustls = { workspace = true, optional = true }
-dpi = { workspace = true, optional = true }
 
 # CEF는 실행 파일을 하위 프로세스로 다시 실행하므로 시험 틀 없이 직접 main을 쓴다
 [[test]]

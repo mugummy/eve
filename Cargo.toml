@@ -21,25 +21,18 @@ eve-vault = { path = "crates/eve-vault" }
 eve-theme = { path = "crates/eve-theme" }
 eve-ui = { path = "crates/eve-ui" }
 
-# Servo: devtools(개발자 도구 서버)는 메모리를 아끼려고 끈다
-servo = { version = "0.8", default-features = false, features = ["bundled", "clipboard", "js_jit", "multiprocess"] }
 winit = "0.30.13"
-dpi = "0.1"
 egui = "0.37"
-egui_glow = { version = "0.37", features = ["winit"] }
 egui-wgpu = { version = "0.37", default-features = false, features = ["winit"] }
 wgpu = "30"
 egui-winit = { version = "0.37", default-features = false, features = ["clipboard", "links"] }
 memmap2 = "0.9"
-# Servo의 메모리 보고서 콜백 타입이 이 크레이트에만 있다 (servo와 같은 버전으로 고정)
-servo-base = "=0.8.0"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# 지역 시간 (대시보드 시계). chrono는 유지보수가 끝났다 (RUSTSEC-2026-0543)
+jiff = "0.2"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-euclid = "0.22"
 url = "2.5"
 rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12", "aws_lc_rs"] }
-tracing = "0.1.44"
 
 [profile.release]
 lto = "thin"

@@ -134,14 +134,20 @@ jobs:
           cargo install cargo-audit --locked --quiet
           cargo audit
 
-  # Servo를 포함한 전체 빌드. 처음에는 30분 이상 걸리고, 캐시가 생기면 빨라진다
+  # 앱 전체 빌드 + 실제 창 연기 시험 (크롬 엔진). 설치 파일 만들기는 계획 2 Task 10에서 CEF를 넣어 다시 더한다
   build:
     name: 전체 빌드 (${{ matrix.os }})
     needs: logic
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            cef: linux64
+          - os: windows-latest
+            cef: windows64
+          - os: macos-latest
+            cef: macosarm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -153,59 +159,58 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: full
-      - name: Linux 시스템 패키지
+          key: full-cef
+      - name: Linux 시스템 패키지 (화면 없는 X, 소프트웨어 GPU)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libclang-dev libfontconfig-dev libfreetype-dev libx11-dev \
-            libegl1 libegl-mesa0 libgbm1 libxkbcommon-x11-0 fonts-noto-cjk
+          sudo apt-get install -y libfontconfig-dev libfreetype-dev libx11-dev libxkbcommon-x11-0 \
+            xvfb mesa-vulkan-drivers libegl1 libgbm1 libnss3 libatk-bridge2.0-0 libcups2t64 \
+            libxcomposite1 libxdamage1 libxrandr2 libasound2t64 fonts-noto-cjk
+      - name: CEF 받기
+        shell: bash
+        run: |
+          url="https://github.com/${{ github.repository }}/releases/download/cef-158.0.6-codecs/cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_${{ matrix.cef }}_minimal.tar.bz2"
+          if curl -fsIL -o /dev/null "$url"; then off=0; else off=1; fi
+          EVE_CEF_OFFICIAL=$off bash tools/cef/fetch.sh ${{ matrix.cef }} "$RUNNER_TEMP/cef" | tee cef.txt
+          dir="$(tail -1 cef.txt | cut -d= -f2-)"
+          echo "CEF_PATH=$dir" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Linux ]; then echo "LD_LIBRARY_PATH=$dir" >> "$GITHUB_ENV"; fi
+          if [ "$RUNNER_OS" = Windows ]; then echo "$dir" >> "$GITHUB_PATH"; fi
       - name: 빌드
+        shell: bash
         env:
           # 업데이트 서명 공개 키 (저장소 Variables). 없으면 자동 설치 없이 알림만 한다
           EVE_UPDATE_PUBKEY: ${{ vars.EVE_UPDATE_PUBKEY }}
-        run: cargo build --release -p eve-app
-      - name: 실행 파일 테스트 (명령줄 해석)
-        run: cargo test --release -p eve-app
-      - name: 화면 없이 렌더링 + 메모리 측정 (Linux)
+        run: cargo build --release -p eve-app 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - name: 실행 파일 테스트
+        shell: bash
+        run: cargo test --release -p eve-app 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      # 실제 창: 페이지가 합성되는지, 최소화하면 화면을 부르지 않는지, 되돌리면 다시 그리는지, 끝내면 프로세스가 남지 않는지
+      - name: 창 연기 시험 (Linux)
         if: runner.os == 'Linux'
         env:
-          XDG_RUNTIME_DIR: /tmp
+          EVE_NO_SANDBOX: "1"
         run: |
-          ./target/release/eve --screenshot hello.png --size 960x540 --timeout 90 "file://$PWD/tests/pages/hello.html"
-          ./target/release/eve --measure --timeout 90 "file://$PWD/tests/pages/hello.html" | tee memory.txt
-          ./target/release/eve --measure --single-process --timeout 90 "file://$PWD/tests/pages/hello.html" | tee -a memory.txt
-          { echo '### 메모리 (hello.html)'; echo '```'; cat memory.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: 설치 파일 만들기 (Windows)
+          xvfb-run -a -s "-screen 0 1600x1000x24" ./target/release/eve --profile "$RUNNER_TEMP/prof" --smoke "file://$PWD/tests/pages/hello.html" | tee smoke.txt
+          sleep 2
+          if pgrep -f target/release/eve; then echo "::error::앱이 끝난 뒤 프로세스가 남았습니다"; exit 1; fi
+          ./target/release/eve --screenshot hello.png --size 960x540 "file://$PWD/tests/pages/hello.html"
+          ./target/release/eve --measure "file://$PWD/tests/pages/hello.html" | tee memory.txt
+          { echo '### 창 연기 시험'; echo '```'; cat smoke.txt; echo '```'; echo '### 메모리 (hello.html)'; echo '```'; cat memory.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: 창 연기 시험 (Windows)
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: bash
         run: |
-          $v = (cargo pkgid -p eve-app) -replace '.*[@#]', ''
-          New-Item -ItemType Directory -Force dist | Out-Null
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
-          & $iscc "/DAppVersion=$v" packaging\windows\eve.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -Force -Path target\release\eve.exe, LICENSE, docs\THIRD_PARTY.md -DestinationPath "dist\Eve-$v-windows-x64.zip"
-          Get-ChildItem dist
-      - name: 설치 파일 만들기 (macOS)
-        if: runner.os == 'macOS'
+          ./target/release/eve.exe --profile "$RUNNER_TEMP/prof" --smoke "file:///$(cygpath -m "$PWD")/tests/pages/hello.html" | tee smoke.txt
+          { echo '### 창 연기 시험'; echo '```'; cat smoke.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: 실패 원인 요약
+        if: failure()
+        shell: bash
         run: |
-          V=$(cargo pkgid -p eve-app | sed 's/.*[@#]//')
-          sh packaging/macos/make-dmg.sh "$V"
-          ls -la dist
-      - name: 설치 파일 만들기 (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          V=$(cargo pkgid -p eve-app | sed 's/.*[@#]//')
-          sh packaging/linux/make-tar.sh "$V"
-          ls -la dist
-      - name: 설치 파일 올리기
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: eve-package-${{ runner.os }}
-          path: dist/*
-          if-no-files-found: error
+          sed 's/\x1b\[[0-9;]*m//g' out.txt smoke.txt 2>/dev/null | grep -E "^error|panicked at|FAILED|smoke|실패|-->" | head -30 | while IFS= read -r line; do
+            echo "::error title=${{ runner.os }}::${line}"
+          done
       - name: 결과물 올리기
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -215,6 +220,7 @@ jobs:
             target/release/eve.exe
             hello.png
             memory.txt
+            smoke.txt
           if-no-files-found: ignore
 
   # 태그(v*)를 붙였을 때만: 세 OS의 설치 파일을 모아 SHA256SUMS와 서명을 만들고 GitHub 릴리스로 올린다

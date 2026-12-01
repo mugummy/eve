@@ -24,8 +24,12 @@ pub struct PageState {
     pub audio: bool,
     pub fullscreen: bool,
     pub crashed: bool,
-    /// 이 페이지에서 막은 광고·추적 요청 수 (불러오기를 시작하면 0)
-    pub blocked: u32,
+}
+
+impl Default for PageState {
+    fn default() -> Self {
+        PageState::new("")
+    }
 }
 
 impl PageState {
@@ -41,7 +45,6 @@ impl PageState {
             audio: false,
             fullscreen: false,
             crashed: false,
-            blocked: 0,
         }
     }
 
@@ -59,7 +62,6 @@ impl PageState {
             PageEvent::AudioPlaying(a) => self.audio = *a,
             PageEvent::Fullscreen(f) => self.fullscreen = *f,
             PageEvent::Crashed => self.crashed = true,
-            PageEvent::LoadStarted => self.blocked = 0,
             _ => {}
         }
     }
@@ -114,16 +116,38 @@ impl<E: Engine, R> Pages<E, R> {
         self.attach(tab, page, state);
     }
 
-    /// 앱이 받지 않을 새 페이지를 닫는다
-    pub fn reject(&mut self, page: PageId) {
-        if self.unadopted.remove(&page).is_some() {
-            self.engine.close_page(page);
-        }
-    }
-
     /// 탭의 페이지를 닫고 상태를 지운다 (늦게 온 일·결과는 버린다)
     pub fn close(&mut self, tab: TabId) {
         self.detach(tab, true);
+    }
+
+    /// 페이지를 다른 탭 번호로 옮긴다 (닫거나 다시 불러오지 않는다: 미리보기를 탭으로)
+    pub fn rename(&mut self, from: TabId, to: TabId) {
+        if from == to {
+            return;
+        }
+        self.detach(to, true);
+        let Some(page) = self.by_tab.remove(&from) else { return };
+        self.by_tab.insert(to, page);
+        self.by_page.insert(page, to);
+        if let Some(st) = self.states.remove(&from) {
+            self.states.insert(to, st);
+        }
+        for (t, _) in self.pending.values_mut() {
+            if *t == from {
+                *t = to;
+            }
+        }
+        for (t, _) in &mut self.queued {
+            if *t == from {
+                *t = to;
+            }
+        }
+    }
+
+    /// 엔진을 꺼내 끈다 (앱을 끝낼 때)
+    pub fn into_engine(self) -> E {
+        self.engine
     }
 
     pub fn page(&self, tab: TabId) -> Option<PageId> {
@@ -136,10 +160,6 @@ impl<E: Engine, R> Pages<E, R> {
 
     pub fn state(&self, tab: TabId) -> Option<&PageState> {
         self.states.get(&tab)
-    }
-
-    pub fn state_mut(&mut self, tab: TabId) -> Option<&mut PageState> {
-        self.states.get_mut(&tab)
     }
 
     /// 스크립트를 실행한다. 결과는 `take_replies`에서 `tag`와 함께. 탭에 페이지가 없으면 false
@@ -288,17 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn rejected_new_page_is_closed() {
-        let (mut p, opener) = opened();
-        p.engine.push_event(opener, PageEvent::NewPage { page: PageId(50), url: "x".into(), kind: OpenKind::Window });
-        p.update();
-        p.reject(PageId(50));
-        assert_eq!(p.engine.calls.last().map(String::as_str), Some("close"));
-        p.engine.push_event(PageId(50), PageEvent::TitleChanged("늦게".into()));
-        assert!(p.update().is_empty());
-    }
-
-    #[test]
     fn closed_tab_drops_late_events_and_replies() {
         let (mut p, id) = opened();
         assert!(p.eval(1, "1", "late"));
@@ -325,11 +334,19 @@ mod tests {
     }
 
     #[test]
-    fn load_started_resets_blocked_count() {
+    fn rename_moves_page_without_reloading() {
         let (mut p, id) = opened();
-        p.state_mut(1).unwrap().blocked = 3;
-        p.engine.push_event(id, PageEvent::LoadStarted);
+        p.engine.push_event(id, PageEvent::TitleChanged("미리보기".into()));
         p.update();
-        assert_eq!(p.state(1).unwrap().blocked, 0);
+        assert!(p.eval(1, "1", "pending"));
+        p.rename(1, 5);
+        assert_eq!((p.page(1), p.page(5)), (None, Some(id)));
+        assert_eq!(p.tab_of(id), Some(5));
+        assert_eq!(p.state(5).unwrap().title, "미리보기");
+        assert_eq!(p.engine.calls, ["create https://a.example/", "eval 1"], "닫거나 다시 열지 않는다");
+        p.engine.resolve_eval(EvalTicket(1), Ok(serde_json::json!(1)));
+        p.engine.push_event(id, PageEvent::TitleChanged("탭".into()));
+        assert_eq!(p.update(), [(5, PageEvent::TitleChanged("탭".into()))]);
+        assert_eq!(p.take_replies().len(), 1, "옮기기 전 요청의 결과도 받는다");
     }
 }
