@@ -109,11 +109,22 @@ def table(results):
 
 class _Handler(http.server.SimpleHTTPRequestHandler):
     results = {}
+    log = []  # "메서드 경로 [브라우저]" (진단용)
+
+    def _note(self):
+        ua = self.headers.get("User-Agent", "")
+        who = "Eve" if "Chrome/158.0.0.0" in ua and "probe" in ua.lower() else ua[-30:]
+        _Handler.log.append(f"{self.command} {self.path.split('?')[0]} [{who}]")
+
+    def do_GET(self):
+        self._note()
+        super().do_GET()
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(self.server_root), **kw)
 
     def do_POST(self):
+        self._note()
         n = int(self.headers.get("Content-Length", 0))
         key = self.path.split("/result/", 1)[-1]
         try:
@@ -218,8 +229,13 @@ def chrome_viewport(chrome, base, probe):
     """창 있는 크롬에서 페이지가 실제로 그려지는 크기 (창 크기에서 탭·주소창을 뺀 것)"""
     url = f"{base}/viewport.html?" + urllib.parse.urlencode({"report": f"{base}/result/viewport"})
     chrome_run(chrome, [url], 4, probe)
-    v = wait_results(["viewport"], 10)["viewport"] or {}
-    return (int(v.get("w", VIEW[0])), int(v.get("h", VIEW[1])))
+    return viewport_from(wait_results(["viewport"], 10)["viewport"])
+
+
+def viewport_from(v):
+    if not v or "w" not in v or "h" not in v:
+        raise RuntimeError("크롬이 페이지 크기를 보내지 않았습니다 (요청 기록: " + ", ".join(_Handler.log[-20:]) + ")")
+    return (int(v["w"]), int(v["h"]))
 
 
 def eve010_memory(eve, url):
@@ -307,6 +323,7 @@ def main():
         "```",
     ])
     print(report)
+    print("서버 요청 기록 (마지막 30개):", *_Handler.log[-30:], sep="\n  ", file=sys.stderr)
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(report + "\n", encoding="utf-8")

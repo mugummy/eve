@@ -71,6 +71,14 @@ class Viewport(unittest.TestCase):
         self.assertIn("report", html)
 
 
+class MissingResults(unittest.TestCase):
+    def test_missing_viewport_is_an_error_not_a_default(self):
+        # 크롬이 결과를 못 보내면 기본값으로 조용히 넘어가지 말고 알린다 (Windows에서 그렇게 놓쳤다)
+        with self.assertRaises(RuntimeError):
+            compare.viewport_from(None)
+        self.assertEqual(compare.viewport_from({"w": 1280, "h": 600}), (1280, 600))
+
+
 class Fairness(unittest.TestCase):
     def test_chrome_does_not_announce_headless(self):
         args = compare.chrome_args("/c", "/p", 9000, sandbox=True)
