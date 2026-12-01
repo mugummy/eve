@@ -1,0 +1,1283 @@
+//! 브라우저 크롬: 창 버튼, 탭, 주소 입력. (`docs/design.md` 4·9·13장)
+//!
+//! ```text
+//! 세로 탭 (레일)            세로 탭 (펼침)                 상단 탭
+//! ┌──┬──────────┐        ┌────────┬──────────┐        ┌───────────────────┐
+//! │●●│          │        │●●  ← → │          │        │●● 탭 탭 탭  +  ⌕ │
+//! │S │  웹 페이지 │        │⌕ 주소   │  웹 페이지 │        ├───────────────────┤
+//! │G │          │        │● 탭     │          │        │      웹 페이지       │
+//! │+ │          │        │○ 탭     │          │        │                   │
+//! └──┴──────────┘        └────────┴──────────┘        └───────────────────┘
+//! ```
+
+use egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+
+use crate::ai::{self, AiUi, AiView};
+use crate::backdrop::{Backdrop, Depth, Look};
+use crate::command::{self, Command, HistoryView, PaletteState};
+use crate::icons::{self, Icon};
+use crate::memory::{self, MemoryView};
+use crate::site::{self, LoginMenu, SaveLogin, SiteView};
+use crate::tokens::{Palette, layout, lerp, motion, radius, space};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TabLayout {
+    #[default]
+    Vertical,
+    Top,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlsSide {
+    Left,
+    Right,
+}
+
+impl ControlsSide {
+    /// 모든 OS에서 왼쪽 (사이드바 위에 두면 페이지가 창 맨 위까지 올라가 웹 화면이 넓어진다).
+    /// 팔레트 "창 버튼 오른쪽으로"로 바꿀 수 있다
+    pub fn for_this_os() -> Self {
+        ControlsSide::Left
+    }
+}
+
+/// 탭의 메모리 상태를 보여주는 등불 점
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lamp {
+    Active,
+    Background,
+    Frozen,
+    Asleep,
+}
+
+#[derive(Clone, Debug)]
+pub struct TabView {
+    pub title: String,
+    pub url: String,
+    pub loading: bool,
+    pub lamp: Lamp,
+    /// 페이지가 쓰는 메모리 (메모리 표시를 켰을 때만)
+    pub memory: Option<u64>,
+}
+
+impl TabView {
+    pub fn label(&self) -> &str {
+        if !self.title.trim().is_empty() {
+            &self.title
+        } else if !self.url.is_empty() && self.url != "about:blank" {
+            &self.url
+        } else {
+            "새 탭"
+        }
+    }
+
+    /// 레일에 보일 글자 하나
+    pub fn initial(&self) -> String {
+        let host = self.url.split("://").nth(1).unwrap_or("").trim_start_matches("www.");
+        let src = if !host.is_empty() { host } else { self.label() };
+        src.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "·".into())
+    }
+}
+
+/// 화면에 그릴 정보 (매 프레임 앱이 만든다)
+pub struct Frame<'a> {
+    pub tabs: &'a [TabView],
+    pub active: usize,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub loading: bool,
+    pub url: &'a str,
+    /// 최근 기록 (최근 것이 앞)
+    pub history: &'a [HistoryView],
+    /// 공간 이름들
+    pub spaces: &'a [String],
+    pub active_space: usize,
+    /// 지금 공간의 테마 이름 (`wallpaper::BUILTIN`, 그림 파일이면 "file")
+    pub theme: &'a str,
+    pub backdrop: Option<&'a Backdrop>,
+    /// 배경 그림을 창 전체(사이드바·탭 뒤)에도 깐다. 끄면 그림은 새 탭 대시보드 안에만 보이고 창은 단색
+    pub window_wallpaper: bool,
+    /// 창 유리: 창은 투명하고 카드만 보인다 (유리 효과가 켜져 있고 OS가 지원할 때만 true)
+    pub see_through: bool,
+    /// 유리 카드 안에 비칠 흐린 바탕화면
+    pub desk: Option<&'a crate::backdrop::Desk>,
+    /// 오른쪽 아래 알림 카드 (업데이트·정보)
+    pub info: Option<crate::info::InfoCard>,
+    /// 마우스를 올린 링크 주소
+    pub status: Option<&'a str>,
+    /// 지금 타일 화면인가
+    pub tiled: bool,
+    /// 메모리 표시를 켰으면 전체 사용량 등
+    pub memory: Option<MemoryView>,
+    /// 보관함 (팔레트에서 찾는다)
+    pub archived: &'a [HistoryView],
+    /// 지금 페이지의 사이트 정보 (방패 버튼·사이트 패널)
+    pub site: Option<SiteView>,
+    /// 로그인 저장 제안
+    pub save_login: Option<SaveLogin>,
+    /// 이 페이지에 채울 수 있는 저장된 아이디
+    pub fill_users: &'a [String],
+    /// 비밀번호 보관함 (출처, 아이디) — 팔레트용. 비밀번호 자체는 넘기지 않는다
+    pub passwords: &'a [(String, String)],
+    /// 로그인 칸 아래 추천 목록
+    pub login_menu: Option<LoginMenu>,
+    /// AI 패널에 그릴 것 (패널이 닫혀 있으면 None이어도 된다)
+    pub ai: Option<AiView<'a>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowAction {
+    Close,
+    Minimize,
+    ToggleMaximize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Activate(usize),
+    Close(usize),
+    NewTab,
+    Back,
+    Forward,
+    Reload,
+    /// 주소창에 입력한 그대로 (주소로 바꾸는 일은 앱이 한다)
+    Navigate(String),
+    Window(WindowAction),
+    /// 빈 곳을 끌어 창 옮기기 시작
+    DragWindow,
+    /// 주소 입력을 닫았다 (키보드를 웹 페이지로 돌려준다)
+    AddressClosed,
+    Command(Command),
+}
+
+/// 앱이 웹 페이지 자리에 그린 것 (`draw`의 `paint_content`가 돌려준다)
+#[derive(Default)]
+pub struct Painted {
+    /// 실제 웹 페이지가 그려진 사각형들 (모서리를 둥글게 처리한다)
+    pub pages: Vec<Rect>,
+    /// 새 탭의 검색칸: 팔레트를 화면 가운데가 아니라 이 자리에 붙여 연다
+    pub dock: Option<Rect>,
+    /// 팔레트를 연다 (미리 채울 글)
+    pub open_palette: Option<String>,
+    pub actions: Vec<Action>,
+    /// 페이지 위에 떠 있는 UI (Peek 카드 등)
+    pub covers: Vec<Rect>,
+}
+
+/// `draw`의 결과
+pub struct Drawn {
+    pub actions: Vec<Action>,
+    /// 웹 페이지 영역
+    pub content: Rect,
+    /// 웹 페이지 위에 떠 있는 UI. 이 안의 마우스는 페이지로 보내지 않는다
+    pub covers: Vec<Rect>,
+}
+
+/// UI가 프레임 사이에 기억하는 것
+pub struct ChromeState {
+    pub layout: TabLayout,
+    pub sidebar_expanded: bool,
+    pub controls: ControlsSide,
+    pub maximized: bool,
+    /// 반투명 유리 효과 (끄면 불투명한 단색 카드)
+    pub glass: bool,
+    /// 집중 모드: 웹 페이지가 창 전체를 차지하고, 가장자리에 머물면 UI가 떠오른다
+    pub focus: bool,
+    pub(crate) palette: PaletteState,
+    /// 새 탭의 검색칸 자리 (있으면 팔레트를 거기에 붙여 연다)
+    pub(crate) dock: Option<Rect>,
+    /// 메모리 창이 열려 있는가
+    pub memory_panel: bool,
+    mem_anchor: Rect,
+    /// 사이트 패널이 열려 있는가
+    pub site_panel: bool,
+    pub(crate) site_anchor: Rect,
+    /// 사용자 CSS 고치는 중인 글
+    pub(crate) css_draft: Option<String>,
+    /// AI 패널
+    pub ai: AiUi,
+    focus_reveal: bool,
+    edge_since: Option<f64>,
+}
+
+impl Default for ChromeState {
+    fn default() -> Self {
+        ChromeState {
+            layout: TabLayout::Vertical,
+            sidebar_expanded: false,
+            controls: ControlsSide::for_this_os(),
+            maximized: false,
+            glass: true,
+            focus: false,
+            palette: PaletteState::default(),
+            dock: None,
+            memory_panel: false,
+            mem_anchor: Rect::NOTHING,
+            site_panel: false,
+            site_anchor: Rect::NOTHING,
+            css_draft: None,
+            ai: AiUi::default(),
+            focus_reveal: false,
+            edge_since: None,
+        }
+    }
+}
+
+impl ChromeState {
+    /// 주소 입력을 연다. 지금 주소를 미리 채워 두고 전체 선택한다.
+    pub fn open_address(&mut self, current_url: &str) {
+        let url = if current_url == "about:blank" { "" } else { current_url };
+        self.palette.open_with(url, true);
+    }
+
+    /// 빈 커맨드 팔레트를 연다 (Ctrl+K)
+    pub fn open_palette(&mut self) {
+        self.palette.open_with("", false);
+    }
+
+    /// 글을 미리 채워 팔레트를 연다 (예: "보관함 ")
+    pub fn open_palette_with(&mut self, text: &str) {
+        self.palette.open_with(text, false);
+    }
+
+    pub fn close_address(&mut self) {
+        self.palette.open = false;
+    }
+
+    /// 팔레트(주소 입력)가 열려 있는가
+    pub fn address_open(&self) -> bool {
+        self.palette.open
+    }
+}
+
+/// 크롬을 그리고, 사용자가 한 일과 웹 페이지 영역을 돌려준다.
+pub fn draw(
+    ui: &mut Ui,
+    pal: &Palette,
+    st: &mut ChromeState,
+    f: &Frame,
+    paint_content: &mut dyn FnMut(&mut Ui, &Look, Rect) -> Painted,
+) -> Drawn {
+    let mut out = Vec::new();
+    let mut covers = Vec::new();
+    let screen = ui.max_rect();
+    // 창 바탕:
+    // - 창 유리(기본, Windows·macOS): 칠하지 않는다 → 카드(사이드바·탭 줄·페이지)만 보이고 그 사이로 실제 바탕화면
+    // - 아니면 테마 단색. 배경 그림은 새 탭 대시보드 안에서만 (`window_wallpaper`를 켜면 창 전체에)
+    let see = f.see_through && st.glass;
+    let chrome_bd = if f.window_wallpaper && !see { f.backdrop } else { None };
+    let desk = if see { f.desk } else { None };
+    let lk = Look { pal, backdrop: chrome_bd, glass: st.glass, screen, see_through: see, desk };
+    let lk = &lk;
+    let page_lk = Look { pal, backdrop: f.backdrop, glass: st.glass, screen, see_through: see, desk };
+    let page_lk = &page_lk;
+    match chrome_bd {
+        _ if see => {}
+        Some(bd) => bd.paint_background(ui.painter(), screen),
+        None => {
+            ui.painter().rect_filled(screen, 0.0_f32, pal.bg);
+        }
+    }
+    if !st.focus {
+        st.focus_reveal = false;
+        st.edge_since = None;
+    }
+
+    let ai_on = st.ai.open && f.ai.is_some();
+    let mut ai_rect = None;
+    let content = if st.focus {
+        // 집중 모드: 페이지가 창 전체. UI는 가장자리에 머물면 떠오른다. AI 패널은 오른쪽에 붙인다
+        let mut page = screen;
+        if ai_on {
+            let w = ai::PANEL_W.min(screen.width() * 0.5);
+            ai_rect =
+                Some(Rect::from_min_max(pos2(screen.max.x - w - 8.0, screen.min.y + 8.0), screen.max - vec2(8.0, 8.0)));
+            page.max.x -= w + 16.0;
+        }
+        let painted = paint_content(ui, page_lk, page);
+        after_paint(ui, lk, st, f, screen, painted, !ai_on, &mut out, &mut covers);
+        focus_overlay(ui, lk, st, f, screen, &mut out, &mut covers);
+        page
+    } else {
+        let g = if st.maximized { 0.0 } else { layout::GAP };
+        // 창 둘레 여백은 창을 끄는 손잡이
+        drag_margins(ui, screen, g.max(4.0), &mut out);
+        let content = match st.layout {
+            TabLayout::Vertical => {
+                let w = side_width(ui, st);
+                let side = Rect::from_min_size(screen.min + vec2(g, g), vec2(w, screen.height() - 2.0 * g));
+                side_panel(ui, lk, st, f, side, &mut out);
+                let top = if st.controls == ControlsSide::Right {
+                    // 세로 탭 + 오른쪽 버튼: 오른쪽 위에 버튼만 띄우고 콘텐츠를 내린다
+                    let bar =
+                        Rect::from_min_max(pos2(side.max.x + g, screen.min.y), pos2(screen.max.x, screen.min.y + 40.0));
+                    drag_area(ui, bar, "corner-drag", &mut out);
+                    let caps =
+                        Rect::from_min_size(pos2(screen.max.x - g - 104.0, screen.min.y + 6.0), vec2(104.0, 28.0));
+                    window_controls(ui, lk, caps, st, &mut out);
+                    40.0
+                } else {
+                    g
+                };
+                Rect::from_min_max(pos2(side.max.x + g, screen.min.y + top), screen.max - vec2(g, g))
+            }
+            TabLayout::Top => {
+                let strip = Rect::from_min_size(screen.min + vec2(g, g), vec2(screen.width() - 2.0 * g, layout::STRIP));
+                top_strip(ui, lk, st, f, strip, &mut out);
+                Rect::from_min_max(pos2(screen.min.x + g, strip.max.y + g), screen.max - vec2(g, g))
+            }
+        };
+        // AI 패널: 페이지 오른쪽에 붙고, 페이지는 그만큼 좁아진다 (둘을 같이 본다)
+        let mut content = content;
+        if ai_on {
+            let w = ai::PANEL_W.min(content.width() * 0.5);
+            ai_rect = Some(Rect::from_min_max(pos2(content.max.x - w, content.min.y), content.max));
+            content.max.x -= w + g.max(8.0);
+        }
+        // 웹 페이지 자리: 앱이 Servo 화면(또는 새 탭 대시보드)을 여기에 그린다 (떠 있는 UI보다 먼저)
+        let painted = paint_content(ui, page_lk, content);
+        let maximized = st.maximized;
+        after_paint(ui, lk, st, f, screen, painted, maximized, &mut out, &mut covers);
+        content
+    };
+
+    if st.memory_panel {
+        match f.memory {
+            Some(m) => match memory::panel(ui, lk, f, &m, st.mem_anchor, &mut out) {
+                Some(card) => {
+                    covers.push(card);
+                    // 바깥을 누르면 닫는다 (전체 사용량 글자를 다시 누른 것은 제외)
+                    let clicked_out = ui.input(|i| i.pointer.primary_clicked())
+                        && ui
+                            .input(|i| i.pointer.interact_pos())
+                            .is_some_and(|p| !card.contains(p) && !st.mem_anchor.contains(p));
+                    if clicked_out {
+                        st.memory_panel = false;
+                    }
+                }
+                None => st.memory_panel = false,
+            },
+            None => st.memory_panel = false,
+        }
+    }
+    if st.site_panel {
+        match &f.site {
+            Some(s) => match site::panel(ui, lk, st, s, &mut out) {
+                Some(card) => {
+                    covers.push(card);
+                    let clicked_out = ui.input(|i| i.pointer.primary_clicked())
+                        && ui
+                            .input(|i| i.pointer.interact_pos())
+                            .is_some_and(|p| !card.contains(p) && !st.site_anchor.contains(p));
+                    if clicked_out {
+                        st.site_panel = false;
+                        st.css_draft = None;
+                    }
+                }
+                None => {
+                    st.site_panel = false;
+                    st.css_draft = None;
+                }
+            },
+            None => st.site_panel = false,
+        }
+    }
+    if let (Some(r), Some(v)) = (ai_rect, f.ai.as_ref()) {
+        ai::panel(ui, lk, &mut st.ai, v, r, &mut out);
+        covers.push(r);
+    }
+    if let Some(c) = &f.info {
+        covers.push(crate::info::draw(ui, lk, content, c, &mut out));
+    }
+    if st.palette.open {
+        command::draw(ui, lk, st, f, &mut out);
+        covers.push(screen);
+    }
+    Drawn { actions: out, content, covers }
+}
+
+/// 페이지를 그린 뒤: 둥근 모서리, 링크 주소 풍선, 팔레트 붙일 자리
+#[allow(clippy::too_many_arguments)]
+fn after_paint(
+    ui: &mut Ui,
+    lk: &Look,
+    st: &mut ChromeState,
+    f: &Frame,
+    screen: Rect,
+    painted: Painted,
+    edge_to_edge: bool,
+    out: &mut Vec<Action>,
+    covers: &mut Vec<Rect>,
+) {
+    // 페이지도 모서리가 둥근 카드로 보이게 (`docs/design.md` 9.1). 창을 꽉 채운 한 장이면 각지게
+    // 창 유리일 때는 모서리를 칠해서 둥글게 만들 수 없다 (그 자리가 투명해야 하므로). 앱이 모서리 픽셀을 지운다
+    let round = !(edge_to_edge && painted.pages.len() == 1) && !lk.see_through;
+    if round {
+        for page in &painted.pages {
+            match lk.backdrop {
+                Some(bd) => bd.round_corners(ui.painter(), screen, *page, layout::PAGE_RADIUS),
+                None => {
+                    let mut mesh = egui::Mesh::default();
+                    crate::backdrop::corner_mesh_solid(&mut mesh, *page, layout::PAGE_RADIUS, lk.bg);
+                    ui.painter().add(mesh);
+                }
+            }
+        }
+    }
+    // 마우스를 올린 링크의 주소: 페이지 왼쪽 아래에 작게
+    if let (Some(text), Some(page)) = (f.status, painted.pages.first())
+        && !text.is_empty()
+    {
+        let shown = short_url(text);
+        let g = ui.painter().layout_no_wrap(shown, FontId::proportional(12.0), lk.text_dim);
+        let w = (g.size().x + 20.0).min(page.width() * 0.6);
+        let r = Rect::from_min_size(pos2(page.min.x + 8.0, page.max.y - 8.0 - 26.0), vec2(w, 26.0));
+        lk.card(ui.painter(), r, 13, Depth::Float);
+        ui.painter().with_clip_rect(r.shrink2(vec2(10.0, 0.0))).galley(
+            pos2(r.min.x + 10.0, r.center().y - g.size().y / 2.0),
+            g,
+            lk.text_dim,
+        );
+    }
+    // 로그인 저장 제안 / 채우기 (페이지 오른쪽 위)
+    if let Some(page) = painted.pages.first().copied()
+        && !st.palette.open
+    {
+        if let Some(sl) = &f.save_login {
+            covers.push(site::save_login_card(ui, lk, page, sl, out));
+        } else if let Some(m) = &f.login_menu {
+            covers.extend(site::login_menu(ui, lk, page, m, out));
+        } else if !f.fill_users.is_empty() {
+            covers.extend(site::fill_chips(ui, lk, page, f.fill_users, out));
+        }
+    }
+    st.dock = painted.dock;
+    if let Some(text) = painted.open_palette {
+        st.palette.open_with(&text, false);
+    }
+    out.extend(painted.actions);
+    covers.extend(painted.covers);
+}
+
+fn side_width(ui: &Ui, st: &ChromeState) -> f32 {
+    ui.ctx().animate_value_with_time(
+        Id::new("eve-side-width"),
+        if st.sidebar_expanded { layout::SIDEBAR } else { layout::RAIL },
+        motion::MEDIUM,
+    )
+}
+
+fn side_panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, f: &Frame, side: Rect, out: &mut Vec<Action>) {
+    if st.sidebar_expanded || side.width() > layout::RAIL + 40.0 {
+        sidebar(ui, lk, st, f, side, out);
+    } else {
+        rail(ui, lk, st, f, side, out);
+    }
+}
+
+/// 집중 모드에서 가장자리(4px)에 150ms 머물면 탭 UI가 페이지 위로 떠오른다.
+/// 창 버튼은 그 쪽 위 모서리에 마우스를 올리면 나타난다.
+fn focus_overlay(
+    ui: &mut Ui,
+    lk: &Look,
+    st: &mut ChromeState,
+    f: &Frame,
+    screen: Rect,
+    out: &mut Vec<Action>,
+    covers: &mut Vec<Rect>,
+) {
+    let g = layout::GAP;
+    let now = ui.input(|i| i.time);
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let (final_rect, offset) = match st.layout {
+        TabLayout::Vertical => {
+            let w = side_width(ui, st);
+            (Rect::from_min_size(screen.min + vec2(g, g), vec2(w, screen.height() - 2.0 * g)), vec2(-(w + g), 0.0))
+        }
+        TabLayout::Top => (
+            Rect::from_min_size(screen.min + vec2(g, g), vec2(screen.width() - 2.0 * g, layout::STRIP)),
+            vec2(0.0, -(layout::STRIP + g)),
+        ),
+    };
+    let edge = match st.layout {
+        TabLayout::Vertical => Rect::from_min_max(screen.min, pos2(screen.min.x + 4.0, screen.max.y)),
+        TabLayout::Top => Rect::from_min_max(screen.min, pos2(screen.max.x, screen.min.y + 4.0)),
+    };
+    let on_edge = pointer.is_some_and(|p| edge.contains(p));
+    if on_edge && !st.focus_reveal {
+        let since = *st.edge_since.get_or_insert(now);
+        if now - since >= 0.15 {
+            st.focus_reveal = true;
+        } else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+        }
+    } else if !on_edge {
+        st.edge_since = None;
+    }
+    if st.focus_reveal && !st.palette.open && !on_edge && !pointer.is_some_and(|p| final_rect.expand(16.0).contains(p))
+    {
+        st.focus_reveal = false;
+    }
+    // 160ms, 빠르게 시작해 부드럽게 멈춘다
+    let t = ui.ctx().animate_bool_with_time_and_easing(
+        Id::new("eve-focus-reveal"),
+        st.focus_reveal,
+        0.16,
+        egui::emath::easing::cubic_out,
+    );
+    if t > 0.0 {
+        let r = final_rect.translate(offset * (1.0 - t));
+        match st.layout {
+            TabLayout::Vertical => side_panel(ui, lk, st, f, r, out),
+            TabLayout::Top => top_strip(ui, lk, st, f, r, out),
+        }
+        covers.push(r);
+    }
+
+    // 창 버튼: 위 모서리
+    let panel_has_controls = st.controls == ControlsSide::Left || st.layout == TabLayout::Top;
+    if !(panel_has_controls && t > 0.0) {
+        let zone = match st.controls {
+            ControlsSide::Left => Rect::from_min_size(screen.min, vec2(140.0, 48.0)),
+            ControlsSide::Right => Rect::from_min_size(pos2(screen.max.x - 140.0, screen.min.y), vec2(140.0, 48.0)),
+        };
+        let near = pointer.is_some_and(|p| zone.contains(p));
+        let tc = ui.ctx().animate_bool_with_time(Id::new("eve-focus-caps"), near, motion::SHORT);
+        if tc > 0.0 {
+            let card = match st.controls {
+                ControlsSide::Left => Rect::from_min_size(screen.min + vec2(g, g), vec2(96.0, 36.0)),
+                ControlsSide::Right => {
+                    Rect::from_min_size(pos2(screen.max.x - g - 96.0, screen.min.y + g), vec2(96.0, 36.0))
+                }
+            };
+            let card = card.translate(vec2(0.0, -8.0 * (1.0 - tc)));
+            lk.card(ui.painter(), card, 18, Depth::Panel);
+            window_controls(ui, lk, card, st, out);
+            covers.push(zone);
+        }
+    }
+}
+
+fn drag_margins(ui: &mut Ui, screen: Rect, g: f32, out: &mut Vec<Action>) {
+    let bands = [
+        Rect::from_min_max(screen.min, pos2(screen.max.x, screen.min.y + g)),
+        Rect::from_min_max(pos2(screen.min.x, screen.max.y - g), screen.max),
+        Rect::from_min_max(screen.min, pos2(screen.min.x + g, screen.max.y)),
+        Rect::from_min_max(pos2(screen.max.x - g, screen.min.y), screen.max),
+    ];
+    for (i, r) in bands.into_iter().enumerate() {
+        drag_area(ui, r, ("margin", i), out);
+    }
+}
+
+fn drag_area(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash, out: &mut Vec<Action>) {
+    let r = ui.interact(rect, Id::new(("eve-drag", id)), Sense::click_and_drag());
+    if r.double_clicked() {
+        out.push(Action::Window(WindowAction::ToggleMaximize));
+    } else if r.drag_started() {
+        out.push(Action::DragWindow);
+    }
+}
+
+fn panel(ui: &Ui, pal: &Look, rect: Rect) {
+    pal.card(ui.painter(), rect, radius::PANEL, Depth::Panel);
+}
+
+/// 아이콘 버튼 (32×32, 마우스를 올리면 옅은 면, 누르면 살짝 작아짐)
+fn icon_button(ui: &mut Ui, pal: &Look, rect: Rect, icon: Icon, enabled: bool, label: &str) -> bool {
+    let id = Id::new(("eve-ib", label, rect.min.x as i32, rect.min.y as i32));
+    let r = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    let t = ui.ctx().animate_bool_with_time(id.with("h"), enabled && r.hovered(), motion::COLOR);
+    let press = if r.is_pointer_button_down_on() { 0.94 } else { 1.0 };
+    let p = ui.painter();
+    p.rect_filled(rect.shrink(1.0), radius::CONTROL, lerp(Color32::TRANSPARENT, pal.hover, t));
+    let color = if !enabled { pal.text_faint.gamma_multiply(0.5) } else { lerp(pal.text_dim, pal.text, t) };
+    let ir = Rect::from_center_size(rect.center(), vec2(16.0, 16.0) * press);
+    icons::paint(p, ir, icon, color);
+    r.on_hover_text(label).clicked() && enabled
+}
+
+/// 창 버튼 — 캡슐: 평소엔 회색 점, 마우스를 올리면 색이 피어난다 (`docs/design.md` 13.2)
+fn window_controls(ui: &mut Ui, pal: &Look, rect: Rect, st: &ChromeState, out: &mut Vec<Action>) {
+    let order: [(WindowAction, Color32, &str); 3] = match st.controls {
+        ControlsSide::Left => [
+            (WindowAction::Close, Color32::from_rgb(0xFF, 0x5F, 0x57), "닫기"),
+            (WindowAction::Minimize, Color32::from_rgb(0xFE, 0xBC, 0x2E), "최소화"),
+            (WindowAction::ToggleMaximize, Color32::from_rgb(0x28, 0xC8, 0x40), "최대화"),
+        ],
+        ControlsSide::Right => [
+            (WindowAction::Minimize, Color32::from_rgb(0xFE, 0xBC, 0x2E), "최소화"),
+            (WindowAction::ToggleMaximize, Color32::from_rgb(0x28, 0xC8, 0x40), "최대화"),
+            (WindowAction::Close, Color32::from_rgb(0xFF, 0x5F, 0x57), "닫기"),
+        ],
+    };
+    // 점 간격은 자리에 맞춘다: 넓으면 22px, 접힌 레일(64px)처럼 좁으면 줄여서 캡슐 안 가운데에
+    let step = ((rect.width() - 8.0 - 28.0) / 2.0).clamp(14.0, 22.0);
+    let w = step * 2.0 + 28.0;
+    let caps = Rect::from_center_size(rect.center(), vec2(w, 24.0));
+    let id = Id::new("eve-wc");
+    let hover_any = ui.rect_contains_pointer(caps);
+    let t = ui.ctx().animate_bool_with_time(id, hover_any, motion::SHORT);
+    let p = ui.painter();
+    p.rect_filled(caps, 12.0_f32, pal.hover);
+    p.rect_stroke(caps, 12.0_f32, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
+    for (i, (action, color, label)) in order.into_iter().enumerate() {
+        let c = pos2(caps.center().x + (i as f32 - 1.0) * step, caps.center().y);
+        let hit = Rect::from_center_size(c, vec2(step.min(20.0), 20.0));
+        let r = ui.interact(hit, id.with(i), Sense::click());
+        // 30ms씩 늦게 피어난다
+        let ti = ((t * motion::SHORT - i as f32 * 0.03) / (motion::SHORT - 0.06)).clamp(0.0, 1.0);
+        let radius = 4.0 + 2.0 * ti;
+        let fill = lerp(pal.text_faint.gamma_multiply(0.8), color, ti);
+        let p = ui.painter();
+        p.circle_filled(c, if r.is_pointer_button_down_on() { radius * 0.85 } else { radius }, fill);
+        if ti > 0.6 {
+            let glyph = Color32::from_black_alpha((160.0 * ti) as u8);
+            let s = 3.0;
+            match action {
+                WindowAction::Close => {
+                    p.line_segment([c + vec2(-s, -s), c + vec2(s, s)], Stroke::new(1.4_f32, glyph));
+                    p.line_segment([c + vec2(s, -s), c + vec2(-s, s)], Stroke::new(1.4_f32, glyph));
+                }
+                WindowAction::Minimize => {
+                    p.line_segment([c + vec2(-s, 0.0), c + vec2(s, 0.0)], Stroke::new(1.4_f32, glyph));
+                }
+                WindowAction::ToggleMaximize => {
+                    p.line_segment([c + vec2(-s, s), c + vec2(s, -s)], Stroke::new(1.4_f32, glyph));
+                    p.line_segment([c + vec2(0.5, -s), c + vec2(s, -s)], Stroke::new(1.4_f32, glyph));
+                    p.line_segment([c + vec2(s, -s), c + vec2(s, -0.5)], Stroke::new(1.4_f32, glyph));
+                }
+            }
+        }
+        let label = if action == WindowAction::ToggleMaximize && st.maximized { "원래 크기로" } else { label };
+        if r.on_hover_text(label).clicked() {
+            out.push(Action::Window(action));
+        }
+    }
+}
+
+fn lamp(ui: &Ui, pal: &Look, center: egui::Pos2, l: Lamp, loading: bool, r: f32) {
+    let p = ui.painter();
+    match l {
+        Lamp::Asleep => {
+            p.circle_stroke(center, r - 0.75, Stroke::new(1.5_f32, pal.text_faint));
+        }
+        _ => {
+            let a = match l {
+                Lamp::Active => 1.0,
+                Lamp::Background => 0.6,
+                _ => 0.3,
+            };
+            // 불러오는 중이면 등불이 천천히 숨 쉰다
+            let pulse = if loading {
+                ui.ctx().request_repaint();
+                let t = ui.input(|i| i.time) as f32;
+                0.55 + 0.45 * (t * 4.0).sin().abs()
+            } else {
+                1.0
+            };
+            p.circle_filled(center, r, pal.accent.gamma_multiply(a * pulse));
+        }
+    }
+}
+
+/// 접힌 세로 레일 (64px)
+fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, out: &mut Vec<Action>) {
+    panel(ui, pal, rect);
+    drag_area(ui, rect, "rail", out);
+    let mut y = rect.min.y + space::M;
+    if st.controls == ControlsSide::Left {
+        window_controls(ui, pal, Rect::from_min_size(pos2(rect.min.x, y), vec2(rect.width(), 24.0)), st, out);
+        y += 24.0 + space::L;
+    }
+    let x = rect.center().x;
+    let row = |y: f32| Rect::from_center_size(pos2(x, y + 16.0), vec2(32.0, 32.0));
+    y = space_dots(ui, pal, f, rect, y, out);
+    if icon_button(ui, pal, row(y), Icon::Search, true, "검색·명령 (Ctrl+K)") {
+        st.open_palette();
+    }
+    y += 32.0 + space::S;
+    if icon_button(ui, pal, row(y), Icon::Back, f.can_go_back, "뒤로") {
+        out.push(Action::Back);
+    }
+    if let Some(s) = &f.site {
+        if !s.host.is_empty() {
+            y += 32.0 + space::XS;
+            let b = Rect::from_center_size(pos2(x, y + 16.0), vec2(40.0, 32.0));
+            if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+                st.site_anchor = b;
+                st.site_panel = !st.site_panel;
+            }
+        }
+        y += 32.0 + space::XS;
+        if site::moon_button(ui, pal, row(y), s.web_dark) {
+            out.push(Action::Command(Command::ToggleWebDark));
+        }
+    }
+    y += 32.0 + space::XS;
+    if ai::button(ui, pal, row(y), st.ai.open) {
+        out.push(Action::Command(Command::ToggleAiPanel));
+    }
+    y += 32.0 + space::L;
+
+    // 탭 타일 (40×40). 선택 강조는 이전 탭에서 미끄러져 온다.
+    // 다 안 들어가면 지금 탭이 늘 보이도록 보이는 범위를 옮긴다 (아래에 새 탭 버튼 자리는 남긴다)
+    let tile = 40.0;
+    let bottom_reserved =
+        rect.max.y - space::M - 4.0 * 32.0 - 3.0 * space::XS - if f.memory.is_some() { 26.0 } else { 0.0 };
+    let fit = (((bottom_reserved - 2.0 * tile - y) / (tile + space::S)).floor() + 1.0).max(1.0) as usize;
+    let first = if f.active >= fit { f.active + 1 - fit } else { 0 };
+    let hl_y = ui.ctx().animate_value_with_time(
+        Id::new("eve-rail-hl"),
+        y + f.active.saturating_sub(first) as f32 * (tile + space::S),
+        motion::MEDIUM,
+    );
+    if !f.tabs.is_empty() {
+        let hl = Rect::from_min_size(pos2(x - tile / 2.0, hl_y), vec2(tile, tile));
+        ui.painter().rect_filled(hl, 10.0_f32, pal.selected);
+        ui.painter().rect_stroke(hl, 10.0_f32, Stroke::new(1.0_f32, pal.edge_strong), StrokeKind::Inside);
+    }
+    for (i, t) in f.tabs.iter().enumerate().skip(first).take(fit) {
+        let r = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
+        let id = Id::new(("eve-rail-tab", i));
+        let resp = ui.interact(r, id, Sense::click());
+        let h = ui.ctx().animate_bool_with_time(id, resp.hovered() && i != f.active, motion::COLOR);
+        let p = ui.painter();
+        if i != f.active {
+            p.rect_filled(r, 10.0_f32, lerp(pal.hover.gamma_multiply(0.5), pal.hover, h));
+            p.rect_stroke(r, 10.0_f32, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
+        }
+        let color = if i == f.active { pal.text } else { lerp(pal.text_dim, pal.text, h) };
+        p.text(r.center(), Align2::CENTER_CENTER, t.initial(), FontId::proportional(13.0), color);
+        lamp(ui, pal, pos2(r.min.x - 7.0, r.center().y), t.lamp, t.loading && i == f.active, 3.0);
+        let resp = resp.on_hover_text(t.label());
+        if resp.clicked() {
+            out.push(Action::Activate(i));
+        }
+        if resp.middle_clicked() {
+            out.push(Action::Close(i));
+        }
+        tab_menu(&resp, i, i == f.active, t.lamp == Lamp::Asleep, out);
+        y += tile + space::S;
+    }
+    let add = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
+    if add.max.y <= bottom_reserved {
+        let resp = ui.interact(add, Id::new("eve-rail-add"), Sense::click());
+        let h = ui.ctx().animate_bool_with_time(Id::new("eve-rail-add-h"), resp.hovered(), motion::COLOR);
+        ui.painter().rect_stroke(
+            add,
+            10.0_f32,
+            Stroke::new(1.0_f32, lerp(pal.edge_strong, pal.accent, h * 0.6)),
+            StrokeKind::Inside,
+        );
+        icons::paint(ui.painter(), Rect::from_center_size(add.center(), vec2(16.0, 16.0)), Icon::Plus, pal.text_faint);
+        if resp.on_hover_text("새 탭 (Ctrl+T)").clicked() {
+            out.push(Action::NewTab);
+        }
+    }
+
+    // 아래: 탭 위치 바꾸기, 펼치기
+    let mut by = rect.max.y - space::M - 32.0;
+    if icon_button(ui, pal, row(by - 16.0), Icon::Expand, true, "사이드바 펼치기") {
+        st.sidebar_expanded = true;
+    }
+    by -= 32.0 + space::XS;
+    if icon_button(ui, pal, row(by - 16.0), Icon::LayoutTop, true, "상단 탭으로 바꾸기") {
+        st.layout = TabLayout::Top;
+    }
+    by -= 32.0 + space::XS;
+    if focus_button(ui, pal, st, row(by - 16.0)) {
+        out.push(Action::Command(Command::ToggleFocus));
+    }
+    if let Some(m) = &f.memory {
+        let (r, clicked) = memory::total_label(ui, pal, m, pos2(x, by - 20.0), Align2::CENTER_BOTTOM);
+        st.mem_anchor = r;
+        if clicked {
+            st.memory_panel = !st.memory_panel;
+        }
+    }
+}
+
+fn focus_button(ui: &mut Ui, pal: &Look, st: &ChromeState, r: Rect) -> bool {
+    let label = if st.focus { "집중 모드 끄기 (Ctrl+Shift+F)" } else { "집중 모드 (Ctrl+Shift+F)" };
+    icon_button(ui, pal, r, Icon::Focus, true, label)
+}
+
+/// 레일의 공간 점: 지금 공간은 강조색 고리, 누르면 그 공간으로
+fn space_dots(ui: &mut Ui, pal: &Look, f: &Frame, rect: Rect, y: f32, out: &mut Vec<Action>) -> f32 {
+    if f.spaces.len() < 2 {
+        return y;
+    }
+    let per_row = 3usize;
+    let step = 16.0;
+    let mut bottom = y;
+    for (i, name) in f.spaces.iter().enumerate() {
+        let (row, col) = (i / per_row, i % per_row);
+        let in_row = (f.spaces.len() - row * per_row).min(per_row) as f32;
+        let cx = rect.center().x - (in_row - 1.0) * step / 2.0 + col as f32 * step;
+        let c = pos2(cx, y + 8.0 + row as f32 * step);
+        let hit = Rect::from_center_size(c, vec2(step, step));
+        let id = Id::new(("eve-space-dot", i));
+        let r = ui.interact(hit, id, Sense::click());
+        let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::COLOR);
+        let p = ui.painter();
+        if i == f.active_space {
+            p.circle_filled(c, 3.5, pal.accent);
+            p.circle_stroke(c, 6.0, Stroke::new(1.5_f32, pal.accent.gamma_multiply(0.6)));
+        } else {
+            p.circle_filled(c, 3.0 + h, lerp(pal.text_faint, pal.text_dim, h));
+        }
+        if r.on_hover_text(format!("{name} 공간")).clicked() && i != f.active_space {
+            out.push(Action::Command(Command::SwitchSpace(i)));
+        }
+        bottom = hit.max.y;
+    }
+    bottom + space::M
+}
+
+/// 사이드바의 공간 줄: 이름을 글자로, 지금 공간에만 밑줄. 오른쪽 끝에 새 공간 버튼
+fn space_tabs(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, r: Rect, out: &mut Vec<Action>) {
+    let font = FontId::proportional(12.0);
+    let plus = Rect::from_min_size(pos2(r.max.x - 24.0, r.center().y - 12.0), vec2(24.0, 24.0));
+    let mut x = r.min.x + 4.0;
+    for (i, name) in f.spaces.iter().enumerate() {
+        let active = i == f.active_space;
+        let g = ui.painter().layout_no_wrap(name.clone(), font.clone(), pal.text);
+        let w = g.size().x;
+        if x + w > plus.min.x - 8.0 {
+            break;
+        }
+        let hit = Rect::from_min_max(pos2(x - 4.0, r.min.y), pos2(x + w + 4.0, r.max.y));
+        let id = Id::new(("eve-space-tab", i));
+        let resp = ui.interact(hit, id, Sense::click());
+        let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
+        let color = if active { pal.text } else { lerp(pal.text_faint, pal.text_dim, h) };
+        ui.painter().galley(pos2(x, r.center().y - g.size().y / 2.0), g, color);
+        if active {
+            let uy = r.center().y + 9.0;
+            ui.painter().line_segment([pos2(x, uy), pos2(x + w, uy)], Stroke::new(2.0_f32, pal.accent));
+        }
+        let tip = if active { "두 번 누르면 이름 바꾸기" } else { "이 공간으로" };
+        let resp = resp.on_hover_text(tip);
+        if resp.double_clicked() && active {
+            st.palette.open_with("이름 ", false);
+        } else if resp.clicked() && !active {
+            out.push(Action::Command(Command::SwitchSpace(i)));
+        }
+        x += w + 14.0;
+    }
+    if icon_button(ui, pal, plus, Icon::Plus, true, "새 공간") {
+        out.push(Action::Command(Command::NewSpace));
+    }
+}
+
+/// 펼친 사이드바 (248px)
+fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, out: &mut Vec<Action>) {
+    panel(ui, pal, rect);
+    drag_area(ui, rect, "sidebar", out);
+    let inner = rect.shrink(space::M);
+    let mut y = inner.min.y;
+
+    // 맨 위 줄: 창 버튼(왼쪽일 때) + 뒤로·앞으로·새로고침
+    let top_row = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), 28.0));
+    if st.controls == ControlsSide::Left {
+        window_controls(ui, pal, Rect::from_min_size(top_row.min, vec2(76.0, 28.0)), st, out);
+    }
+    let nav = |i: f32| Rect::from_min_size(pos2(top_row.max.x - (3.0 - i) * 28.0, y), vec2(28.0, 28.0));
+    if icon_button(ui, pal, nav(0.0), Icon::Back, f.can_go_back, "뒤로") {
+        out.push(Action::Back);
+    }
+    if icon_button(ui, pal, nav(1.0), Icon::Forward, f.can_go_forward, "앞으로") {
+        out.push(Action::Forward);
+    }
+    if icon_button(ui, pal, nav(2.0), Icon::Reload, true, "새로고침 (Ctrl+R)") {
+        out.push(Action::Reload);
+    }
+    y += 28.0 + space::L;
+
+    // 주소 (누르면 주소 입력이 열린다)
+    let addr = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), 32.0));
+    let resp = ui.interact(addr, Id::new("eve-side-addr"), Sense::click());
+    let h = ui.ctx().animate_bool_with_time(Id::new("eve-side-addr-h"), resp.hovered(), motion::COLOR);
+    let p = ui.painter();
+    p.rect_filled(addr, radius::CONTROL, lerp(pal.hover, pal.selected, h));
+    p.rect_stroke(addr, radius::CONTROL, Stroke::new(1.0_f32, pal.edge_strong), StrokeKind::Inside);
+    icons::paint(p, Rect::from_min_size(addr.min + vec2(8.0, 8.0), vec2(16.0, 16.0)), Icon::Search, pal.text_faint);
+    let shown = if f.url.is_empty() || f.url == "about:blank" {
+        "검색 또는 주소 입력".to_string()
+    } else {
+        short_url(f.url)
+    };
+    let text_rect = Rect::from_min_max(addr.min + vec2(32.0, 0.0), addr.max - vec2(72.0, 0.0));
+    p.with_clip_rect(text_rect).text(
+        pos2(text_rect.min.x, addr.center().y),
+        Align2::LEFT_CENTER,
+        shown,
+        FontId::proportional(13.0),
+        pal.text_faint,
+    );
+    if resp.on_hover_text("주소 입력 (Ctrl+L) · 검색·명령 (Ctrl+K)").clicked() {
+        st.open_address(f.url);
+    }
+    if let Some(s) = &f.site {
+        let mut bx = addr.max.x - 2.0;
+        if !s.host.is_empty() {
+            bx -= 38.0;
+            let b = Rect::from_min_size(pos2(bx, addr.min.y + 2.0), vec2(38.0, 28.0));
+            if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+                st.site_anchor = b;
+                st.site_panel = !st.site_panel;
+            }
+        }
+        bx -= 28.0;
+        let m = Rect::from_min_size(pos2(bx, addr.min.y + 2.0), vec2(28.0, 28.0));
+        if site::moon_button(ui, pal, m, s.web_dark) {
+            out.push(Action::Command(Command::ToggleWebDark));
+        }
+    }
+    y += 32.0 + space::S;
+    space_tabs(ui, pal, st, f, Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), 28.0)), out);
+    y += 28.0 + space::S;
+
+    // 탭 목록 (행 32px). 선택 강조가 미끄러진다
+    let row_h = layout::TAB_ROW;
+    let hl_y =
+        ui.ctx().animate_value_with_time(Id::new("eve-side-hl"), y + f.active as f32 * (row_h + 2.0), motion::MEDIUM);
+    if !f.tabs.is_empty() {
+        let hl = Rect::from_min_size(pos2(inner.min.x, hl_y), vec2(inner.width(), row_h));
+        ui.painter().rect_filled(hl, radius::CONTROL, pal.selected);
+        ui.painter().rect_stroke(hl, radius::CONTROL, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
+    }
+    let list_bottom = inner.max.y - 32.0 - space::S;
+    for (i, t) in f.tabs.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), row_h));
+        if r.max.y > list_bottom - row_h {
+            break;
+        }
+        if tab_row(ui, pal, r, i, t, i == f.active, out) {
+            out.push(Action::Activate(i));
+        }
+        y += row_h + 2.0;
+    }
+    let add = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), row_h));
+    if add.max.y <= list_bottom {
+        let resp = ui.interact(add, Id::new("eve-side-add"), Sense::click());
+        let h = ui.ctx().animate_bool_with_time(Id::new("eve-side-add-h"), resp.hovered(), motion::COLOR);
+        let p = ui.painter();
+        p.rect_filled(add, radius::CONTROL, lerp(Color32::TRANSPARENT, pal.hover, h));
+        icons::paint(p, Rect::from_min_size(add.min + vec2(8.0, 8.0), vec2(16.0, 16.0)), Icon::Plus, pal.text_faint);
+        p.text(
+            add.min + vec2(32.0, row_h / 2.0),
+            Align2::LEFT_CENTER,
+            "새 탭",
+            FontId::proportional(13.0),
+            pal.text_faint,
+        );
+        if resp.clicked() {
+            out.push(Action::NewTab);
+        }
+    }
+
+    // 아래 줄: 탭 위치 바꾸기, 접기
+    let b = inner.max.y - 32.0;
+    if icon_button(
+        ui,
+        pal,
+        Rect::from_min_size(pos2(inner.max.x - 64.0 - space::XS, b), vec2(32.0, 32.0)),
+        Icon::LayoutTop,
+        true,
+        "상단 탭으로 바꾸기",
+    ) {
+        st.layout = TabLayout::Top;
+    }
+    if focus_button(ui, pal, st, Rect::from_min_size(pos2(inner.max.x - 96.0 - 2.0 * space::XS, b), vec2(32.0, 32.0))) {
+        out.push(Action::Command(Command::ToggleFocus));
+    }
+    if ai::button(
+        ui,
+        pal,
+        Rect::from_min_size(pos2(inner.max.x - 128.0 - 3.0 * space::XS, b), vec2(32.0, 32.0)),
+        st.ai.open,
+    ) {
+        out.push(Action::Command(Command::ToggleAiPanel));
+    }
+    if let Some(m) = &f.memory {
+        let (r, clicked) = memory::total_label(ui, pal, m, pos2(inner.min.x - 6.0, b + 16.0), Align2::LEFT_CENTER);
+        st.mem_anchor = r;
+        if clicked {
+            st.memory_panel = !st.memory_panel;
+        }
+    }
+    if icon_button(
+        ui,
+        pal,
+        Rect::from_min_size(pos2(inner.max.x - 32.0, b), vec2(32.0, 32.0)),
+        Icon::Collapse,
+        true,
+        "사이드바 접기",
+    ) {
+        st.sidebar_expanded = false;
+    }
+}
+
+/// 탭 한 줄. 눌렸으면 true. 닫기 버튼은 마우스를 올렸을 때만 보인다.
+fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool, out: &mut Vec<Action>) -> bool {
+    let id = Id::new(("eve-tab", i));
+    let resp = ui.interact(r, id, Sense::click());
+    let hovered = ui.rect_contains_pointer(r);
+    let h = ui.ctx().animate_bool_with_time(id.with("h"), hovered && !active, motion::COLOR);
+    let p = ui.painter();
+    p.rect_filled(r, radius::CONTROL, lerp(Color32::TRANSPARENT, pal.hover, h));
+    lamp(ui, pal, pos2(r.min.x + 12.0, r.center().y), t.lamp, t.loading, 4.0);
+    let close = Rect::from_center_size(pos2(r.max.x - 14.0, r.center().y), vec2(22.0, 22.0));
+    let mut text_max = if hovered { close.min.x - 4.0 } else { r.max.x - 8.0 };
+    // 탭별 메모리는 마우스를 올렸을 때만
+    if hovered {
+        let label = match (t.lamp, t.memory) {
+            (Lamp::Asleep, _) => Some("잠듦".to_string()),
+            (_, Some(b)) => Some(memory::fmt_bytes(b)),
+            _ => None,
+        };
+        if let Some(label) = label {
+            let g = ui.painter().layout_no_wrap(label, FontId::proportional(11.0), pal.text_faint);
+            let gx = close.min.x - 4.0 - g.size().x;
+            ui.painter().galley(pos2(gx, r.center().y - g.size().y / 2.0), g, pal.text_faint);
+            text_max = gx - 6.0;
+        }
+    }
+    let p = ui.painter();
+    let color = if active {
+        pal.text
+    } else if t.lamp == Lamp::Asleep {
+        pal.text_faint
+    } else {
+        lerp(pal.text_dim, pal.text, h)
+    };
+    let font = FontId::proportional(13.0);
+    let tr = Rect::from_min_max(pos2(r.min.x + 24.0, r.min.y), pos2(text_max, r.max.y));
+    p.with_clip_rect(tr).text(pos2(tr.min.x, r.center().y), Align2::LEFT_CENTER, t.label(), font, color);
+    if hovered {
+        let cr = ui.interact(close, id.with("x"), Sense::click());
+        let ch = cr.hovered();
+        if ch {
+            ui.painter().rect_filled(close, 6.0_f32, pal.hover);
+        }
+        icons::paint(ui.painter(), close.shrink(5.0), Icon::Close, if ch { pal.text } else { pal.text_faint });
+        if cr.on_hover_text("탭 닫기 (Ctrl+W)").clicked() {
+            out.push(Action::Close(i));
+            return false;
+        }
+    }
+    if resp.middle_clicked() {
+        out.push(Action::Close(i));
+        return false;
+    }
+    tab_menu(&resp, i, active, t.lamp == Lamp::Asleep, out);
+    resp.clicked()
+}
+
+/// 탭 오른쪽 클릭 메뉴
+fn tab_menu(resp: &egui::Response, i: usize, active: bool, asleep: bool, out: &mut Vec<Action>) {
+    resp.context_menu(|ui| {
+        if !active && !asleep && ui.button("탭 재우기").clicked() {
+            out.push(Action::Command(Command::SleepTab(i)));
+            ui.close();
+        }
+        if !active && ui.button("옆에 타일로 열기").clicked() {
+            out.push(Action::Command(Command::TileWith(i)));
+            ui.close();
+        }
+        if ui.button("탭 닫기").clicked() {
+            out.push(Action::Close(i));
+            ui.close();
+        }
+    });
+}
+
+/// 상단 탭 줄 (44px)
+fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, out: &mut Vec<Action>) {
+    panel(ui, pal, rect);
+    drag_area(ui, rect, "strip", out);
+    let inner = rect.shrink2(vec2(space::M, 6.0));
+    let mut x = inner.min.x;
+    let mut right = inner.max.x;
+    if st.controls == ControlsSide::Left {
+        window_controls(ui, pal, Rect::from_min_size(pos2(x, inner.min.y), vec2(76.0, inner.height())), st, out);
+        x += 76.0 + space::S;
+    } else {
+        window_controls(
+            ui,
+            pal,
+            Rect::from_min_size(pos2(right - 76.0, inner.min.y), vec2(76.0, inner.height())),
+            st,
+            out,
+        );
+        right -= 76.0 + space::S;
+    }
+    let btn = |x: f32| Rect::from_min_size(pos2(x, inner.center().y - 16.0), vec2(32.0, 32.0));
+    if icon_button(ui, pal, btn(x), Icon::Back, f.can_go_back, "뒤로") {
+        out.push(Action::Back);
+    }
+    x += 32.0;
+    if icon_button(ui, pal, btn(x), Icon::Forward, f.can_go_forward, "앞으로") {
+        out.push(Action::Forward);
+    }
+    x += 32.0;
+    if icon_button(ui, pal, btn(x), Icon::Reload, true, "새로고침 (Ctrl+R)") {
+        out.push(Action::Reload);
+    }
+    x += 32.0 + space::S;
+    if f.spaces.len() > 1 {
+        x = space_chip(ui, pal, st, f, pos2(x, inner.center().y)) + space::S;
+    }
+
+    // 오른쪽 도구: 세로 탭으로, 주소 입력
+    right -= 32.0;
+    if icon_button(ui, pal, btn(right), Icon::LayoutSide, true, "세로 탭으로 바꾸기") {
+        st.layout = TabLayout::Vertical;
+    }
+    right -= 32.0;
+    if icon_button(ui, pal, btn(right), Icon::Search, true, "검색·명령 (Ctrl+K)") {
+        st.open_palette();
+    }
+    if let Some(s) = &f.site {
+        if !s.host.is_empty() {
+            right -= 40.0;
+            let b = Rect::from_min_size(pos2(right, inner.center().y - 16.0), vec2(40.0, 32.0));
+            if site::shield_button(ui, pal, b, s.blocked, s.shield_enabled && s.shield_on_site) {
+                st.site_anchor = b;
+                st.site_panel = !st.site_panel;
+            }
+        }
+        right -= 32.0;
+        if site::moon_button(ui, pal, btn(right), s.web_dark) {
+            out.push(Action::Command(Command::ToggleWebDark));
+        }
+    }
+    right -= 32.0;
+    if ai::button(ui, pal, btn(right), st.ai.open) {
+        out.push(Action::Command(Command::ToggleAiPanel));
+    }
+    right -= 32.0;
+    if focus_button(ui, pal, st, btn(right)) {
+        out.push(Action::Command(Command::ToggleFocus));
+    }
+    right -= space::S;
+    if let Some(m) = &f.memory {
+        let (r, clicked) = memory::total_label(ui, pal, m, pos2(right, inner.center().y), Align2::RIGHT_CENTER);
+        st.mem_anchor = r;
+        if clicked {
+            st.memory_panel = !st.memory_panel;
+        }
+        right = r.min.x - space::S;
+    }
+
+    // 탭: 폭 96~200px, 남는 자리에 맞춰 줄어든다 (탭 사이 간격 4px까지 계산).
+    // 그래도 다 안 들어가면 지금 탭이 늘 보이도록 보이는 범위를 옮긴다
+    let gap = 4.0;
+    let n = f.tabs.len().max(1);
+    let avail = (right - x - 36.0).max(60.0);
+    let tw = ((avail - gap * (n as f32 - 1.0)) / n as f32).clamp(96.0, 200.0).min(avail);
+    let fit = (((avail + gap) / (tw + gap)).floor() as usize).max(1);
+    let first = if f.active >= fit { f.active + 1 - fit } else { 0 };
+    let hl_x = ui.ctx().animate_value_with_time(
+        Id::new("eve-top-hl"),
+        x + (f.active.saturating_sub(first)) as f32 * (tw + gap),
+        motion::MEDIUM,
+    );
+    let h = 32.0;
+    let ty = inner.center().y - h / 2.0;
+    if !f.tabs.is_empty() {
+        let hl = Rect::from_min_size(pos2(hl_x, ty), vec2(tw, h));
+        ui.painter().rect_filled(hl, radius::CONTROL, pal.selected);
+        ui.painter().rect_stroke(hl, radius::CONTROL, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
+    }
+    for (i, t) in f.tabs.iter().enumerate().skip(first).take(fit) {
+        let r = Rect::from_min_size(pos2(x, ty), vec2(tw, h));
+        if tab_row(ui, pal, r, i, t, i == f.active, out) {
+            out.push(Action::Activate(i));
+        }
+        x += tw + gap;
+    }
+    if icon_button(ui, pal, btn(x), Icon::Plus, true, "새 탭 (Ctrl+T)") {
+        out.push(Action::NewTab);
+    }
+}
+
+/// 상단 줄의 공간 이름. 누르면 공간 목록이 있는 팔레트가 열린다. 오른쪽 끝 x를 돌려준다
+fn space_chip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, left_center: egui::Pos2) -> f32 {
+    let name = f.spaces.get(f.active_space).cloned().unwrap_or_default();
+    let g = ui.painter().layout_no_wrap(name, FontId::proportional(12.0), pal.text_dim);
+    let r = Rect::from_min_size(pos2(left_center.x, left_center.y - 14.0), vec2(g.size().x + 36.0, 28.0));
+    let resp = ui.interact(r, Id::new("eve-space-chip"), Sense::click());
+    let h = ui.ctx().animate_bool_with_time(Id::new("eve-space-chip-h"), resp.hovered(), motion::COLOR);
+    let p = ui.painter();
+    p.rect_filled(r, 14.0_f32, lerp(pal.hover, pal.selected, h));
+    icons::paint(p, Rect::from_min_size(r.min + vec2(9.0, 7.0), vec2(14.0, 14.0)), Icon::Spaces, pal.accent);
+    p.galley(pos2(r.min.x + 28.0, r.center().y - g.size().y / 2.0), g, pal.text_dim);
+    if resp.on_hover_text("공간 바꾸기").clicked() {
+        st.palette.open_with("공간", false);
+    }
+    r.max.x
+}
+
+/// 사이드바에 보일 짧은 주소: 스킴과 www를 떼고, `%EB%9F%AC` 같은 인코딩을 한글로 푼다
+pub fn short_url(url: &str) -> String {
+    let s = url.split("://").nth(1).unwrap_or(url);
+    let s = s.strip_prefix("www.").unwrap_or(s);
+    percent_decode(s.trim_end_matches('/'))
+}
+
+/// 퍼센트 인코딩을 UTF-8로 푼다. 잘못된 부분은 그대로 둔다.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16)
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab(title: &str, url: &str) -> TabView {
+        TabView { title: title.into(), url: url.into(), loading: false, lamp: Lamp::Background, memory: None }
+    }
+
+    #[test]
+    fn labels_fall_back_sensibly() {
+        assert_eq!(tab("러스트", "https://ko.wikipedia.org").label(), "러스트");
+        assert_eq!(tab("", "https://example.com/").label(), "https://example.com/");
+        assert_eq!(tab(" ", "about:blank").label(), "새 탭");
+    }
+
+    #[test]
+    fn initials_come_from_host() {
+        assert_eq!(tab("", "https://www.github.com/x").initial(), "G");
+        assert_eq!(tab("위키", "").initial(), "위");
+        assert_eq!(tab("", "about:blank").initial(), "새");
+    }
+
+    #[test]
+    fn short_urls() {
+        assert_eq!(short_url("https://www.servo.org/"), "servo.org");
+        assert_eq!(short_url("file:///tmp/a.html"), "/tmp/a.html");
+        assert_eq!(
+            short_url("https://ko.wikipedia.org/wiki/%EB%9F%AC%EC%8A%A4%ED%8A%B8"),
+            "ko.wikipedia.org/wiki/러스트"
+        );
+        assert_eq!(short_url("https://a.test/100%"), "a.test/100%");
+    }
+}

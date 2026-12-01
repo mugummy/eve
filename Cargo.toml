@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MPL-2.0"
+repository = "https://github.com/mugummy/eve"
+
+[workspace.dependencies]
+eve-ai = { path = "crates/eve-ai" }
+eve-engine = { path = "crates/eve-engine" }
+eve-lifecycle = { path = "crates/eve-lifecycle" }
+eve-memory = { path = "crates/eve-memory" }
+eve-net = { path = "crates/eve-net" }
+eve-shield = { path = "crates/eve-shield" }
+eve-update = { path = "crates/eve-update" }
+eve-vault = { path = "crates/eve-vault" }
+eve-theme = { path = "crates/eve-theme" }
+eve-ui = { path = "crates/eve-ui" }
+
+# Servo: devtools(개발자 도구 서버)는 메모리를 아끼려고 끈다
+servo = { version = "0.8", default-features = false, features = ["bundled", "clipboard", "js_jit", "multiprocess"] }
+winit = "0.30.13"
+dpi = "0.1"
+egui = "0.34.3"
+egui_glow = { version = "0.34.3", features = ["winit"] }
+egui-winit = { version = "0.34.3", default-features = false, features = ["clipboard", "links"] }
+memmap2 = "0.9"
+# Servo의 메모리 보고서 콜백 타입이 이 크레이트에만 있다 (servo와 같은 버전으로 고정)
+servo-base = "=0.8.0"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+euclid = "0.22"
+url = "2.5"
+rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12", "aws_lc_rs"] }
+tracing = "0.1.44"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = false
+strip = true
+
+# 개발 빌드도 Servo는 최적화해야 쓸 만한 속도가 나온다
+[profile.dev.package."*"]
+opt-level = 2

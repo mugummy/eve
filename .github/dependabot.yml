@@ -1,0 +1,17 @@
+# 의존성 자동 업데이트
+# - GitHub 액션: 커밋 해시로 고정한 것을 한 달에 한 번 새 버전으로 올리는 PR
+# - Cargo: 보안 업데이트만 (Servo 버전에 묶인 것이 많아 일반 업데이트 PR은 열지 않는다)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0

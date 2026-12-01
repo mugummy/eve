@@ -1,0 +1,10 @@
+[package]
+name = "eve-theme"
+description = "Eve 테마 엔진: OKLCH 색 생성, 글자 대비 보정, 배경 색 분석, 유리 불투명도 계산"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

@@ -1,0 +1,44 @@
+[package]
+name = "eve-app"
+description = "Eve 브라우저 실행 파일"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "eve"
+path = "src/main.rs"
+
+# Windows 실행 파일에 아이콘·버전 정보를 넣는다 (다른 OS로 빌드할 때는 아무것도 안 한다)
+[build-dependencies]
+winresource = "0.1.34"
+
+[dependencies]
+eve-ai = { workspace = true }
+eve-engine = { workspace = true }
+eve-memory = { workspace = true }
+eve-lifecycle = { workspace = true }
+eve-shield = { workspace = true }
+eve-update = { workspace = true }
+eve-vault = { workspace = true }
+eve-theme = { workspace = true }
+eve-ui = { workspace = true }
+egui = { workspace = true }
+egui_glow = { workspace = true }
+egui-winit = { workspace = true }
+winit = { workspace = true }
+euclid = { workspace = true }
+url = { workspace = true }
+image = { workspace = true }
+chrono = { workspace = true }
+
+# 창 유리: 카드 안에 비칠 바탕화면 그림의 경로를 OS에 묻는다
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSURL", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSScreen"] }

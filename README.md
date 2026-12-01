@@ -1,0 +1,127 @@
+# Eve
+
+**Rust와 [Servo](https://servo.org)로 만든, 가볍고 조용한 데스크톱 웹 브라우저.** Windows·macOS (Linux도 빌드됩니다)
+
+> A lightweight desktop browser written in Rust on the Servo engine — low memory, glass-card UI, built-in ad blocking,
+> password manager, and an AI assistant with fine-grained permissions. Korean UI. Licensed under MPL-2.0.
+
+| 새 탭 대시보드 | 창 유리 (카드 사이로 바탕화면) | AI 도우미 |
+|---|---|---|
+| ![](docs/phase2b/dashboard.jpg) | ![](docs/readme/glass.png) | ![](docs/readme/ai.png) |
+
+> **0.1.0 — 첫 공개 미리보기입니다.** 매일 쓰기 시작할 수 있지만 아직 다듬는 중입니다. 바뀐 점: [CHANGELOG.md](CHANGELOG.md)
+
+## 무엇이 다른가
+
+- **메모리를 덜 쓴다**: 안 보는 탭은 단계적으로 재우고(썸네일·스크롤 위치는 남김), 다시 켤 때는 잠든 채 복원하고,
+  메모리 예산을 넘으면 비용이 싼 것부터 돌려받습니다. 메모리 표시로 탭마다 얼마나 쓰는지 볼 수 있습니다
+- **웹 화면에 집중하는 UI**: 세로 탭(접힌 레일·펼친 사이드바) 또는 상단 탭, 왼쪽의 창 버튼, 커맨드 팔레트(Ctrl+K) 하나로
+  주소·검색·탭·기록·명령, 공간(Spaces), 집중 모드, 링크 미리보기(Peek), 2~4개 타일
+- **유리 카드**: 창 배경 없이 카드만 떠 있고 그 사이로 바탕화면이 보입니다. 새 탭은 테마 그림(직접 그린 6종) 위의 위젯 대시보드
+- **기본으로 들어 있는 것**: 광고·추적 차단(EasyList·EasyPrivacy), 웹 페이지 다크 모드(Ctrl+Shift+D, 색을 읽어 다시 칠함),
+  비밀번호 관리자(OS가 보호하는 키 + AES-256-GCM, 칸 아래 추천·강력한 비밀번호 만들기), 사이트별 복사 막기 풀기·사용자 CSS
+- **AI (켤 때만)**: Claude API 또는 OpenAI 호환 서버(Ollama 같은 로컬 LLM). 페이지를 읽고 요약하고, 대신 누르고 입력합니다.
+  할 수 있는 일을 종류마다 **허용·묻기·막기**로 정하고, **결제·비밀번호는 기본으로 막고 개인정보는 매번 묻습니다**.
+  말로 설명하면 확장(사용자 스크립트)을 만들어 주고, 설치 전에 권한과 코드를 보여 줍니다
+
+## 설치
+
+[릴리스](https://github.com/mugummy/eve/releases)에서 받습니다.
+
+| OS | 파일 | 처음 열 때 |
+|---|---|---|
+| Windows 10·11 (x64) | `Eve-<버전>-windows-x64-setup.exe` (설치, 관리자 권한 필요 없음) 또는 `…-windows-x64.zip` | 코드 서명 인증서가 아직 없어 "Windows의 PC 보호" 창이 뜰 수 있습니다 → **추가 정보 → 실행** |
+| macOS 11 이상 (Apple Silicon) | `Eve-<버전>-macos-arm64.dmg` → Eve를 응용 프로그램 폴더로 | 공증(notarization)이 아직 없어 "확인되지 않은 개발자" 경고가 뜹니다 → Eve를 **Control+클릭 → 열기** (처음 한 번) |
+| Linux (x64) | `Eve-<버전>-linux-x64.tar.gz` → 풀고 `./eve` | |
+
+받은 파일이 릴리스와 같은지 `SHA256SUMS`로 확인할 수 있습니다 (`sha256sum -c SHA256SUMS`).
+
+**업데이트**: 하루 한 번 새 버전을 확인하고 오른쪽 아래에 알려 줍니다. [설치]를 누르면 받은 파일의 **서명(Ed25519)과
+SHA-256을 확인한 뒤에만** 설치합니다. 팔레트 "Eve 정보"에서 자동 확인을 끌 수 있습니다.
+
+## 개인정보
+
+- 원격 측정(telemetry)·사용 통계를 보내지 않습니다
+- Eve가 스스로 하는 인터넷 요청은 이것뿐입니다: 광고 차단 목록 받기(며칠에 한 번), 업데이트 확인(하루 한 번, 끌 수 있음)
+- AI는 연결해야 켜집니다. 켜면 질문과, AI가 읽기로 한 페이지 내용이 고른 AI 서비스로 갑니다. 카드 번호·주민등록번호는 가리고,
+  비밀번호·카드·개인정보 칸에 적힌 값은 보내지 않습니다. 로컬 LLM을 쓰면 컴퓨터 밖으로 나가지 않습니다
+- 비밀번호와 AI API 키는 OS가 보호하는 키로 암호화해 이 컴퓨터에만 저장합니다
+
+## 단축키 (macOS는 Ctrl 대신 ⌘)
+
+| 키 | 하는 일 | 키 | 하는 일 |
+|---|---|---|---|
+| Ctrl+K | 커맨드 팔레트 | Ctrl+J | AI 도우미 |
+| Ctrl+L | 주소 입력 | Ctrl+Shift+D | 웹 페이지 다크 모드 |
+| Ctrl+T / Ctrl+W | 새 탭 / 탭 닫기 | Ctrl+Shift+L | 저장된 로그인 채우기 |
+| Ctrl+Tab | 다음 탭 | Ctrl+Shift+F | 집중 모드 |
+| Ctrl+1…9 | 탭으로 가기 | Ctrl+\ | 사이드바 펼치기·접기 |
+| Alt+←/→ | 뒤로·앞으로 | Shift+클릭 | 링크 미리보기 |
+| Ctrl+D | 즐겨찾기 | Ctrl+R / F5 | 새로고침 |
+
+## 소스에서 빌드
+
+Rust 1.92 이상이 필요합니다. 처음 빌드는 Servo 때문에 20~40분 걸립니다.
+
+- **Windows**: Visual Studio 2022 빌드 도구(C++), LLVM(clang)
+- **macOS**: Xcode 명령줄 도구 (`xcode-select --install`)
+- **Linux (Ubuntu)**:
+  ```sh
+  sudo apt-get install clang libclang-dev libfontconfig-dev libfreetype-dev libx11-dev \
+    libegl1 libegl-mesa0 libgbm1 libxkbcommon-x11-0
+  ```
+
+```sh
+cargo build --release -p eve-app
+./target/release/eve                  # 지난 세션을 이어서 연다
+./target/release/eve example.com      # 이 주소로
+./target/release/eve --help           # 창 없이 스크린샷·메모리 측정 등
+```
+
+### 시험
+
+```sh
+# 엔진 없이 빠르게 (수십 초)
+cargo test -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui -p eve-shield -p eve-vault -p eve-net -p eve-ai -p eve-update
+cargo test -p eve-engine --no-default-features
+# 전체 (Servo 포함)
+cargo test -p eve-app
+```
+
+## 폴더 구성
+
+| 크레이트 | 하는 일 |
+|---|---|
+| `crates/eve-app` | 실행 파일 `eve`: 창, 탭·공간, AI 에이전트 루프, 업데이트, 설정 저장 |
+| `crates/eve-ui` | 화면 (egui): 디자인 토큰, 아이콘, 탭·사이드바, 유리 카드, 팔레트, 대시보드, Peek·타일, AI 패널, 알림 카드 |
+| `crates/eve-engine` | 엔진 계층. Servo는 `servo` 기능 뒤에 숨긴다 |
+| `crates/eve-theme` | 테마: OKLCH 색, 글자 대비 보정, 배경 색 분석 |
+| `crates/eve-lifecycle` | 탭 수명 주기: 활성 → 백그라운드 → 동결 → 수면 → 보관 |
+| `crates/eve-memory` | 프로세스별 메모리 측정 |
+| `crates/eve-shield` | 광고·추적 차단 (Brave `adblock`) |
+| `crates/eve-vault` | 비밀번호 보관함 (DPAPI·키체인 + AES-256-GCM) |
+| `crates/eve-net` | HTTP 클라이언트 (프록시, 스트리밍, 취소, 넘겨주기) |
+| `crates/eve-ai` | AI 백엔드 (Claude·OpenAI 호환), 브라우저 도구, 권한, 확장 만들기 |
+| `crates/eve-update` | 자동 업데이트: 릴리스 확인, 서명·해시 검증, 설치 시작 |
+
+설계와 진행 기록: [계획](docs/plan.md) · [구조](docs/architecture.md) · [디자인](docs/design.md) ·
+단계별 결과 [0](docs/phase0.md) [1](docs/phase1.md) [2A](docs/phase2.md) [2B](docs/phase2b.md) [3](docs/phase3.md)
+[4](docs/phase4.md) [5](docs/phase5.md) [6](docs/phase6.md) · 앞으로 할 일: [로드맵](docs/roadmap.md)
+
+## 릴리스 만들기 (관리자)
+
+0. 저장소 보안 설정을 한 번 켠다: `sh tools/secure-repo.sh` (GitHub CLI로 로그인한 관리자 컴퓨터에서)
+1. 업데이트 서명 키를 한 번 만든다: `sh tools/make-update-key.sh` → 비밀 키(`eve-update-key.pem` 내용)를
+   **Settings → Environments → release → Secrets**의 `EVE_UPDATE_KEY`에, 출력된 공개 키(16진수)를 저장소 **Variables**의 `EVE_UPDATE_PUBKEY`에 넣는다
+2. `Cargo.toml`의 버전과 `CHANGELOG.md`를 올리고 커밋
+3. `git tag v0.1.0 && git push origin v0.1.0` → CI가 세 OS의 설치 파일, `SHA256SUMS`, 서명을 만들어 릴리스로 올린다
+
+## 기여·보안
+
+- 기여 방법: [CONTRIBUTING.md](CONTRIBUTING.md)
+- 보안 문제는 공개 이슈 대신 [SECURITY.md](SECURITY.md)의 방법으로 알려 주세요
+
+## 라이선스
+
+[MPL-2.0](LICENSE) (Servo와 같음). 배경 그림과 아이콘은 이 저장소에서 직접 그렸습니다.
+사용한 라이브러리의 라이선스: [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)

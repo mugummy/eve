@@ -1,0 +1,1074 @@
+//! 커맨드 팔레트 (`docs/design.md` 4.4): 주소·검색, 열린 탭, 기록, 공간, 명령을 한 입력창에서.
+//!
+//! - 키보드: ↑↓로 고르고 Enter로 실행, Esc로 닫기
+//! - 마우스: 행에 올리면 강조, 누르면 실행. 바깥을 누르면 닫힌다
+//! - 한글 초성으로도 찾는다 ("ㅅㄹ" → "새로고침")
+
+use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+
+use crate::backdrop::{Depth, Look};
+use crate::chrome::{Action, Frame, TabLayout};
+use crate::icons::{self, Icon};
+use crate::tokens::{lerp, motion, radius};
+use crate::wallpaper;
+
+/// 앱이 처리할 명령
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    CloseTab,
+    SetLayout(TabLayout),
+    ToggleSidebar,
+    /// 창 버튼(닫기·최소화·최대화)을 왼쪽 ↔ 오른쪽
+    ToggleControlsSide,
+    ToggleFocus,
+    ToggleGlass,
+    /// 기본 테마 이름 (지금 공간에 적용)
+    Theme(String),
+    /// 그림 파일을 배경으로 (지금 공간에 적용)
+    WallpaperFile(String),
+    NewSpace,
+    SwitchSpace(usize),
+    RenameSpace(String),
+    CloseSpace,
+    /// 즐겨찾기에 추가 (None이면 지금 페이지)
+    AddFavorite(Option<String>),
+    EditDashboard,
+    /// 지금 탭 옆에 이 탭을 타일로
+    TileWith(usize),
+    Untile,
+    /// 이 주소를 미리보기(Peek)로
+    Peek(String),
+    /// 이 탭을 재운다 (웹뷰를 내리고 주소·썸네일만 남김)
+    SleepTab(usize),
+    /// 지금 보는 탭을 빼고 모두 재운다
+    SleepUnused,
+    /// 안 본 지 이만큼(분) 지나면 재운다. 0이면 끔
+    SetSleepAfter(u32),
+    ToggleMemory,
+    ToggleMemoryPanel,
+    /// 팔레트에 보관함 목록을 띄운다
+    ShowArchive,
+    /// 보관함의 탭을 다시 연다
+    RestoreArchived(usize),
+    ClearArchive,
+    /// 광고 차단 전체 켬/끔
+    ToggleShield,
+    /// 지금 사이트에서 광고 차단 켬/끔
+    ToggleShieldSite,
+    ToggleSiteDark,
+    ToggleSiteUnlock,
+    SetSiteCss(String),
+    ToggleSitePanel,
+    /// 제안한 로그인을 저장 / 안 함
+    SaveLogin,
+    DismissLogin,
+    /// 저장된 로그인 중 i번째로 채우기 (지금 사이트 기준)
+    FillLogin(usize),
+    /// 팔레트에 비밀번호 목록
+    ShowPasswords,
+    /// 보관함 전체 i번째 비밀번호를 클립보드로 / 지우기
+    CopyPassword(usize),
+    DeletePassword(usize),
+    /// 웹 페이지 다크 모드 (모든 사이트) 켬/끔
+    ToggleWebDark,
+    /// 새 비밀번호 칸에 만들어 둔 강력한 비밀번호를 넣는다
+    UseGeneratedPassword,
+    /// 이 사이트에서는 비밀번호 저장을 묻지 않는다
+    NeverSaveSite,
+    /// 배경 그림을 창 전체에도 깔기 / 새 탭에만
+    ToggleWindowWallpaper,
+    /// 업데이트: 지금 확인 / 설치 / 바뀐 점 보기 / 나중에 / 이 버전 건너뛰기 / 자동 확인 켬·끔
+    UpdateCheckNow,
+    UpdateInstall,
+    UpdateNotes,
+    UpdateSkip,
+    /// 알림 카드 닫기
+    InfoClose,
+    ToggleUpdateCheck,
+    /// Eve 정보 (버전·라이선스)
+    ShowAbout,
+    /// 이 주소를 새 탭으로
+    OpenUrl(String),
+    /// AI 패널 열기/닫기
+    ToggleAiPanel,
+    /// AI에게 묻는다 (패널을 열고 보낸다)
+    AiAsk(String),
+    /// 받는 중인 답을 멈춘다
+    AiStop,
+    /// 확인이 필요한 동작에 대한 답
+    AiConfirm(AiChoice),
+    /// 동작 종류의 권한 (act: "payment" 등, policy: "allow"/"ask"/"block")
+    AiSetPerm {
+        act: String,
+        policy: String,
+    },
+    /// AI를 쓰지 않을 사이트 더하기/빼기
+    AiBlockSite(String),
+    AiUnblockSite(String),
+    /// 카드 번호·주민번호 가리기 켬/끔
+    AiToggleMask,
+    /// AI 권한 설정을 연다
+    AiShowPermissions,
+    /// 대화를 비운다
+    AiNewChat,
+    /// AI 설정 저장
+    AiSetup(AiSetup),
+    /// 말로 설명한 확장을 만든다
+    AiMakeExtension(String),
+    /// 검토한 확장을 설치 (사용자가 고친 JS·CSS)
+    ExtInstall {
+        js: String,
+        css: String,
+    },
+    /// 만든 확장을 버린다 / 다시 만든다
+    ExtDiscard,
+    ExtRetry,
+    ExtToggle(usize),
+    ExtDelete(usize),
+    /// 패널의 확장 탭을 연다
+    ShowExtensions,
+}
+
+/// 확인 카드에서 고른 것
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiChoice {
+    Deny,
+    /// 이번 한 번만
+    Once,
+    /// 이 대화 동안 같은 종류는 묻지 않는다 (민감한 종류는 해당 없음)
+    Session,
+}
+
+/// AI 설정 (키는 비어 있으면 바꾸지 않는다)
+#[derive(Clone, PartialEq)]
+pub struct AiSetup {
+    /// "claude" / "openai"
+    pub kind: String,
+    pub model: String,
+    pub base_url: String,
+    pub effort: String,
+    pub key: String,
+}
+
+// 키가 로그에 찍히지 않게
+impl std::fmt::Debug for AiSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiSetup")
+            .field("kind", &self.kind)
+            .field("model", &self.model)
+            .field("base_url", &self.base_url)
+            .field("effort", &self.effort)
+            .field("key", &if self.key.is_empty() { "" } else { "***" })
+            .finish()
+    }
+}
+
+/// 팔레트에 보일 기록 한 줄
+#[derive(Clone, Debug)]
+pub struct HistoryView {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Default)]
+pub(crate) struct PaletteState {
+    pub open: bool,
+    pub text: String,
+    pub focus_pending: bool,
+    pub select_all: bool,
+    pub sel: usize,
+    last_text: String,
+}
+
+impl PaletteState {
+    pub fn open_with(&mut self, text: &str, select_all: bool) {
+        self.open = true;
+        self.text = text.to_string();
+        self.focus_pending = true;
+        self.select_all = select_all;
+        self.sel = 0;
+        self.last_text = self.text.clone();
+    }
+}
+
+enum Run {
+    Act(Action),
+    /// 입력창 내용을 바꾸고 팔레트는 열어 둔다 (예: "이름 " 을 채워 새 이름을 받기)
+    Prefill(&'static str),
+}
+
+struct Item {
+    section: &'static str,
+    title: String,
+    detail: String,
+    hint: String,
+    icon: Option<Icon>,
+    run: Run,
+    score: i32,
+}
+
+/// 단축키 표시: macOS는 ⌘
+fn key(s: &str) -> String {
+    if cfg!(target_os = "macos") { s.replace("Ctrl+", "⌘") } else { s.to_string() }
+}
+
+const CHOSUNG: [char; 19] =
+    ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+
+/// 한글 음절은 초성으로, 나머지는 그대로
+fn chosung(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let u = c as u32;
+            if (0xAC00..=0xD7A3).contains(&u) { CHOSUNG[((u - 0xAC00) / 588) as usize] } else { c }
+        })
+        .collect()
+}
+
+/// 검색어가 글에 얼마나 맞는지. 안 맞으면 None.
+/// 1) 그대로 포함 (앞일수록 높게) 2) 초성 포함 3) 글자가 차례로 나옴
+pub fn score(query: &str, text: &str) -> Option<i32> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Some(0);
+    }
+    let t = text.to_lowercase();
+    if let Some(pos) = t.find(&q) {
+        let at_word = pos == 0 || t[..pos].ends_with([' ', '/', '.', '-', ':']);
+        return Some(1000 - pos.min(500) as i32 + if at_word { 200 } else { 0 });
+    }
+    if q.chars().all(|c| CHOSUNG.contains(&c) || c == ' ') && chosung(&t).contains(&q) {
+        return Some(600);
+    }
+    let mut it = t.chars().enumerate();
+    let mut last = 0usize;
+    let mut gaps = 0usize;
+    for qc in q.chars().filter(|c| *c != ' ') {
+        let (i, _) = it.by_ref().find(|(_, c)| *c == qc)?;
+        gaps += i.saturating_sub(last + 1);
+        last = i;
+    }
+    Some(300 - gaps.min(250) as i32)
+}
+
+fn looks_like_address(q: &str) -> bool {
+    !q.contains(' ') && (q.contains("://") || q.starts_with("localhost") || q.contains('.') && !q.ends_with('.'))
+}
+
+fn is_image_path(q: &str) -> bool {
+    let l = q.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| l.ends_with(e))
+}
+
+fn unquote(s: &str) -> String {
+    s.trim().trim_matches(|c| c == '"' || c == '\'').to_string()
+}
+
+fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, q: &str) -> Vec<Item> {
+    let q = q.trim();
+    let mut items = Vec::new();
+    let push = |items: &mut Vec<Item>, section, title: String, detail: String, hint: String, icon, run| {
+        items.push(Item { section, title, detail, hint, icon, run, score: 0 });
+    };
+
+    // 특별한 입력: "배경 <파일>", "이름 <새 이름>"
+    if let Some(rest) = q.strip_prefix("배경 ").or_else(|| q.strip_prefix("bg ")) {
+        let path = unquote(rest);
+        if !path.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("이 그림을 배경으로: {path}"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Theme),
+                Run::Act(Action::Command(Command::WallpaperFile(path))),
+            );
+            return items;
+        }
+    }
+    if let Some(rest) = q.strip_prefix("이름 ").or_else(|| q.strip_prefix("name ")) {
+        let name = rest.trim().to_string();
+        if !name.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("이 공간 이름을 '{name}'(으)로 바꾸기"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Spaces),
+                Run::Act(Action::Command(Command::RenameSpace(name))),
+            );
+            return items;
+        }
+    }
+    if let Some(rest) = q.strip_prefix("즐겨찾기 ").or_else(|| q.strip_prefix("fav ")) {
+        let url = rest.trim().to_string();
+        if !url.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("즐겨찾기에 추가: {url}"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Plus),
+                Run::Act(Action::Command(Command::AddFavorite(Some(url)))),
+            );
+            return items;
+        }
+    }
+    if let Some(rest) = q.strip_prefix("타일 ").or_else(|| q.strip_prefix("tile ")) {
+        for (i, t) in f.tabs.iter().enumerate() {
+            if i != f.active && score(rest, t.label()).or_else(|| score(rest, &t.url)).is_some() {
+                push(
+                    &mut items,
+                    "",
+                    format!("옆에 타일로: {}", t.label()),
+                    crate::chrome::short_url(&t.url),
+                    String::new(),
+                    Some(Icon::Split),
+                    Run::Act(Action::Command(Command::TileWith(i))),
+                );
+            }
+        }
+        return items;
+    }
+    let delete = q.strip_prefix("비밀번호 지우기").or_else(|| q.strip_prefix("password delete"));
+    if let Some(rest) = delete.or_else(|| q.strip_prefix("비밀번호")).or_else(|| q.strip_prefix("password")) {
+        let rest = rest.trim();
+        for (i, (origin, user)) in f.passwords.iter().enumerate() {
+            let host = origin.split("://").nth(1).unwrap_or(origin);
+            if rest.is_empty() || score(rest, host).or_else(|| score(rest, user)).is_some() {
+                let (hint, cmd) = if delete.is_some() {
+                    ("지우기", Command::DeletePassword(i))
+                } else {
+                    ("Enter: 비밀번호 복사", Command::CopyPassword(i))
+                };
+                push(
+                    &mut items,
+                    "",
+                    user.clone(),
+                    host.to_string(),
+                    hint.into(),
+                    Some(Icon::Key),
+                    Run::Act(Action::Command(cmd)),
+                );
+            }
+        }
+        if items.is_empty() {
+            push(
+                &mut items,
+                "",
+                "저장된 비밀번호가 없습니다".into(),
+                "로그인하면 저장할지 물어봅니다".into(),
+                String::new(),
+                Some(Icon::Key),
+                Run::Act(Action::AddressClosed),
+            );
+        } else if delete.is_none() && rest.is_empty() {
+            push(
+                &mut items,
+                "",
+                "비밀번호 지우기…".into(),
+                String::new(),
+                String::new(),
+                Some(Icon::Close),
+                Run::Prefill("비밀번호 지우기 "),
+            );
+        }
+        return items;
+    }
+    if let Some(rest) = q.strip_prefix("보관함").or_else(|| q.strip_prefix("archive")) {
+        let rest = rest.trim();
+        for (i, h) in f.archived.iter().enumerate().rev() {
+            if rest.is_empty() || score(rest, &h.title).or_else(|| score(rest, &h.url)).is_some() {
+                push(
+                    &mut items,
+                    "",
+                    if h.title.is_empty() { crate::chrome::short_url(&h.url) } else { h.title.clone() },
+                    crate::chrome::short_url(&h.url),
+                    "다시 열기".into(),
+                    Some(Icon::Plus),
+                    Run::Act(Action::Command(Command::RestoreArchived(i))),
+                );
+            }
+        }
+        if !f.archived.is_empty() && rest.is_empty() {
+            push(
+                &mut items,
+                "",
+                "보관함 비우기".into(),
+                format!("{}개", f.archived.len()),
+                String::new(),
+                Some(Icon::Close),
+                Run::Act(Action::Command(Command::ClearArchive)),
+            );
+        }
+        if !items.is_empty() || rest.is_empty() {
+            return items;
+        }
+    }
+    if let Some(rest) = q.strip_prefix("확장 만들기").or_else(|| q.strip_prefix("ext ")) {
+        let what = rest.trim().to_string();
+        push(
+            &mut items,
+            "",
+            if what.is_empty() {
+                "만들고 싶은 기능을 적어 주세요".into()
+            } else {
+                format!("확장 만들기: {what}")
+            },
+            "예: 유튜브에서 쇼츠 숨기기".into(),
+            "Enter".into(),
+            Some(Icon::Puzzle),
+            if what.is_empty() {
+                Run::Act(Action::Command(Command::ShowExtensions))
+            } else {
+                Run::Act(Action::Command(Command::AiMakeExtension(what)))
+            },
+        );
+        return items;
+    }
+    if let Some(rest) = q.strip_prefix("ai ").or_else(|| q.strip_prefix("AI ")).or_else(|| q.strip_prefix("에이아이 "))
+    {
+        let what = rest.trim().to_string();
+        if !what.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("AI에게 묻기: {what}"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Sparkle),
+                Run::Act(Action::Command(Command::AiAsk(what))),
+            );
+            return items;
+        }
+    }
+    if let Some(rest) = q.strip_prefix("미리보기 ").or_else(|| q.strip_prefix("peek ")) {
+        let url = rest.trim().to_string();
+        if !url.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("미리보기로 열기: {url}"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Search),
+                Run::Act(Action::Command(Command::Peek(url))),
+            );
+            return items;
+        }
+    }
+    if !q.is_empty() && is_image_path(q) {
+        let path = unquote(q);
+        push(
+            &mut items,
+            "",
+            format!("이 그림을 배경으로: {path}"),
+            String::new(),
+            String::new(),
+            Some(Icon::Theme),
+            Run::Act(Action::Command(Command::WallpaperFile(path))),
+        );
+    }
+    if !q.is_empty() {
+        let (title, icon) = if looks_like_address(q) {
+            (format!("{q} 열기"), Icon::Forward)
+        } else {
+            (format!("'{q}' 검색"), Icon::Search)
+        };
+        push(&mut items, "", title, String::new(), "Enter".into(), Some(icon), Run::Act(Action::Navigate(q.into())));
+    }
+
+    let scored = |items: &mut Vec<Item>, mut it: Item, texts: &[&str], cap_section: &'static str| {
+        let s = texts.iter().filter_map(|t| score(q, t)).max();
+        if let Some(s) = s {
+            it.score = s;
+            it.section = cap_section;
+            items.push(it);
+        }
+    };
+
+    for (i, t) in f.tabs.iter().enumerate() {
+        if q.is_empty() && i == f.active {
+            continue;
+        }
+        let it = Item {
+            section: "탭",
+            title: t.label().to_string(),
+            detail: if t.url == "about:blank" { String::new() } else { crate::chrome::short_url(&t.url) },
+            hint: if i == f.active { "지금 탭".into() } else { String::new() },
+            icon: None,
+            run: Run::Act(Action::Activate(i)),
+            score: 0,
+        };
+        scored(&mut items, it, &[t.label(), &t.url], "탭");
+    }
+    for h in f.history.iter() {
+        if f.tabs.iter().any(|t| t.url == h.url) {
+            continue;
+        }
+        let it = Item {
+            section: "기록",
+            title: if h.title.is_empty() { crate::chrome::short_url(&h.url) } else { h.title.clone() },
+            detail: crate::chrome::short_url(&h.url),
+            hint: String::new(),
+            icon: None,
+            run: Run::Act(Action::Navigate(h.url.clone())),
+            score: 0,
+        };
+        scored(&mut items, it, &[&h.title, &h.url], "기록");
+    }
+    if !q.is_empty() {
+        for (i, h) in f.archived.iter().enumerate().rev() {
+            let it = Item {
+                section: "보관함",
+                title: if h.title.is_empty() { crate::chrome::short_url(&h.url) } else { h.title.clone() },
+                detail: crate::chrome::short_url(&h.url),
+                hint: String::new(),
+                icon: None,
+                run: Run::Act(Action::Command(Command::RestoreArchived(i))),
+                score: 0,
+            };
+            scored(&mut items, it, &[&h.title, &h.url], "보관함");
+        }
+    }
+    for (i, s) in f.spaces.iter().enumerate() {
+        if i == f.active_space {
+            continue;
+        }
+        let it = Item {
+            section: "공간",
+            title: format!("{s} 공간으로"),
+            detail: String::new(),
+            hint: String::new(),
+            icon: Some(Icon::Spaces),
+            run: Run::Act(Action::Command(Command::SwitchSpace(i))),
+            score: 0,
+        };
+        scored(&mut items, it, &[s, "공간 space"], "공간");
+    }
+
+    let c = |title: &str, words: &str, hint: &str, icon: Icon, run: Run| Item {
+        section: "명령",
+        title: title.to_string(),
+        detail: words.to_string(),
+        hint: key(hint),
+        icon: Some(icon),
+        run,
+        score: 0,
+    };
+    let cmd = |x: Command| Run::Act(Action::Command(x));
+    let mut cmds = vec![
+        c("새 탭", "new tab", "Ctrl+T", Icon::Plus, Run::Act(Action::NewTab)),
+        c("탭 닫기", "close tab", "Ctrl+W", Icon::Close, cmd(Command::CloseTab)),
+        if layout == TabLayout::Vertical {
+            c("상단 탭으로 바꾸기", "top tabs layout", "", Icon::LayoutTop, cmd(Command::SetLayout(TabLayout::Top)))
+        } else {
+            c(
+                "세로 탭으로 바꾸기",
+                "vertical tabs layout",
+                "",
+                Icon::LayoutSide,
+                cmd(Command::SetLayout(TabLayout::Vertical)),
+            )
+        },
+        c(
+            if sidebar { "사이드바 접기" } else { "사이드바 펼치기" },
+            "sidebar",
+            "Ctrl+\\",
+            if sidebar { Icon::Collapse } else { Icon::Expand },
+            cmd(Command::ToggleSidebar),
+        ),
+        c(
+            if focus { "집중 모드 끄기" } else { "집중 모드 켜기" },
+            "focus zen",
+            "Ctrl+Shift+F",
+            Icon::Focus,
+            cmd(Command::ToggleFocus),
+        ),
+        c(
+            if glass { "유리 효과 끄기" } else { "유리 효과 켜기" },
+            "glass blur 반투명 투명 창 유리 바탕화면 비침 acrylic vibrancy",
+            "",
+            Icon::Theme,
+            cmd(Command::ToggleGlass),
+        ),
+        c(
+            if f.window_wallpaper {
+                "창 배경 그림 끄기 (새 탭에만)"
+            } else {
+                "창 배경에도 그림 쓰기"
+            },
+            "wallpaper background 배경 그림 창",
+            "",
+            Icon::Theme,
+            cmd(Command::ToggleWindowWallpaper),
+        ),
+        c(
+            "창 버튼 위치 바꾸기 (왼쪽 ↔ 오른쪽)",
+            "window buttons controls close minimize 닫기 최소화 최대화 창 버튼 위치",
+            "",
+            Icon::LayoutSide,
+            cmd(Command::ToggleControlsSide),
+        ),
+        c("새 공간 만들기", "new space 공간", "", Icon::Spaces, cmd(Command::NewSpace)),
+        c("공간 이름 바꾸기", "rename space 공간", "", Icon::Spaces, Run::Prefill("이름 ")),
+        c("배경 그림 파일 열기", "wallpaper image 이미지 사진", "", Icon::Theme, Run::Prefill("배경 ")),
+        c(
+            "이 페이지를 즐겨찾기에 추가",
+            "bookmark favorite 북마크",
+            "Ctrl+D",
+            Icon::Plus,
+            cmd(Command::AddFavorite(None)),
+        ),
+        c("대시보드 편집", "dashboard widget 위젯 새 탭", "", Icon::Edit, cmd(Command::EditDashboard)),
+        c("다른 탭과 나란히 보기 (타일)", "tile split 분할 나란히", "", Icon::Split, Run::Prefill("타일 ")),
+        c("링크 미리보기 (Peek)", "peek preview 미리보기", "Shift+클릭", Icon::Search, Run::Prefill("미리보기 ")),
+        c("안 쓰는 탭 모두 재우기", "sleep memory 메모리 절약", "", Icon::Collapse, cmd(Command::SleepUnused)),
+        c("메모리 창 열기", "memory 메모리 사용량", "", Icon::Focus, cmd(Command::ToggleMemoryPanel)),
+        c(
+            if f.memory.is_some() { "메모리 표시 끄기" } else { "메모리 표시 켜기" },
+            "memory 메모리 표시",
+            "",
+            Icon::Focus,
+            cmd(Command::ToggleMemory),
+        ),
+        c("보관함 보기", "archive 보관함 오래된 탭", "", Icon::Spaces, Run::Prefill("보관함 ")),
+        c(
+            if f.site.as_ref().is_some_and(|s| s.shield_enabled) {
+                "광고 차단 끄기"
+            } else {
+                "광고 차단 켜기"
+            },
+            "adblock shield 광고 추적",
+            "",
+            Icon::Shield,
+            cmd(Command::ToggleShield),
+        ),
+        c(
+            "사이트 설정 (광고 차단·다크 모드·복사 막기)",
+            "site settings dark 다크 사이트",
+            "",
+            Icon::Shield,
+            cmd(Command::ToggleSitePanel),
+        ),
+        c("비밀번호 보기", "password 비밀번호 로그인", "", Icon::Key, Run::Prefill("비밀번호 ")),
+        c(
+            if f.site.as_ref().is_some_and(|s| s.web_dark) {
+                "웹 페이지 다크 모드 끄기"
+            } else {
+                "웹 페이지 다크 모드 켜기"
+            },
+            "dark mode 다크 어둡게 밤 night",
+            "Ctrl+Shift+D",
+            Icon::Moon,
+            cmd(Command::ToggleWebDark),
+        ),
+    ];
+    cmds.push(c(
+        "AI 도우미",
+        "ai assistant chat 인공지능 질문 에이전트",
+        "Ctrl+J",
+        Icon::Sparkle,
+        cmd(Command::ToggleAiPanel),
+    ));
+    cmds.push(c("AI에게 묻기…", "ai ask 질문 요약", "", Icon::Sparkle, Run::Prefill("ai ")));
+    cmds.push(c(
+        "확장 만들기…",
+        "extension make create 확장 기능 스크립트",
+        "",
+        Icon::Puzzle,
+        Run::Prefill("확장 만들기 "),
+    ));
+    cmds.push(c("확장 관리", "extensions manage 확장 목록", "", Icon::Puzzle, cmd(Command::ShowExtensions)));
+    cmds.push(c("업데이트 확인", "update 업데이트 새 버전", "", Icon::Reload, cmd(Command::UpdateCheckNow)));
+    cmds.push(c("Eve 정보", "about version license 버전 라이선스 정보", "", Icon::Sparkle, cmd(Command::ShowAbout)));
+    cmds.push(c(
+        "AI 권한 설정",
+        "ai permission 권한 결제 비밀번호 개인정보 허용 막기",
+        "",
+        Icon::Shield,
+        cmd(Command::AiShowPermissions),
+    ));
+    if f.site.as_ref().is_some_and(|s| !s.host.is_empty()) {
+        let s = f.site.as_ref().expect("위에서 확인");
+        cmds.push(c(
+            if s.dark { "이 사이트만 밝게 보기" } else { "이 사이트만 어둡게 보기" },
+            "dark mode 다크 어둡게",
+            "",
+            Icon::Theme,
+            cmd(Command::ToggleSiteDark),
+        ));
+        cmds.push(c(
+            if s.unlock { "복사·선택 막기 다시 두기" } else { "복사·선택 막기 풀기" },
+            "unlock copy right click 우클릭 복사",
+            "",
+            Icon::Shield,
+            cmd(Command::ToggleSiteUnlock),
+        ));
+    }
+    if f.tiled {
+        cmds.push(c("타일 해제", "untile split 분할", "", Icon::Split, cmd(Command::Untile)));
+    }
+    if f.spaces.len() > 1 {
+        cmds.push(c("이 공간 닫기", "close space 공간", "", Icon::Close, cmd(Command::CloseSpace)));
+    }
+    for (id, name) in wallpaper::BUILTIN {
+        if id != f.theme {
+            cmds.push(c(
+                &format!("테마: {name}"),
+                &format!("theme 테마 {id}"),
+                "",
+                Icon::Theme,
+                cmd(Command::Theme(id.into())),
+            ));
+        }
+    }
+    for mut it in cmds {
+        let words = std::mem::take(&mut it.detail);
+        let title = it.title.clone();
+        scored(&mut items, it, &[&title, &words], "명령");
+    }
+
+    // 칸마다 점수 순, 칸 순서: (이동) 탭 · 기록 · 공간 · 명령
+    let order = |s: &str| match s {
+        "" => 0,
+        "탭" => 1,
+        "기록" => 2,
+        "보관함" => 3,
+        "공간" => 4,
+        _ => 5,
+    };
+    items.sort_by(|a, b| order(a.section).cmp(&order(b.section)).then(b.score.cmp(&a.score)));
+    let caps = if q.is_empty() { [9, 5, 3, 0, 3, 5] } else { [9, 4, 4, 3, 3, 6] };
+    let mut count = [0usize; 6];
+    items.retain(|i| {
+        let k = order(i.section);
+        count[k] += 1;
+        count[k] <= caps[k]
+    });
+    // 입력이 탭·공간·명령 이름의 앞부분과 맞으면 그것을 맨 위로 (Enter 한 번에 실행). 검색은 두 번째 줄로
+    if !q.is_empty()
+        && !looks_like_address(q)
+        && !is_image_path(q)
+        && let Some(best) = (0..items.len())
+            .filter(|&i| !items[i].section.is_empty() && items[i].score >= 1100)
+            .max_by_key(|&i| (items[i].score, std::cmp::Reverse(i)))
+    {
+        let it = items.remove(best);
+        items.insert(0, it);
+    }
+    items.truncate(12);
+    items
+}
+
+const ROW: f32 = 36.0;
+const HEAD: f32 = 26.0;
+const INPUT: f32 = 52.0;
+
+/// 팔레트를 그린다. 덮은 영역(배경 어둡게 깐 화면 전체)을 돌려준다.
+pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, f: &Frame, out: &mut Vec<Action>) {
+    let screen = lk.screen;
+    let (layout, sidebar, focus, glass) = (st.layout, st.sidebar_expanded, st.focus, st.glass);
+    let dock = st.dock;
+    let ps = &mut st.palette;
+    if ps.text != ps.last_text {
+        ps.sel = 0;
+        ps.last_text = ps.text.clone();
+    }
+    let items = build(f, layout, sidebar, focus, glass, &ps.text);
+
+    // 방향키는 입력칸보다 먼저 가져간다 (입력칸의 커서가 움직이지 않게)
+    let (down, up) = ui
+        .input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::ArrowUp)));
+    if !items.is_empty() {
+        if down {
+            ps.sel = (ps.sel + 1) % items.len();
+        }
+        if up {
+            ps.sel = (ps.sel + items.len() - 1) % items.len();
+        }
+        ps.sel = ps.sel.min(items.len() - 1);
+    }
+
+    let scrim = ui.interact(screen, Id::new("eve-pal-scrim"), Sense::click());
+    if dock.is_none() {
+        ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha(90));
+    }
+
+    let w = match dock {
+        // 새 탭: 검색칸 폭에 맞춘다
+        Some(d) => d.width().max(420.0).min(screen.width() - 32.0) + 16.0,
+        None => (screen.width() - 48.0).min(640.0),
+    };
+    let mut list_h = 0.0;
+    let mut prev = None;
+    for it in &items {
+        if prev != Some(it.section) && !it.section.is_empty() {
+            list_h += HEAD;
+        }
+        prev = Some(it.section);
+        list_h += ROW;
+    }
+    let pad = if items.is_empty() { 0.0 } else { 8.0 };
+    let max_h = screen.height() * 0.72;
+    let card_h = (INPUT + list_h + pad * 2.0).min(max_h);
+    let card = match dock {
+        // 입력줄이 검색칸 바로 위에 오게. 아래 자리가 모자라면 위로 올린다
+        Some(d) => {
+            let top = (d.center().y - INPUT / 2.0).min(screen.max.y - 8.0 - card_h).max(screen.min.y + 8.0);
+            let left = (d.min.x - 8.0).min(screen.max.x - 8.0 - w).max(screen.min.x + 8.0);
+            Rect::from_min_size(pos2(left, top), vec2(w, card_h))
+        }
+        None => Rect::from_min_size(
+            pos2(screen.center().x - w / 2.0, screen.min.y + screen.height() * 0.2),
+            vec2(w, card_h),
+        ),
+    };
+    let p = ui.painter().clone();
+    lk.card(&p, card, radius::FLOAT, Depth::Float);
+    icons::paint(&p, Rect::from_min_size(card.min + vec2(18.0, 16.0), vec2(20.0, 20.0)), Icon::Search, lk.text_faint);
+
+    // 입력칸
+    let edit_rect = Rect::from_min_max(card.min + vec2(48.0, 10.0), pos2(card.max.x - 16.0, card.min.y + INPUT - 10.0));
+    let edit_id = Id::new("eve-pal-edit");
+    let mut child = ui
+        .new_child(egui::UiBuilder::new().max_rect(edit_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let resp = child.add(
+        egui::TextEdit::singleline(&mut ps.text)
+            .id(edit_id)
+            .frame(egui::Frame::NONE)
+            .font(FontId::proportional(15.0))
+            .text_color(lk.text)
+            .hint_text("검색어, 주소, 탭, 명령")
+            .desired_width(edit_rect.width()),
+    );
+    if ps.focus_pending {
+        resp.request_focus();
+        if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), edit_id) {
+            let n = ps.text.chars().count();
+            let from = if ps.select_all { 0 } else { n };
+            let range = egui::text::CCursorRange::two(egui::text::CCursor::new(from), egui::text::CCursor::new(n));
+            state.cursor.set_char_range(Some(range));
+            state.store(ui.ctx(), edit_id);
+        }
+        ps.focus_pending = false;
+    }
+
+    // 결과
+    if !items.is_empty() {
+        p.line_segment(
+            [pos2(card.min.x + 1.0, card.min.y + INPUT), pos2(card.max.x - 1.0, card.min.y + INPUT)],
+            egui::Stroke::new(1.0_f32, lk.edge),
+        );
+    }
+    let list_clip = Rect::from_min_max(pos2(card.min.x, card.min.y + INPUT), card.max - vec2(0.0, pad));
+    let mut y = card.min.y + INPUT + pad;
+    let mut prev = None;
+    let mut clicked = None;
+    let pointer_moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+    for (i, it) in items.iter().enumerate() {
+        if prev != Some(it.section) && !it.section.is_empty() {
+            if y + HEAD <= list_clip.max.y {
+                p.text(
+                    pos2(card.min.x + 20.0, y + HEAD / 2.0 + 2.0),
+                    Align2::LEFT_CENTER,
+                    it.section,
+                    FontId::proportional(11.0),
+                    lk.text_faint,
+                );
+            }
+            y += HEAD;
+        }
+        prev = Some(it.section);
+        let row = Rect::from_min_size(pos2(card.min.x + 8.0, y), vec2(w - 16.0, ROW));
+        y += ROW;
+        if row.max.y > list_clip.max.y + 0.5 {
+            break;
+        }
+        let r = ui.interact(row, Id::new(("eve-pal-row", i)), Sense::click());
+        if r.hovered() && pointer_moved {
+            ps.sel = i;
+        }
+        let on = ps.sel == i;
+        let t = ui.ctx().animate_bool_with_time(Id::new(("eve-pal-row-h", i)), on, motion::COLOR);
+        p.rect_filled(row, CornerRadius::same(radius::CONTROL), lerp(Color32::TRANSPARENT, lk.selected, t));
+        let mut tx = row.min.x + 12.0;
+        if let Some(icon) = it.icon {
+            icons::paint(
+                &p,
+                Rect::from_min_size(pos2(tx, row.center().y - 8.0), vec2(16.0, 16.0)),
+                icon,
+                if on { lk.text } else { lk.text_dim },
+            );
+        } else {
+            p.circle_filled(pos2(tx + 8.0, row.center().y), 3.5, lk.accent.gamma_multiply(if on { 1.0 } else { 0.6 }));
+        }
+        tx += 28.0;
+        let right = if it.hint.is_empty() {
+            row.max.x - 12.0
+        } else {
+            let g = p.layout_no_wrap(it.hint.clone(), FontId::proportional(11.0), lk.text_faint);
+            let hw = g.size().x;
+            p.galley(pos2(row.max.x - 12.0 - hw, row.center().y - g.size().y / 2.0), g, lk.text_faint);
+            row.max.x - 24.0 - hw
+        };
+        let title_font = FontId::proportional(13.0);
+        let tg = p.layout_no_wrap(it.title.clone(), title_font, if on { lk.text } else { lk.text_dim });
+        let title_w = tg.size().x.min((right - tx) * if it.detail.is_empty() { 1.0 } else { 0.62 });
+        let clip = Rect::from_min_max(pos2(tx, row.min.y), pos2(tx + title_w, row.max.y));
+        p.with_clip_rect(clip).galley(pos2(tx, row.center().y - tg.size().y / 2.0), tg, lk.text);
+        if !it.detail.is_empty() {
+            let dx = tx + title_w + 10.0;
+            let clip = Rect::from_min_max(pos2(dx, row.min.y), pos2(right, row.max.y));
+            p.with_clip_rect(clip).text(
+                pos2(dx, row.center().y),
+                Align2::LEFT_CENTER,
+                &it.detail,
+                FontId::proportional(12.0),
+                lk.text_faint,
+            );
+        }
+        if r.clicked() {
+            clicked = Some(i);
+        }
+    }
+
+    let enter = ui.input(|i| i.key_pressed(Key::Enter));
+    let esc = ui.input(|i| i.key_pressed(Key::Escape));
+    let run = clicked.or(if enter { Some(ps.sel) } else { None });
+    if let Some(i) = run
+        && let Some(it) = items.into_iter().nth(i)
+    {
+        match it.run {
+            Run::Prefill(s) => ps.open_with(s, false),
+            Run::Act(a) => {
+                ps.open = false;
+                out.push(a);
+                out.push(Action::AddressClosed);
+            }
+        }
+    } else if esc || (scrim.clicked() && !ui.rect_contains_pointer(card)) {
+        ps.open = false;
+        out.push(Action::AddressClosed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chrome::{Lamp, TabView};
+
+    #[test]
+    fn scoring() {
+        assert!(score("git", "GitHub").unwrap() > score("git", "legit").unwrap());
+        assert_eq!(score("ㅅㄹ", "새로고침"), Some(600));
+        assert!(score("ghb", "github").is_some());
+        assert_eq!(score("xyz", "github"), None);
+        assert_eq!(score("", "무엇이든"), Some(0));
+        assert!(score("상단", "상단 탭으로 바꾸기").is_some());
+    }
+
+    #[test]
+    fn chosung_of_mixed_text() {
+        assert_eq!(chosung("새 탭 abc"), "ㅅ ㅌ abc");
+    }
+
+    fn frame<'a>(tabs: &'a [TabView], hist: &'a [HistoryView], spaces: &'a [String]) -> Frame<'a> {
+        Frame {
+            tabs,
+            active: 0,
+            can_go_back: false,
+            can_go_forward: false,
+            loading: false,
+            url: "",
+            history: hist,
+            spaces,
+            active_space: 0,
+            theme: "ink",
+            backdrop: None,
+            status: None,
+            tiled: false,
+            memory: None,
+            archived: &[],
+            site: None,
+            save_login: None,
+            fill_users: &[],
+            passwords: &[],
+            login_menu: None,
+            ai: None,
+            window_wallpaper: false,
+            see_through: false,
+            desk: None,
+            info: None,
+        }
+    }
+
+    #[test]
+    fn palette_results() {
+        let tabs = [
+            TabView {
+                title: "GitHub".into(),
+                url: "https://github.com/".into(),
+                loading: false,
+                lamp: Lamp::Active,
+                memory: None,
+            },
+            TabView {
+                title: "러스트".into(),
+                url: "https://ko.wikipedia.org/".into(),
+                loading: false,
+                lamp: Lamp::Background,
+                memory: None,
+            },
+        ];
+        let hist = [HistoryView { title: "Servo".into(), url: "https://servo.org/".into() }];
+        let spaces = ["개인".to_string(), "업무".to_string()];
+        let f = frame(&tabs, &hist, &spaces);
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "git");
+        // 이름 앞부분이 맞는 탭이 먼저, 검색은 그 다음
+        assert_eq!(r[0].title, "GitHub");
+        assert!(matches!(r[0].run, Run::Act(Action::Activate(0))));
+        assert_eq!(r[1].title, "'git' 검색");
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "itsy");
+        assert_eq!(r[0].title, "'itsy' 검색");
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "새벽");
+        assert_eq!(r[0].title, "테마: 새벽");
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "example.com");
+        assert_eq!(r[0].title, "example.com 열기");
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "업무");
+        assert!(r.iter().any(|i| matches!(i.run, Run::Act(Action::Command(Command::SwitchSpace(1))))));
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "focus");
+        assert_eq!(r[0].title, "집중 모드 켜기");
+        let r = build(&f, TabLayout::Vertical, false, false, true, "ㅈㅈ");
+        assert!(r.iter().any(|i| i.title == "집중 모드 켜기"), "{:?}", r.iter().map(|i| &i.title).collect::<Vec<_>>());
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "타일 러스");
+        assert!(matches!(r[0].run, Run::Act(Action::Command(Command::TileWith(1)))), "{:?}", r[0].title);
+        assert_eq!(r.len(), 1, "지금 탭은 제외");
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "peek example.com");
+        assert!(matches!(&r[0].run, Run::Act(Action::Command(Command::Peek(u))) if u == "example.com"));
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "이름 업무2");
+        assert!(matches!(&r[0].run, Run::Act(Action::Command(Command::RenameSpace(n))) if n == "업무2"));
+
+        let r = build(&f, TabLayout::Vertical, false, false, true, "배경 \"C:\\사진\\a.jpg\"");
+        assert!(matches!(&r[0].run, Run::Act(Action::Command(Command::WallpaperFile(p))) if p == "C:\\사진\\a.jpg"));
+
+        // 빈 입력: 지금 탭은 빼고 다른 탭, 기록, 명령
+        let r = build(&f, TabLayout::Vertical, false, false, true, "");
+        assert_eq!(r[0].title, "러스트");
+        assert!(r.iter().any(|i| i.section == "기록"));
+        assert!(r.iter().any(|i| i.section == "명령"));
+        assert!(r.len() <= 12);
+    }
+}

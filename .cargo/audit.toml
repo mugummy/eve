@@ -1,0 +1,13 @@
+# cargo audit 설정. CI가 알려진 취약점이 있는 크레이트를 찾으면 실패한다.
+# 아래는 검토 후 예외로 둔 것들이다 (모두 Servo 0.8이 끌어오는 것, 2026-11-29 검토).
+[advisories]
+ignore = [
+    # cookie 0.16 (Servo의 webdriver): PrivateJar(암호화 쿠키)를 fork 뒤에 쓸 때만 해당.
+    # Eve는 cookie의 private 기능을 켜지 않아 해당 코드가 빌드되지 않는다.
+    "RUSTSEC-2026-0594",
+    # libsqlite3-sys 0.36 (Servo의 rusqlite): 조작한 db와 -wal 파일을 같이 열 때 메모리 일부가 보일 수 있음.
+    # 공격자가 Eve 프로필 폴더에 파일을 넣어야 하는 로컬 공격. Servo가 rusqlite를 올리면 이 줄을 지운다.
+    "RUSTSEC-2026-0459",
+]
+# 관리가 멈춘(unmaintained) 크레이트 경고는 실패로 보지 않는다 (Servo가 쓰는 것들)
+informational_warnings = []

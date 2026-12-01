@@ -1,0 +1,14 @@
+[package]
+name = "eve-ui"
+description = "Eve 브라우저 UI: 디자인 토큰, 선 아이콘, 창 버튼, 탭(세로 레일·사이드바·상단 줄), 주소 입력"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+egui = { workspace = true }
+eve-theme = { workspace = true }
+memmap2 = { workspace = true }
+tiny-skia = { workspace = true }

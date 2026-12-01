@@ -1,0 +1,454 @@
+//! 설정과 세션 저장: 사람이 읽을 수 있는 `키=값` 텍스트 파일.
+//!
+//! - `settings.txt`: 탭 위치, 사이드바, 집중 모드, 유리 효과, 공간(이름·테마·열린 탭)
+//! - `history.tsv`: 방문 기록 (최근 것이 위, 300개까지)
+//!
+//! 위치: Windows `%APPDATA%\Eve`, macOS `~/Library/Application Support/Eve`, 그 밖 `~/.config/eve`.
+//! `--profile <폴더>`로 바꿀 수 있다. 쓸 때는 임시 파일에 쓴 뒤 이름을 바꿔, 도중에 꺼져도 파일이 깨지지 않는다.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use eve_ui::dashboard::Dashboard;
+
+use crate::site::{self, Sites};
+use eve_ui::{HistoryView, TabLayout};
+
+pub const HISTORY_MAX: usize = 300;
+
+/// 저장된 탭: 주소와 제목 (다시 켜면 잠든 탭으로 복원되어 제목이 바로 보인다)
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct SavedTab {
+    pub url: String,
+    pub title: String,
+    /// 보관함에 들어간 시각 (유닉스 초). 열린 탭은 0
+    pub at: u64,
+}
+
+impl SavedTab {
+    pub fn new(url: &str, title: &str) -> Self {
+        SavedTab { url: url.into(), title: title.into(), at: 0 }
+    }
+
+    fn parse(v: &str) -> Option<Self> {
+        let mut it = v.split('\t');
+        let url = it.next()?.trim().to_string();
+        let title = it.next().unwrap_or("").trim().to_string();
+        let at = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0);
+        (!url.is_empty()).then_some(SavedTab { url, title, at })
+    }
+
+    fn line(&self) -> String {
+        let c = |v: &str| v.replace(['\n', '\r', '\t'], " ");
+        if self.at > 0 {
+            format!("{}\t{}\t{}", c(&self.url), c(&self.title), self.at)
+        } else {
+            format!("{}\t{}", c(&self.url), c(&self.title))
+        }
+    }
+}
+
+/// 보관함에 둘 최대 개수 (넘으면 오래된 것부터 지운다)
+pub const ARCHIVE_MAX: usize = 200;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpaceCfg {
+    pub name: String,
+    /// 기본 테마 이름, 그림 파일이면 "file"
+    pub theme: String,
+    pub file: Option<String>,
+    pub tabs: Vec<SavedTab>,
+    pub active: usize,
+    /// 오래 안 쓴 잠든 탭 (탭 목록에서는 숨기고, 팔레트·메모리 창에서 찾는다)
+    pub archive: Vec<SavedTab>,
+    /// 새 탭 대시보드 (배치와 위젯 내용)
+    pub dash: Dashboard,
+    /// 타일로 나란히 보는 탭 번호 (2~4개, 없으면 빈 목록)
+    pub tiles: Vec<usize>,
+    /// 타일 나눔 비율 (가로, 세로)
+    pub ratio: [f32; 2],
+}
+
+impl SpaceCfg {
+    pub fn new(name: &str, theme: &str) -> Self {
+        SpaceCfg {
+            name: name.into(),
+            theme: theme.into(),
+            file: None,
+            tabs: Vec::new(),
+            active: 0,
+            archive: Vec::new(),
+            dash: Dashboard::default(),
+            tiles: Vec::new(),
+            ratio: [0.5, 0.5],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub layout: TabLayout,
+    pub sidebar: bool,
+    pub focus: bool,
+    pub glass: bool,
+    pub spaces: Vec<SpaceCfg>,
+    pub active_space: usize,
+    /// 메모리 표시 (끄면 숫자는 사라지고 등불 점만 남는다)
+    pub show_memory: bool,
+    /// 이 시간(분) 동안 안 본 탭은 재운다. 0이면 끔
+    pub sleep_after_min: u32,
+    /// 잠든 채 이 시간(시간)이 지나면 보관함으로. 0이면 끔
+    pub archive_after_h: u32,
+    /// Eve 전체 메모리 예산 (MB). 0이면 RAM의 25%
+    pub budget_mb: u32,
+    /// 광고·추적 차단
+    pub shield: bool,
+    /// 광고 차단을 끈 사이트 (호스트)
+    pub shield_allow: Vec<String>,
+    /// 사이트별 꾸미기
+    pub sites: Sites,
+    /// 웹 페이지 다크 모드 (모든 사이트. 사이트별 예외는 `sites`)
+    pub web_dark: bool,
+    /// 비밀번호 저장을 묻지 않을 사이트 (출처)
+    pub never_save: Vec<String>,
+    /// AI 연결 (키는 보관함에 따로)
+    pub ai: eve_ai::Config,
+    /// 배경 그림을 창 전체에도 깐다 (기본: 새 탭에만)
+    pub window_wallpaper: bool,
+    /// 창 버튼을 오른쪽에 둔다 (기본: 왼쪽 — 웹 화면을 넓게)
+    pub controls_right: bool,
+    /// 새 버전을 하루 한 번 확인한다
+    pub update_check: bool,
+    /// 마지막으로 확인한 때 (유닉스 초)
+    pub update_last: u64,
+    /// 건너뛰기로 한 버전 ("0.2.0")
+    pub update_skip: String,
+    /// AI가 할 수 있는 일의 범위
+    pub ai_perms: eve_ai::perm::Permissions,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            layout: TabLayout::Vertical,
+            sidebar: false,
+            focus: false,
+            glass: true,
+            spaces: vec![SpaceCfg::new("개인", "ink")],
+            active_space: 0,
+            show_memory: true,
+            sleep_after_min: 30,
+            archive_after_h: 24,
+            budget_mb: 0,
+            shield: true,
+            shield_allow: Vec::new(),
+            sites: Sites::new(),
+            web_dark: false,
+            never_save: Vec::new(),
+            ai: eve_ai::Config::claude(),
+            window_wallpaper: false,
+            controls_right: false,
+            update_check: true,
+            update_last: 0,
+            update_skip: String::new(),
+            ai_perms: eve_ai::perm::Permissions::default(),
+        }
+    }
+}
+
+fn flag(v: &str) -> bool {
+    matches!(v.trim(), "true" | "1" | "yes" | "on")
+}
+
+impl Settings {
+    /// 모르는 키와 잘못된 값은 건너뛴다 (예전·새 버전 파일도 읽히게)
+    pub fn parse(text: &str) -> Settings {
+        let mut s = Settings { spaces: Vec::new(), ..Settings::default() };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line == "[space]" {
+                s.spaces.push(SpaceCfg::new("공간", "ink"));
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let (k, v) = (k.trim(), v.trim());
+            match (s.spaces.last_mut(), k) {
+                (Some(sp), "name") if !v.is_empty() => sp.name = v.to_string(),
+                (Some(sp), "theme") if !v.is_empty() => sp.theme = v.to_string(),
+                (Some(sp), "file") => sp.file = (!v.is_empty()).then(|| v.to_string()),
+                (Some(sp), "tab") => sp.tabs.extend(SavedTab::parse(v)),
+                (Some(sp), "archived") => sp.archive.extend(SavedTab::parse(v)),
+                (Some(sp), "active") => sp.active = v.parse().unwrap_or(0),
+                (Some(sp), "tiles") => sp.tiles = v.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
+                (Some(sp), "ratio") => {
+                    let r: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if let [a, b] = r[..] {
+                        sp.ratio = [a.clamp(0.2, 0.8), b.clamp(0.2, 0.8)];
+                    }
+                }
+                (Some(sp), k) if k == "dash" || k.starts_with("dash.") => {
+                    sp.dash.apply_line(k, v);
+                }
+                (None, "layout") => s.layout = if v == "top" { TabLayout::Top } else { TabLayout::Vertical },
+                (None, "sidebar") => s.sidebar = flag(v),
+                (None, "focus") => s.focus = flag(v),
+                (None, "glass") => s.glass = flag(v),
+                (None, "active_space") => s.active_space = v.parse().unwrap_or(0),
+                (None, "show_memory") => s.show_memory = flag(v),
+                (None, "sleep_after_min") => s.sleep_after_min = v.parse().unwrap_or(30),
+                (None, "archive_after_h") => s.archive_after_h = v.parse().unwrap_or(24),
+                (None, "budget_mb") => s.budget_mb = v.parse().unwrap_or(0),
+                (None, "shield") => s.shield = flag(v),
+                (None, "web_dark") => s.web_dark = flag(v),
+                (None, "window_wallpaper") => s.window_wallpaper = flag(v),
+                (None, "controls_right") => s.controls_right = flag(v),
+                (None, "update_check") => s.update_check = flag(v),
+                (None, "update_last") => s.update_last = v.trim().parse().unwrap_or(0),
+                (None, "update_skip") => s.update_skip = v.trim().to_string(),
+                (None, k) if s.ai_perms.apply_line(k, v) => {}
+                (None, "never_save") if !v.is_empty() => s.never_save.push(v.to_string()),
+                (None, "ai_kind") => {
+                    if let Some(k) = eve_ai::Kind::from_key(v.trim()) {
+                        s.ai.kind = k;
+                    }
+                }
+                (None, "ai_model") if !v.trim().is_empty() => s.ai.model = v.trim().to_string(),
+                (None, "ai_base") if !v.trim().is_empty() => s.ai.base_url = v.trim().to_string(),
+                (None, "ai_effort") if !v.trim().is_empty() => s.ai.effort = v.trim().to_string(),
+                (None, "shield_allow") if !v.is_empty() => s.shield_allow.push(v.to_ascii_lowercase()),
+                (None, k) if k.starts_with("site.") => {
+                    site::apply_line(&mut s.sites, k, v);
+                }
+                _ => {}
+            }
+        }
+        if s.spaces.is_empty() {
+            s.spaces = Settings::default().spaces;
+        }
+        for sp in &mut s.spaces {
+            if sp.theme == "file" && sp.file.is_none() {
+                sp.theme = "ink".into();
+            }
+            sp.active = sp.active.min(sp.tabs.len().saturating_sub(1));
+            if sp.archive.len() > ARCHIVE_MAX {
+                let cut = sp.archive.len() - ARCHIVE_MAX;
+                sp.archive.drain(..cut);
+            }
+            // 타일은 열린 탭 안에서, 겹치지 않게, 2~4개
+            let n = sp.tabs.len();
+            let mut seen = Vec::new();
+            sp.tiles.retain(|&t| {
+                t < n && !seen.contains(&t) && {
+                    seen.push(t);
+                    true
+                }
+            });
+            sp.tiles.truncate(eve_ui::panes::MAX_TILES);
+            if sp.tiles.len() < 2 {
+                sp.tiles.clear();
+            }
+        }
+        s.active_space = s.active_space.min(s.spaces.len() - 1);
+        s
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut o = String::from("# Eve 설정. 직접 고쳐도 됩니다 (브라우저를 끈 상태에서).\n");
+        let b = |v: bool| if v { "true" } else { "false" };
+        o += &format!("layout={}\n", if self.layout == TabLayout::Top { "top" } else { "vertical" });
+        o += &format!("sidebar={}\nfocus={}\nglass={}\n", b(self.sidebar), b(self.focus), b(self.glass));
+        o += &format!("active_space={}\n", self.active_space);
+        o += &format!(
+            "show_memory={}\nsleep_after_min={}\narchive_after_h={}\nbudget_mb={}\n",
+            b(self.show_memory),
+            self.sleep_after_min,
+            self.archive_after_h,
+            self.budget_mb
+        );
+        o += &format!(
+            "shield={}\nweb_dark={}\nwindow_wallpaper={}\ncontrols_right={}\n",
+            b(self.shield),
+            b(self.web_dark),
+            b(self.window_wallpaper),
+            b(self.controls_right)
+        );
+        o += &format!(
+            "update_check={}\nupdate_last={}\nupdate_skip={}\n",
+            b(self.update_check),
+            self.update_last,
+            self.update_skip
+        );
+        o += &format!(
+            "ai_kind={}\nai_model={}\nai_base={}\nai_effort={}\n",
+            self.ai.kind.key(),
+            self.ai.model,
+            self.ai.base_url,
+            self.ai.effort
+        );
+        for l in self.ai_perms.to_lines() {
+            o += &l;
+            o.push('\n');
+        }
+        for n in &self.never_save {
+            o += &format!("never_save={n}\n");
+        }
+        for h in &self.shield_allow {
+            o += &format!("shield_allow={h}\n");
+        }
+        for l in site::to_lines(&self.sites) {
+            o += &l;
+            o.push('\n');
+        }
+        for sp in &self.spaces {
+            // 줄바꿈이 들어가면 파일 구조가 깨지므로 지운다
+            let clean = |v: &str| v.replace(['\n', '\r'], " ");
+            o += &format!("\n[space]\nname={}\ntheme={}\n", clean(&sp.name), clean(&sp.theme));
+            if let Some(f) = &sp.file {
+                o += &format!("file={}\n", clean(f));
+            }
+            o += &format!("active={}\n", sp.active);
+            for t in &sp.tabs {
+                o += &format!("tab={}\n", t.line());
+            }
+            for t in &sp.archive {
+                o += &format!("archived={}\n", t.line());
+            }
+            if !sp.tiles.is_empty() {
+                let list: Vec<String> = sp.tiles.iter().map(|t| t.to_string()).collect();
+                o += &format!("tiles={}\nratio={:.3},{:.3}\n", list.join(","), sp.ratio[0], sp.ratio[1]);
+            }
+            if sp.dash != Dashboard::default() {
+                for line in sp.dash.to_lines() {
+                    o += &line;
+                    o.push('\n');
+                }
+            }
+        }
+        o
+    }
+}
+
+pub fn parse_history(text: &str) -> Vec<HistoryView> {
+    text.lines()
+        .filter_map(|l| {
+            let (url, title) = l.split_once('\t').unwrap_or((l, ""));
+            (!url.trim().is_empty()).then(|| HistoryView { url: url.trim().into(), title: title.trim().into() })
+        })
+        .take(HISTORY_MAX)
+        .collect()
+}
+
+pub fn history_text(h: &[HistoryView]) -> String {
+    h.iter()
+        .take(HISTORY_MAX)
+        .map(|v| format!("{}\t{}\n", v.url.replace(['\t', '\n'], " "), v.title.replace(['\t', '\n'], " ")))
+        .collect()
+}
+
+/// 방문 기록에 넣는다: 같은 주소는 맨 위로 옮긴다
+pub fn remember(h: &mut Vec<HistoryView>, url: &str, title: &str) {
+    if url.is_empty() || url == "about:blank" {
+        return;
+    }
+    h.retain(|v| v.url != url);
+    h.insert(0, HistoryView { url: url.into(), title: title.into() });
+    h.truncate(HISTORY_MAX);
+}
+
+/// 설정 폴더
+pub fn default_dir() -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(target_os = "windows") {
+        env("APPDATA").map(|d| d.join("Eve"))
+    } else if cfg!(target_os = "macos") {
+        env("HOME").map(|d| d.join("Library/Application Support/Eve"))
+    } else {
+        env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|h| h.join(".config"))).map(|d| d.join("eve"))
+    }
+}
+
+pub fn read(dir: &Path, name: &str) -> Option<String> {
+    fs::read_to_string(dir.join(name)).ok()
+}
+
+pub fn write(dir: &Path, name: &str, text: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("{name}.tmp"));
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, dir.join(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip() {
+        let mut s = Settings { layout: TabLayout::Top, glass: false, active_space: 1, ..Settings::default() };
+        let mut work = SpaceCfg::new("업무", "file");
+        work.file = Some("C:\\사진\\산.jpg".into());
+        work.tabs = vec![SavedTab::new("https://github.com/", "GitHub"), SavedTab::new("https://servo.org/", "")];
+        work.archive = vec![SavedTab { url: "https://old.test/".into(), title: "옛 탭".into(), at: 1_790_000_000 }];
+        s.show_memory = false;
+        s.sleep_after_min = 15;
+        s.shield = false;
+        s.shield_allow = vec!["mysite.test".into()];
+        s.never_save = vec!["https://bank.test".into()];
+        s.web_dark = true;
+        s.window_wallpaper = true;
+        s.controls_right = true;
+        s.update_check = false;
+        s.update_last = 1_790_000_000;
+        s.update_skip = "0.2.0".into();
+        s.ai_perms.set(eve_ai::perm::Act::Click, eve_ai::perm::Policy::Ask);
+        s.ai_perms.block_site("bank.test");
+        s.ai = eve_ai::Config::local();
+        s.ai.model = "qwen2.5".into();
+        s.sites.insert("news.test".into(), site::SiteCfg { dark: Some(true), unlock: true, css: "a{}\nb{}".into() });
+        work.active = 1;
+        work.tiles = vec![0, 1];
+        work.ratio = [0.625, 0.5];
+        work.dash.memo = "회의 준비\n자료 확인".into();
+        work.dash.add_favorite("https://servo.org/", "Servo");
+        s.spaces.push(work);
+        assert_eq!(Settings::parse(&s.to_text()), s);
+    }
+
+    #[test]
+    fn tolerates_bad_files() {
+        let s = Settings::parse("garbage\nlayout=sideways\nactive_space=9\n[space]\ntheme=file\nactive=5\nfuture=1\n");
+        assert_eq!(s.layout, TabLayout::Vertical);
+        assert_eq!(s.spaces.len(), 1);
+        assert_eq!(s.active_space, 0);
+        assert_eq!(s.spaces[0].theme, "ink", "파일 없는 file 테마는 기본으로");
+        assert_eq!(s.spaces[0].active, 0);
+        let s = Settings::parse("[space]\ntab=a:\ntab=b:\ntiles=0,0,7\n");
+        assert!(s.spaces[0].tiles.is_empty(), "잘못된 타일은 버린다");
+        assert_eq!(Settings::parse(""), Settings::default());
+    }
+
+    #[test]
+    fn history_moves_repeats_to_top() {
+        let mut h = parse_history("https://a.test/\tA\nhttps://b.test/\tB\n\n");
+        assert_eq!(h.len(), 2);
+        remember(&mut h, "https://b.test/", "B2");
+        remember(&mut h, "about:blank", "");
+        assert_eq!(h[0].title, "B2");
+        assert_eq!(h.len(), 2);
+        assert_eq!(parse_history(&history_text(&h))[1].url, "https://a.test/");
+    }
+
+    #[test]
+    fn writes_atomically() {
+        let dir = std::env::temp_dir().join(format!("eve-settings-test-{}", std::process::id()));
+        write(&dir, "settings.txt", "a=1\n").unwrap();
+        write(&dir, "settings.txt", "a=2\n").unwrap();
+        assert_eq!(read(&dir, "settings.txt").unwrap(), "a=2\n");
+        assert!(!dir.join("settings.txt.tmp").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+}

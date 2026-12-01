@@ -1,0 +1,19 @@
+[package]
+name = "eve-net"
+description = "Eve HTTP 클라이언트: 필터 목록 받기, AI API 스트리밍. Servo와 같은 hyper·rustls 설정, 프록시 지원"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "tokio"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "webpki-tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt", "time", "net"] }
+rustls = { workspace = true }
+rustls-native-certs = "0.8"
+webpki-roots = "1"
+tower-service = "0.3"

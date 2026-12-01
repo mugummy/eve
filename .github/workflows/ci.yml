@@ -1,0 +1,213 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+    # v0.1.0 같은 태그를 붙이면 설치 파일로 GitHub 릴리스를 만든다
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+# 기본은 읽기만. 릴리스 작업만 따로 쓰기 권한을 받는다
+# 외부 액션은 태그가 바뀌어도 그대로이도록 커밋 해시로 고정한다 (Dependabot이 올려 준다)
+permissions:
+  contents: read
+
+# 같은 브랜치에 새로 올리면 이전 실행은 멈춘다 (태그 릴리스는 멈추지 않는다)
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  # 엔진과 상관없는 크레이트: 몇 분 안에 끝나는 빠른 검사
+  logic:
+    name: 로직 테스트 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: logic
+      - name: 형식 검사
+        if: runner.os == 'Linux'
+        shell: bash
+        run: cargo fmt --all --check 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - name: 테스트 (테마·메모리·탭 수명 주기·UI)
+        shell: bash
+        run: cargo test -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui -p eve-shield -p eve-vault -p eve-net -p eve-ai -p eve-update 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - name: 테스트 (엔진 공통 로직)
+        shell: bash
+        run: cargo test -p eve-engine --no-default-features 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - name: Clippy
+        shell: bash
+        run: cargo clippy -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui -p eve-shield -p eve-vault -p eve-net -p eve-ai -p eve-update --tests -- -D warnings 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      # 실패하면 원인 줄을 주석으로 남겨, 로그를 열지 않아도 무엇이 깨졌는지 보이게 한다
+      - name: 실패 원인 요약
+        if: failure()
+        shell: bash
+        run: |
+          sed 's/\x1b\[[0-9;]*m//g' out.txt | grep -E "^error|^warning|panicked at|FAILED|^---- |assert|-->|Diff in|^\s+= help" | head -30 | while IFS= read -r line; do
+            echo "::error title=${{ runner.os }}::${line}"
+          done
+
+  # 알려진 취약점이 있는 크레이트 검사 (예외는 .cargo/audit.toml, 이유와 함께)
+  audit:
+    name: 의존성 취약점 검사
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cargo audit
+
+  # Servo를 포함한 전체 빌드. 처음에는 30분 이상 걸리고, 캐시가 생기면 빨라진다
+  build:
+    name: 전체 빌드 (${{ matrix.os }})
+    needs: logic
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: full
+      - name: Linux 시스템 패키지
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev libfontconfig-dev libfreetype-dev libx11-dev \
+            libegl1 libegl-mesa0 libgbm1 libxkbcommon-x11-0 fonts-noto-cjk
+      - name: 빌드
+        env:
+          # 업데이트 서명 공개 키 (저장소 Variables). 없으면 자동 설치 없이 알림만 한다
+          EVE_UPDATE_PUBKEY: ${{ vars.EVE_UPDATE_PUBKEY }}
+        run: cargo build --release -p eve-app
+      - name: 실행 파일 테스트 (명령줄 해석)
+        run: cargo test --release -p eve-app
+      - name: 화면 없이 렌더링 + 메모리 측정 (Linux)
+        if: runner.os == 'Linux'
+        env:
+          XDG_RUNTIME_DIR: /tmp
+        run: |
+          ./target/release/eve --screenshot hello.png --size 960x540 --timeout 90 "file://$PWD/tests/pages/hello.html"
+          ./target/release/eve --measure --timeout 90 "file://$PWD/tests/pages/hello.html" | tee memory.txt
+          ./target/release/eve --measure --single-process --timeout 90 "file://$PWD/tests/pages/hello.html" | tee -a memory.txt
+          { echo '### 메모리 (hello.html)'; echo '```'; cat memory.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: 설치 파일 만들기 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = (cargo pkgid -p eve-app) -replace '.*[@#]', ''
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=$v" packaging\windows\eve.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Force -Path target\release\eve.exe, LICENSE, docs\THIRD_PARTY.md -DestinationPath "dist\Eve-$v-windows-x64.zip"
+          Get-ChildItem dist
+      - name: 설치 파일 만들기 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          V=$(cargo pkgid -p eve-app | sed 's/.*[@#]//')
+          sh packaging/macos/make-dmg.sh "$V"
+          ls -la dist
+      - name: 설치 파일 만들기 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          V=$(cargo pkgid -p eve-app | sed 's/.*[@#]//')
+          sh packaging/linux/make-tar.sh "$V"
+          ls -la dist
+      - name: 설치 파일 올리기
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eve-package-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+      - name: 결과물 올리기
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eve-${{ runner.os }}
+          path: |
+            target/release/eve
+            target/release/eve.exe
+            hello.png
+            memory.txt
+          if-no-files-found: ignore
+
+  # 태그(v*)를 붙였을 때만: 세 OS의 설치 파일을 모아 SHA256SUMS와 서명을 만들고 GitHub 릴리스로 올린다
+  release:
+    name: 릴리스
+    # 태그를 올렸을 때만 (수동 실행·PR에서는 절대 돌지 않는다)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [build, audit]
+    runs-on: ubuntu-latest
+    # 서명 키는 이 환경(release)의 비밀값으로 둔다. Settings → Environments에서 승인자·태그 제한을 걸 수 있다
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: eve-package-*
+          path: dist
+          merge-multiple: true
+      - name: 태그와 버전이 같은지
+        run: |
+          V=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          test "v$V" = "$GITHUB_REF_NAME" || { echo "태그($GITHUB_REF_NAME)와 Cargo.toml 버전($V)이 다릅니다"; exit 1; }
+      - name: SHA256SUMS와 서명
+        env:
+          EVE_UPDATE_KEY: ${{ secrets.EVE_UPDATE_KEY }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          if [ -n "$EVE_UPDATE_KEY" ]; then
+            umask 077
+            printf '%s\n' "$EVE_UPDATE_KEY" > "$RUNNER_TEMP/key.pem"
+            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/key.pem" -rawin -in SHA256SUMS -out "$RUNNER_TEMP/sig.bin"
+            od -An -tx1 "$RUNNER_TEMP/sig.bin" | tr -d ' \n' > SHA256SUMS.sig
+            rm -f "$RUNNER_TEMP/key.pem" "$RUNNER_TEMP/sig.bin"
+          else
+            echo "::warning::EVE_UPDATE_KEY가 없어 서명하지 않습니다. 자동 업데이트는 설치 없이 알림만 합니다"
+          fi
+      - name: 릴리스 만들기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          # CHANGELOG.md에서 이 버전 부분만 꺼내 설명으로
+          awk -v v="$V" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Eve $V" --notes-file notes.md

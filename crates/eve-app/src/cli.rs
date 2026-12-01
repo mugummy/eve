@@ -1,0 +1,134 @@
+use std::path::PathBuf;
+
+use eve_engine::normalize_url;
+
+pub const USAGE: &str = "사용법:
+  eve [주소]                              창을 열고 페이지를 보여줍니다
+  eve --screenshot <파일.png> [옵션] <주소>  창 없이 페이지를 그려 PNG로 저장합니다
+  eve --measure [옵션] <주소>               창 없이 페이지를 열고 프로세스별 메모리를 잽니다
+
+옵션:
+  --size <가로>x<세로>    렌더링 크기 (기본 1280x800)
+  --timeout <초>          페이지를 기다리는 최대 시간 (기본 30)
+  --single-process        웹 콘텐츠를 별도 프로세스 없이 실행
+  --lean                  스레드와 메모리 캐시를 줄인 절약 모드
+  --report                --measure와 함께: Servo가 잰 메모리 내역(항목별·페이지별)
+  --profile <폴더>        설정·세션·기록을 저장할 폴더 (기본: OS 설정 폴더)
+  --version               버전을 보여줍니다";
+
+#[derive(Debug, PartialEq)]
+pub enum Command {
+    /// 주소가 없으면 지난 세션을 이어서 연다
+    Window {
+        url: Option<String>,
+    },
+    Screenshot {
+        url: String,
+        out: PathBuf,
+    },
+    Measure {
+        url: String,
+        /// Servo 메모리 보고서 내역도 출력 (`--report`)
+        detail: bool,
+    },
+    Help,
+    Version,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Args {
+    pub command: Command,
+    pub size: (u32, u32),
+    pub timeout_secs: u64,
+    pub single_process: bool,
+    pub lean: bool,
+    pub profile: Option<PathBuf>,
+}
+
+pub const DEFAULT_URL: &str = "https://servo.org";
+
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
+    let mut it = args.into_iter();
+    let (mut screenshot, mut measure, mut help) = (None, false, false);
+    let mut version = false;
+    let (mut size, mut timeout_secs, mut single_process, mut lean) = ((1280, 800), 30, false, false);
+    let mut url = None;
+    let mut profile = None;
+    let mut report = false;
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-h" | "--help" => help = true,
+            "-V" | "--version" => version = true,
+            "--screenshot" => {
+                screenshot = Some(PathBuf::from(it.next().ok_or("--screenshot 뒤에 저장할 파일 이름이 필요합니다")?))
+            }
+            "--measure" => measure = true,
+            "--report" => report = true,
+            "--single-process" => single_process = true,
+            "--lean" => lean = true,
+            "--profile" => profile = Some(PathBuf::from(it.next().ok_or("--profile 뒤에 폴더가 필요합니다")?)),
+            "--size" => {
+                let v = it.next().ok_or("--size 뒤에 1280x800 같은 크기가 필요합니다")?;
+                let (w, h) = v.split_once('x').ok_or(format!("크기 형식이 잘못됐습니다: {v}"))?;
+                size = (
+                    w.parse().map_err(|_| format!("가로 크기가 잘못됐습니다: {w}"))?,
+                    h.parse().map_err(|_| format!("세로 크기가 잘못됐습니다: {h}"))?,
+                );
+                if size.0 == 0 || size.1 == 0 || size.0 > 8192 || size.1 > 8192 {
+                    return Err(format!("크기는 1~8192 사이여야 합니다: {v}"));
+                }
+            }
+            "--timeout" => {
+                let v = it.next().ok_or("--timeout 뒤에 초가 필요합니다")?;
+                timeout_secs = v.parse().map_err(|_| format!("시간이 잘못됐습니다: {v}"))?;
+            }
+            s if s.starts_with("--") => return Err(format!("모르는 옵션입니다: {s}")),
+            _ if url.is_some() => return Err(format!("주소는 하나만 줄 수 있습니다: {a}")),
+            _ => url = Some(normalize_url(&a).map_err(|e| e.to_string())?),
+        }
+    }
+    let command = if help {
+        Command::Help
+    } else if version {
+        Command::Version
+    } else if let Some(out) = screenshot {
+        Command::Screenshot { url: url.ok_or("--screenshot에는 주소가 필요합니다")?, out }
+    } else if measure {
+        Command::Measure { url: url.ok_or("--measure에는 주소가 필요합니다")?, detail: report }
+    } else {
+        Command::Window { url }
+    };
+    Ok(Args { command, size, timeout_secs, single_process, lean, profile })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> Result<Args, String> {
+        parse(s.split_whitespace().map(String::from))
+    }
+
+    #[test]
+    fn window_is_default() {
+        assert_eq!(p("").unwrap().command, Command::Window { url: None });
+        assert_eq!(p("example.com").unwrap().command, Command::Window { url: Some("https://example.com".into()) });
+        assert_eq!(p("--profile /tmp/x").unwrap().profile, Some(PathBuf::from("/tmp/x")));
+    }
+
+    #[test]
+    fn screenshot_with_options() {
+        let a = p("--screenshot a.png --size 800x600 --single-process --timeout 5 file:///x.html").unwrap();
+        assert_eq!(a.command, Command::Screenshot { url: "file:///x.html".into(), out: "a.png".into() });
+        assert_eq!((a.size, a.timeout_secs, a.single_process), ((800, 600), 5, true));
+    }
+
+    #[test]
+    fn reports_bad_input() {
+        assert!(p("--screenshot a.png").is_err());
+        assert!(p("--size 0x10 a.com").is_err());
+        assert!(p("--bogus").is_err());
+        assert_eq!(p("--version").unwrap().command, Command::Version);
+        assert!(p("a.com b.com").is_err());
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "eve-shield"
+description = "Eve 광고·추적 차단: 필터 목록(EasyList 등)으로 요청 차단과 요소 숨기기"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+
+# 필터 목록 받기 (Servo와 같은 hyper·rustls 설정)
+eve-net = { workspace = true }
+
+[dev-dependencies]
+eve-memory = { workspace = true }
