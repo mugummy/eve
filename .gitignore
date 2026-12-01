@@ -12,3 +12,6 @@
 *.pfx
 .env
 .env.*
+
+# superpowers 작업 기록 (로컬 전용)
+/.superpowers/
