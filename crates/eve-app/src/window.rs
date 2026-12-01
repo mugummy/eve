@@ -557,7 +557,7 @@ impl Browser {
             watch_logins,
             exts,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
-            smoke: smoke.then(Smoke::new),
+            smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             palette,
             chrome,
             tabs: Vec::new(),
@@ -2590,8 +2590,11 @@ fn no_sandbox() -> bool {
 #[derive(Debug)]
 struct Wake;
 
-/// `--smoke`: 페이지 화면이 합성되는지 → 최소화하면 화면을 부르지 않는지 → 되돌리면 다시 그리는지
+/// `--smoke`: 페이지 화면이 합성되는지 → 최소화하면 화면을 부르지 않는지 → 되돌리면 다시 그리는지 →
+/// 광고 차단·다크 (같은 폴더의 `ads.html`) → 탭 재우기·깨우기
 struct Smoke {
+    /// 시험 페이지 주소 (`ads.html`은 그 옆)
+    url: String,
     started: Instant,
     stage: SmokeStage,
     code: Option<i32>,
@@ -2601,11 +2604,24 @@ enum SmokeStage {
     WaitPage,
     Minimized(Instant),
     Restored(Instant),
+    /// 광고 페이지를 다 불러오길 기다린다 (그 탭 번호)
+    Ads(TabId, Instant),
+    /// 페이지가 본 다크 모드 답을 기다린다
+    Dark(TabId, agent::Slot),
+    /// 새 탭을 열고 광고 탭을 재운 뒤, 다시 깨워 다 불러오길 기다린다
+    Wake(TabId, Instant),
 }
 
 impl Smoke {
-    fn new() -> Smoke {
-        Smoke { started: Instant::now(), stage: SmokeStage::WaitPage, code: None }
+    fn new(url: String) -> Smoke {
+        Smoke { url, started: Instant::now(), stage: SmokeStage::WaitPage, code: None }
+    }
+
+    fn sibling(&self, name: &str) -> String {
+        match self.url.rfind('/') {
+            Some(i) => format!("{}/{name}", &self.url[..i]),
+            None => name.to_string(),
+        }
     }
 }
 
@@ -2654,8 +2670,64 @@ impl Browser {
             }
             SmokeStage::Restored(t) if drawn && t.elapsed() > Duration::from_millis(500) => {
                 println!("redraw after restore ok");
-                sm.code = Some(0);
-                return Flow::Exit;
+                // 광고 차단과 다크: 같은 탭에서 광고 페이지를 연다
+                let ads = sm.sibling("ads.html");
+                let tab = self.tabs[self.active].id;
+                sm.stage = SmokeStage::Ads(tab, Instant::now());
+                self.web_dark = true;
+                if let Some(p) = self.active_page() {
+                    self.pages.engine.load(p, &ads);
+                }
+            }
+            SmokeStage::Ads(tab, t) if t.elapsed() > Duration::from_secs(1) => {
+                let loaded = self.pages.state(tab).is_some_and(|s| !s.loading && s.url.ends_with("ads.html"));
+                if loaded {
+                    let page = self.pages.page(tab);
+                    let blocked = page.and_then(|p| self.blocked.lock().ok()?.get(&p).copied()).unwrap_or(0);
+                    if blocked < 2 {
+                        eprintln!("smoke: 광고 요청을 {blocked}개만 막았다 (2개여야 한다)");
+                        return Flow::Exit;
+                    }
+                    println!("ad blocking ok ({blocked} blocked)");
+                    let slot: agent::Slot = Default::default();
+                    self.pages.eval(
+                        tab,
+                        "matchMedia('(prefers-color-scheme: dark)').matches",
+                        Reply::Slot(slot.clone()),
+                    );
+                    sm.stage = SmokeStage::Dark(tab, slot);
+                }
+            }
+            SmokeStage::Dark(tab, ref slot) => {
+                let got = slot.borrow_mut().take();
+                if let Some(r) = got {
+                    if r.as_deref() != Ok("true") {
+                        eprintln!("smoke: 다크 모드인데 페이지가 본 값: {r:?}");
+                        return Flow::Exit;
+                    }
+                    println!("dark mode ok");
+                    // 새 탭을 열면 광고 탭은 뒤로 간다 (떠나며 썸네일을 남긴다). 그 탭을 재운다
+                    let hello = sm.url.clone();
+                    sm.stage = SmokeStage::Wake(tab, Instant::now());
+                    self.new_tab(Url::parse(&hello).expect("시험 주소"));
+                    let slept = self.sleep_tab(tab);
+                    let i = self.index_of(tab).expect("광고 탭");
+                    let t = &self.tabs[i];
+                    if !slept || self.pages.page(tab).is_some() || t.thumb.is_none() {
+                        eprintln!("smoke: 재우지 못함 (재움 {slept}, 썸네일 {})", t.thumb.is_some());
+                        return Flow::Exit;
+                    }
+                    println!("sleep ok (thumbnail {} bytes)", t.thumb.as_ref().map_or(0, |j| j.len()));
+                    self.activate(i);
+                }
+            }
+            SmokeStage::Wake(tab, t) if t.elapsed() > Duration::from_millis(500) => {
+                let woke = self.pages.state(tab).is_some_and(|s| !s.loading && s.url.ends_with("ads.html"));
+                if woke {
+                    println!("wake ok");
+                    sm.code = Some(0);
+                    return Flow::Exit;
+                }
             }
             _ => {}
         }

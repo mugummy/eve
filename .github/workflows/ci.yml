@@ -186,13 +186,15 @@ jobs:
       - name: 실행 파일 테스트
         shell: bash
         run: cargo test --release -p eve-app 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
-      # 실제 창: 페이지가 합성되는지, 최소화하면 화면을 부르지 않는지, 되돌리면 다시 그리는지, 끝내면 프로세스가 남지 않는지
+      # 실제 창: 페이지 합성 → 최소화하면 화면을 부르지 않음 → 다시 그림 → 광고 차단·다크 → 탭 재우기·깨우기 → 프로세스가 남지 않음.
+      # 다크는 웹 페이지(http)에만 적용되므로 시험 페이지를 로컬 서버로 연다
       - name: 창 연기 시험 (Linux)
         if: runner.os == 'Linux'
         env:
           EVE_NO_SANDBOX: "1"
         run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24" ./target/release/eve --profile "$RUNNER_TEMP/prof" --smoke "file://$PWD/tests/pages/hello.html" | tee smoke.txt
+          (cd tests/pages && exec python3 -m http.server 8765 --bind 127.0.0.1) & sleep 1
+          xvfb-run -a -s "-screen 0 1600x1000x24" ./target/release/eve --profile "$RUNNER_TEMP/prof" --smoke "http://127.0.0.1:8765/hello.html" | tee smoke.txt
           sleep 2
           if pgrep -f target/release/eve; then echo "::error::앱이 끝난 뒤 프로세스가 남았습니다"; exit 1; fi
           ./target/release/eve --screenshot hello.png --size 960x540 "file://$PWD/tests/pages/hello.html"
@@ -202,7 +204,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          ./target/release/eve.exe --profile "$RUNNER_TEMP/prof" --smoke "file:///$(cygpath -m "$PWD")/tests/pages/hello.html" | tee smoke.txt
+          (cd tests/pages && exec python -m http.server 8765 --bind 127.0.0.1) & sleep 2
+          ./target/release/eve.exe --profile "$RUNNER_TEMP/prof" --smoke "http://127.0.0.1:8765/hello.html" | tee smoke.txt
           { echo '### 창 연기 시험'; echo '```'; cat smoke.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: 실패 원인 요약
         if: failure()
