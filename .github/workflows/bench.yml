@@ -30,6 +30,10 @@ jobs:
             cef: windows64
             cft: win64
             chrome: chrome-win64/chrome.exe
+          - os: macos-latest
+            cef: macosarm64
+            cft: mac-arm64
+            chrome: "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     defaults:
@@ -71,7 +75,10 @@ jobs:
           fi
           ffmpeg -version | head -1
       - name: 측정 도구 빌드
-        run: cargo build --release -p eve-engine --no-default-features --features cef --example probe
+        run: |
+          cargo build --release -p eve-engine --no-default-features --features cef --example probe
+          # macOS: 크롬 엔진은 앱 번들(프레임워크·도우미 앱) 안에서만 돈다
+          if [ "$RUNNER_OS" = macOS ]; then sh packaging/macos/bundle.sh target/release/examples/probe "$RUNNER_TEMP/probe.app" 0.0.0; fi
       - name: 측정
         env:
           # Ubuntu 24.04 러너는 크로미움 샌드박스(사용자 네임스페이스)를 막아 Eve·크롬 모두 샌드박스 없이 잰다
@@ -79,6 +86,7 @@ jobs:
         run: |
           probe=target/release/examples/probe
           if [ "$RUNNER_OS" = Windows ]; then probe="$probe.exe"; fi
+          if [ "$RUNNER_OS" = macOS ]; then probe="$RUNNER_TEMP/probe.app/Contents/MacOS/probe"; fi
           out="bench-${{ matrix.cef }}.md"
           rc=0
           py=python3; command -v python3 > /dev/null || py=python
