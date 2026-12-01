@@ -1,0 +1,114 @@
+# Eve: 출처 https://github.com/qinuoyun/bottreas-cef (MIT, Copyright (c) 2026 Bottreas contributors). 경로·버전·액션 고정·linux64만 바꿈
+name: CEF with codecs
+run-name: CEF ${{ inputs.cef_version || '158.0.6+g23f1736+chromium-158.0.8127.89' }} with codecs (${{ inputs.platforms }})
+
+# Builds CEF from source with the proprietary codecs (H.264, AAC, HEVC) that
+# the official builds leave out on purpose
+# (https://github.com/chromiumembedded/cef/issues/3559), for macOS arm64,
+# macOS x64 and Windows x64, and publishes the "minimal" binary distributions
+# with their SHA-256 as the release cef-<version>-codecs (cef-156.0.31-codecs).
+# The file names are the official ones, so a consumer that knows the official
+# archive name only swaps the download URL.
+#
+# Started by hand: Actions > CEF with codecs > Run workflow. Each platform
+# runs as its own chain of jobs (cef-platform.yml); they run side by side.
+# publish.yml publishes each run's distributions when the run ends.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cef_version:
+        description: CEF version, as in the official archive name
+        default: "158.0.6+g23f1736+chromium-158.0.8127.89"
+      platforms:
+        description: Platforms to build, comma-separated (linux64, macosarm64, macosx64, windows64)
+        default: "linux64,windows64,macosarm64"
+      cef_branch:
+        description: CEF branch; empty = the Chromium build number in the version (8078)
+        default: ""
+      cef_commit:
+        description: CEF commit; empty = the hash in the version (e603d97)
+        default: ""
+      gn_defines:
+        description: GN args added to, and overriding, the defaults in tools/cef/cef-build.sh
+        default: ""
+      pgo:
+        description: Optimize with Chromium's PGO profiles, as official builds do
+        type: boolean
+        default: true
+      resume_run:
+        description: Carry on from a build tree another run left (its run id); empty = fetch
+        default: ""
+      resume_part:
+        description: The number of that tree's job, as in its artifact cef-state-<platform>-<part>
+        default: ""
+
+# The build jobs run Chromium's toolchains and hooks for hours, so they only
+# read the repository and delete this run's artifacts; only the publish job
+# writes the release.
+permissions:
+  contents: read
+  actions: write # deleting the intermediate artifacts
+
+# One run per set of platforms: a Windows retry must not wait for a macOS build.
+concurrency:
+  group: cef-codecs-${{ inputs.platforms }}
+  cancel-in-progress: false
+
+jobs:
+  linux64:
+    if: contains(inputs.platforms, 'linux64')
+    uses: ./.github/workflows/cef-platform.yml
+    with:
+      platform: linux64
+      runner: ubuntu-24.04
+      cef_version: ${{ inputs.cef_version || '158.0.6+g23f1736+chromium-158.0.8127.89' }}
+      cef_branch: ${{ inputs.cef_branch }}
+      cef_commit: ${{ inputs.cef_commit }}
+      gn_defines: ${{ inputs.gn_defines }}
+      pgo: ${{ inputs.pgo }}
+      resume_run: ${{ inputs.resume_run }}
+      resume_part: ${{ inputs.resume_part }}
+
+  macosarm64:
+    if: contains(inputs.platforms, 'macosarm64')
+    uses: ./.github/workflows/cef-platform.yml
+    with:
+      platform: macosarm64
+      runner: macos-26
+      cef_version: ${{ inputs.cef_version || '158.0.6+g23f1736+chromium-158.0.8127.89' }}
+      cef_branch: ${{ inputs.cef_branch }}
+      cef_commit: ${{ inputs.cef_commit }}
+      gn_defines: ${{ inputs.gn_defines }}
+      pgo: ${{ inputs.pgo }}
+      resume_run: ${{ inputs.resume_run }}
+      resume_part: ${{ inputs.resume_part }}
+
+  # Cross-compiled on Apple silicon, as CEF's own macOS x64 builds are.
+  macosx64:
+    if: contains(inputs.platforms, 'macosx64')
+    uses: ./.github/workflows/cef-platform.yml
+    with:
+      platform: macosx64
+      runner: macos-26
+      cef_version: ${{ inputs.cef_version || '158.0.6+g23f1736+chromium-158.0.8127.89' }}
+      cef_branch: ${{ inputs.cef_branch }}
+      cef_commit: ${{ inputs.cef_commit }}
+      gn_defines: ${{ inputs.gn_defines }}
+      pgo: ${{ inputs.pgo }}
+      resume_run: ${{ inputs.resume_run }}
+      resume_part: ${{ inputs.resume_part }}
+
+  windows64:
+    if: contains(inputs.platforms, 'windows64')
+    uses: ./.github/workflows/cef-platform.yml
+    with:
+      platform: windows64
+      runner: windows-2025
+      cef_version: ${{ inputs.cef_version || '158.0.6+g23f1736+chromium-158.0.8127.89' }}
+      cef_branch: ${{ inputs.cef_branch }}
+      cef_commit: ${{ inputs.cef_commit }}
+      gn_defines: ${{ inputs.gn_defines }}
+      pgo: ${{ inputs.pgo }}
+      resume_run: ${{ inputs.resume_run }}
+      resume_part: ${{ inputs.resume_part }}
