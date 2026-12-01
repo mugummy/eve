@@ -1616,6 +1616,22 @@ impl Browser {
                 }
             }
         }
+        // GPU 화면을 계속 가져오지 못한 페이지는 CPU 화면으로 다시 연다 (한 번만: 다시 연 페이지는 CPU로 만들어진다)
+        let stats: Vec<(PageId, eve_engine::cef_backend::FrameStats)> =
+            shown.iter().map(|p| (*p, self.pages.engine.frame_stats(*p))).collect();
+        for p in compose::pages_to_reopen(&stats) {
+            if let Some(tab) = self.pages.tab_of(p) {
+                let url = self.page_url(p).unwrap_or_else(|| "about:blank".into());
+                eprintln!("GPU 화면을 받지 못해 CPU 화면으로 다시 엽니다: {url}");
+                let page = self.open_page(tab, &url);
+                if tab == PEEK_TAB {
+                    self.peek = Some(page);
+                } else if let Some(t) = self.tab_mut(tab) {
+                    t.page = Some(page);
+                }
+                redraw = true;
+            }
+        }
         // 불러오는 중이거나 소리가 나는 페이지는 계속 주사율대로 (스스로 움직이는 화면을 놓치지 않게)
         if shown
             .iter()

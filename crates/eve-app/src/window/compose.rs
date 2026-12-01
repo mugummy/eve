@@ -6,7 +6,14 @@
 
 use std::collections::HashMap;
 
+use eve_engine::cef_backend::{FrameStats, MAX_IMPORT_FAILURES};
 use eve_engine::{Frame, PageId, clamp_size};
+
+/// GPU 공유 텍스처를 계속 가져오지 못한 페이지: 엔진이 새 페이지부터 CPU 화면으로 바꿨으므로(계획 1 Task 5),
+/// 이미 열린 페이지는 다시 열어야 화면이 나온다 (그대로 두면 빈 화면)
+pub fn pages_to_reopen(stats: &[(PageId, FrameStats)]) -> Vec<PageId> {
+    stats.iter().filter(|(_, s)| s.import_failures >= MAX_IMPORT_FAILURES).map(|(p, _)| *p).collect()
+}
 
 /// 페이지에 줄 크기: 콘텐츠 영역의 CSS 픽셀 (egui 논리 좌표). 엔진은 여기에 배율을 곱해 그린다
 pub fn page_size(rect: egui::Rect, _scale: f32) -> (u32, u32) {
@@ -132,6 +139,15 @@ mod tests {
     fn cpu(w: u32, h: u32) -> Frame {
         let rgba = (0..w * h).flat_map(|i| [i as u8, 2, 3, 255]).collect();
         Frame::Cpu { rgba, width: w, height: h }
+    }
+
+    #[test]
+    fn pages_whose_gpu_import_keeps_failing_are_reopened() {
+        let ok = FrameStats { gpu_frames: 10, ..Default::default() };
+        let failing = FrameStats { import_failures: 3, ..Default::default() };
+        let once = FrameStats { import_failures: 1, ..Default::default() };
+        let got = pages_to_reopen(&[(PageId(1), ok), (PageId(2), failing), (PageId(3), once)]);
+        assert_eq!(got, [PageId(2)]);
     }
 
     #[test]

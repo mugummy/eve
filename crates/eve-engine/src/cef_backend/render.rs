@@ -22,7 +22,7 @@ pub struct FrameStats {
 }
 
 /// GPU 가져오기가 이만큼 연달아 실패하면 새 페이지부터 CPU 화면으로 바꾼다
-pub(crate) const MAX_IMPORT_FAILURES: u64 = 3;
+pub const MAX_IMPORT_FAILURES: u64 = 3;
 
 /// BGRA(CEF) → RGBA
 pub(crate) fn bgra_to_rgba(bgra: &[u8]) -> Vec<u8> {

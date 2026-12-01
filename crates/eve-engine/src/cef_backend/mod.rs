@@ -11,7 +11,7 @@ mod eval;
 mod input;
 mod render;
 
-pub use render::{FrameStats, read_rgba};
+pub use render::{FrameStats, MAX_IMPORT_FAILURES, read_rgba};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
