@@ -1,0 +1,191 @@
+//! 엔진의 메시지 루프를 돌릴 때를 정하는 시계.
+//!
+//! CEF는 `external_message_pump`에서 "N ms 뒤에 일을 시켜 달라"고 알린다 (`Waker`). 앱은 그때 정확히 `pump()`를
+//! 불러야 한다. 일정한 간격으로 잠깐씩 자며 돌리면 화면 갱신(BeginFrame)이 그 간격만큼 흔들려 영상 프레임이 떨어진다.
+//! 알림이 오지 않아도 `max_idle`마다 한 번은 돌린다 (CEF 권장: 놓친 알림 대비).
+
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+/// 엔진이 바라는 것: 지금 돌려 달라 / 이때 돌려 달라 (둘은 따로 기억한다)
+#[derive(Default)]
+struct Due {
+    now: bool,
+    timer: Option<Instant>,
+}
+
+#[derive(Clone)]
+pub struct PumpClock {
+    inner: Arc<(Mutex<Due>, Condvar)>,
+    max_idle: Duration,
+}
+
+impl PumpClock {
+    pub fn new(max_idle: Duration) -> PumpClock {
+        PumpClock { inner: Arc::new((Mutex::new(Due::default()), Condvar::new())), max_idle }
+    }
+
+    /// 엔진이 부르는 쪽 (CEF `on_schedule_message_pump_work`와 같은 규칙):
+    /// 0이면 지금 한 번, 0보다 크면 그 시각으로 예약 (이전 예약은 바뀐다). "지금"은 예약을 지우지 않는다
+    pub fn request(&self, delay: Duration) {
+        let (m, cv) = &*self.inner;
+        let mut due = m.lock().unwrap();
+        if delay.is_zero() {
+            due.now = true;
+        } else {
+            due.timer = Some(Instant::now() + delay);
+        }
+        cv.notify_all();
+    }
+
+    /// 앱이 부르는 쪽: 돌릴 때까지 (요청·예약 시각, 아니면 `max_idle`, 아니면 `until`) 기다린다.
+    /// 엔진의 요청 때문에 깼으면 true
+    pub fn wait(&self, until: Instant) -> bool {
+        let (m, cv) = &*self.inner;
+        let idle_end = (Instant::now() + self.max_idle).min(until);
+        let mut due = m.lock().unwrap();
+        loop {
+            let now = Instant::now();
+            if due.now {
+                due.now = false;
+                return true;
+            }
+            if let Some(t) = due.timer
+                && t <= now
+            {
+                due.timer = None;
+                return true;
+            }
+            let end = due.timer.map_or(idle_end, |t| t.min(idle_end));
+            if now >= end {
+                return false;
+            }
+            due = cv.wait_timeout(due, end - now).unwrap().0;
+        }
+    }
+}
+
+/// 이것이 살아 있는 동안 OS 타이머를 1ms 단위로 (Windows). 기본은 15.6ms라, 16ms 간격(60fps)으로 깨야 하는
+/// 펌프의 대기가 한 틱씩 밀려 영상 프레임이 떨어진다. 크롬도 영상 재생 중에는 같은 일을 한다. 다른 OS는 할 일 없음
+pub struct HighResTimer(());
+
+impl HighResTimer {
+    pub fn new() -> HighResTimer {
+        // SAFETY: 1ms 요청, Drop에서 같은 값으로 짝을 맞춰 되돌린다
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Media::timeBeginPeriod(1);
+        }
+        HighResTimer(())
+    }
+}
+
+impl Drop for HighResTimer {
+    fn drop(&mut self) {
+        // SAFETY: new()의 timeBeginPeriod(1)과 짝
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::Media::timeEndPeriod(1);
+        }
+    }
+}
+
+impl Default for HighResTimer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn far() -> Instant {
+        Instant::now() + Duration::from_secs(10)
+    }
+
+    #[test]
+    fn immediate_request_wakes_at_once() {
+        let c = PumpClock::new(Duration::from_secs(1));
+        c.request(Duration::ZERO);
+        let t = Instant::now();
+        assert!(c.wait(far()));
+        assert!(t.elapsed() < Duration::from_millis(20));
+    }
+
+    #[test]
+    fn delayed_request_wakes_on_time_not_early() {
+        let c = PumpClock::new(Duration::from_secs(1));
+        c.request(Duration::from_millis(40));
+        let t = Instant::now();
+        assert!(c.wait(far()));
+        let e = t.elapsed();
+        assert!(e >= Duration::from_millis(39) && e < Duration::from_millis(80), "{e:?}");
+    }
+
+    #[test]
+    fn request_from_another_thread_wakes_the_waiter() {
+        let c = PumpClock::new(Duration::from_secs(5));
+        let c2 = c.clone();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            c2.request(Duration::ZERO);
+        });
+        let t = Instant::now();
+        assert!(c.wait(far()));
+        assert!(t.elapsed() < Duration::from_millis(500));
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn immediate_request_keeps_the_pending_timer() {
+        // CEF는 다음 화면(BeginFrame)을 16ms 뒤로 예약해 두고, 그 사이에 "지금"도 부른다. 예약을 잃으면 화면이 늦는다
+        let c = PumpClock::new(Duration::from_secs(1));
+        c.request(Duration::from_millis(40));
+        c.request(Duration::ZERO);
+        assert!(c.wait(far()));
+        let t = Instant::now();
+        assert!(c.wait(far()), "예약한 시각에 깨야 한다");
+        assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn later_timer_replaces_the_earlier_one() {
+        // CEF 규칙 (cefclient의 외부 펌프와 같게): 새 예약은 이전 예약을 바꾼다
+        let c = PumpClock::new(Duration::from_millis(300));
+        c.request(Duration::from_millis(10));
+        c.request(Duration::from_millis(60));
+        let t = Instant::now();
+        assert!(c.wait(far()));
+        assert!(t.elapsed() >= Duration::from_millis(55), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn without_request_wakes_after_max_idle() {
+        let c = PumpClock::new(Duration::from_millis(30));
+        let t = Instant::now();
+        assert!(!c.wait(far()));
+        let e = t.elapsed();
+        assert!(e >= Duration::from_millis(29) && e < Duration::from_millis(200), "{e:?}");
+    }
+
+    #[test]
+    fn short_waits_stay_short_with_high_res_timer() {
+        // Windows 기본 타이머(15.6ms)면 20번 × 2ms 대기가 300ms를 넘는다
+        let _t = HighResTimer::new();
+        let c = PumpClock::new(Duration::from_millis(2));
+        let t = Instant::now();
+        for _ in 0..20 {
+            c.wait(far());
+        }
+        assert!(t.elapsed() < Duration::from_millis(120), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn until_limits_the_wait() {
+        let c = PumpClock::new(Duration::from_secs(5));
+        let t = Instant::now();
+        assert!(!c.wait(Instant::now() + Duration::from_millis(20)));
+        assert!(t.elapsed() < Duration::from_millis(200));
+    }
+}

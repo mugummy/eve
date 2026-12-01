@@ -11,6 +11,7 @@ pub mod api;
 pub mod cef_backend;
 pub mod fake;
 pub mod procs;
+pub mod pump;
 #[cfg(feature = "servo")]
 pub mod servo_backend;
 
