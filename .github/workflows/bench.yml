@@ -1,0 +1,89 @@
+name: Bench
+# Eve(크롬 엔진)와 크롬 158(Chrome for Testing)을 같은 조건으로 재서 표로 남긴다 (계획 1 Task 8, tools/bench/compare.py).
+# 수동 실행과 매주 월요일. 결과 표는 작업 요약과 아티팩트 bench-<os>로.
+# macOS는 CEF가 앱 번들(도우미 앱 포함)이어야 돌아서, 번들을 만드는 계획 2 이후에 추가한다.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CFT_VERSION: "158.0.8127.88"
+
+jobs:
+  bench:
+    name: 측정 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            cef: linux64
+            cft: linux64
+            chrome: chrome-linux64/chrome
+          - os: windows-latest
+            cef: windows64
+            cft: win64
+            chrome: chrome-win64/chrome.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: bench
+      - name: CEF 받기 (코덱 빌드가 있으면 그것, 없으면 공식)
+        run: |
+          url="https://github.com/${{ github.repository }}/releases/download/cef-158.0.6-codecs/cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_${{ matrix.cef }}_minimal.tar.bz2"
+          if curl -fsIL -o /dev/null "$url"; then off=0; else off=1; fi
+          EVE_CEF_OFFICIAL=$off bash tools/cef/fetch.sh ${{ matrix.cef }} "$RUNNER_TEMP/cef" | tee cef.txt
+          p="$(tail -1 cef.txt | cut -d= -f2-)"
+          echo "CEF_PATH=$p" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$p" >> "$GITHUB_ENV"
+          # Windows: libcef.dll을 찾도록
+          echo "$p" >> "$GITHUB_PATH"
+      - name: 크롬 158 받기
+        run: |
+          curl -fsSL -o cft.zip "https://storage.googleapis.com/chrome-for-testing-public/$CFT_VERSION/${{ matrix.cft }}/chrome-${{ matrix.cft }}.zip"
+          unzip -q cft.zip -d "$RUNNER_TEMP/cft"
+      - name: ffmpeg
+        run: |
+          if ! command -v ffmpeg > /dev/null; then
+            if [ "$RUNNER_OS" = Windows ]; then choco install ffmpeg -y --no-progress > /dev/null; else sudo apt-get install -y ffmpeg > /dev/null; fi
+          fi
+          ffmpeg -version | head -1
+      - name: 측정 도구 빌드
+        run: cargo build --release -p eve-engine --no-default-features --features cef --example probe
+      - name: 측정
+        env:
+          # Ubuntu 24.04 러너는 크로미움 샌드박스(사용자 네임스페이스)를 막아 Eve·크롬 모두 샌드박스 없이 잰다
+          EVE_NO_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: |
+          probe=target/release/examples/probe
+          if [ "$RUNNER_OS" = Windows ]; then probe="$probe.exe"; fi
+          out="bench-${{ matrix.cef }}.md"
+          rc=0
+          py=python3; command -v python3 > /dev/null || py=python
+          $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" || rc=$?
+          cat "$out" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: 결과 올리기
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bench-${{ matrix.cef }}
+          path: bench-*.md
+          if-no-files-found: ignore
