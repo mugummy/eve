@@ -56,7 +56,7 @@ jobs:
           EVE_CEF_OFFICIAL=$off bash tools/cef/fetch.sh ${{ matrix.cef }} "$RUNNER_TEMP/cef" | tee cef.txt
           p="$(tail -1 cef.txt | cut -d= -f2-)"
           echo "CEF_PATH=$p" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$p" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Linux ]; then echo "LD_LIBRARY_PATH=$p" >> "$GITHUB_ENV"; fi
           # Windows: libcef.dll을 찾도록
           echo "$p" >> "$GITHUB_PATH"
       - name: 크롬 158 받기
@@ -88,7 +88,8 @@ jobs:
         run: |
           probe=target/release/examples/probe
           if [ "$RUNNER_OS" = Windows ]; then probe="$probe.exe"; fi
-          if [ "$RUNNER_OS" = macOS ]; then probe="$RUNNER_TEMP/probe.app/Contents/MacOS/probe"; fi
+          # macOS: 앱 번들 안의 엔진을 쓴다 (설치본 연기 시험과 같은 환경: CEF_PATH 없이)
+          if [ "$RUNNER_OS" = macOS ]; then probe="$RUNNER_TEMP/probe.app/Contents/MacOS/probe"; unset CEF_PATH; fi
           out="bench-${{ matrix.cef }}.md"
           rc=0
           py=python3; command -v python3 > /dev/null || py=python

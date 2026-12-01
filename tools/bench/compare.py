@@ -181,7 +181,7 @@ def probe_memory(probe, urls, settle_ms, size=VIEW, until_title=None):
     out = subprocess.run(eve_memory_args(probe, urls, settle_ms, size, until_title), capture_output=True, text=True, timeout=900)
     line = [l for l in out.stdout.splitlines() if l.startswith("{")]
     if not line:
-        raise RuntimeError(f"probe memory 실패: {out.stderr[-2000:]}")
+        raise RuntimeError(f"probe memory 실패: {out.stderr[-8000:]}")
     return json.loads(line[-1])
 
 
