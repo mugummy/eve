@@ -19,7 +19,7 @@
 - 코덱 빌드의 GN 인자: `is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0`
 - 화면 받기는 GPU 공유 텍스처가 기본. CPU 복사(소프트웨어 OSR)는 GPU가 없을 때만 (설계 8·9: 4K60 렉 방지)
 - 비용이 드는 서비스·러너는 쓰지 않는다 (사용자: "난 돈 안 쓸거고")
-- 크롬 내장 기능 끄기 (설계 2-4): 명령줄 스위치 `--disable-features=OptimizationHints,Translate,MediaRouter,SpareRendererForSitePerProcess` `--disable-background-networking` `--disable-component-update`는 **넣지 않는다**(Widevine이 컴포넌트로 온다). `--no-prefetch`류는 `prerender`/`prefetch` 기능 끄기로
+- 크롬 내장 기능 끄기 (설계 2-4): `CefConfig::extra_switches` 기본값 `--disable-features=OptimizationHints,Translate,MediaRouter,SpareRendererForSitePerProcess,Prerender2,SpeculationRulesPrefetchFuture` 와 `--disable-background-networking`. 단 `--disable-component-update`는 넣지 않는다 (Widevine이 컴포넌트로 온다)
 - 측정 결과에서 "크롬보다 나쁨"이면 계획 2로 넘어가지 않는다 (설계 9)
 
 ## Review Focus
@@ -195,7 +195,7 @@
 - Test: `procs.rs` 단위 시험 + `cef_smoke.rs`
 
 **Interfaces:**
-- Produces: `pub struct ProcInfo { pub pid: u32, pub kind: ProcKind, pub private_bytes: u64 }`, `pub enum ProcKind { Browser, Renderer, Gpu, Utility, Other }`, `pub fn process_tree(root: u32) -> Vec<ProcInfo>` (명령줄 `--type=renderer|gpu-process|utility`로 종류 판별, 메모리는 Linux `/proc/<pid>/smaps_rollup`의 `Private_Clean+Private_Dirty`, Windows·macOS는 `sysinfo`의 메모리), `pub fn total_private(procs: &[ProcInfo]) -> u64`
+- Produces: `pub struct ProcInfo { pub pid: u32, pub kind: ProcKind, pub private_bytes: u64 }`, `pub enum ProcKind { Browser, Renderer, Gpu, Utility, Other }`, `pub fn process_tree(root: u32) -> Vec<ProcInfo>` (명령줄 `--type=renderer|gpu-process|utility`로 종류 판별, 메모리는 Linux `/proc/<pid>/smaps_rollup`의 `Private_Clean+Private_Dirty`, Windows·macOS는 `sysinfo`의 메모리), `pub fn total_private(procs: &[ProcInfo]) -> u64`, `pub fn kind_of(cmdline: &[&str]) -> ProcKind`
 
 - [ ] **Step 1: 실패하는 시험 쓰기**
 
