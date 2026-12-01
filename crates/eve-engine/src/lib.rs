@@ -7,6 +7,8 @@ use std::fmt;
 use std::time::Duration;
 
 pub mod api;
+#[cfg(feature = "cef")]
+pub mod cef_backend;
 pub mod fake;
 #[cfg(feature = "servo")]
 pub mod servo_backend;

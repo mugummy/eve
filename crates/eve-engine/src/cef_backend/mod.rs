@@ -1,0 +1,308 @@
+//! 크롬 엔진(CEF) 백엔드 (`docs/superpowers/plans/2026-12-01-cef-engine-foundation.md` Task 4).
+//!
+//! - CEF는 같은 실행 파일을 렌더러·GPU 프로세스로 다시 실행한다. 그래서 모든 실행 파일의 `main` 첫 줄에서
+//!   [`subprocess_dispatch`]를 불러야 한다
+//! - 화면 없는(windowless) 모드로만 쓴다. 화면은 그림으로 받아 Eve UI 안에 그린다
+//! - CEF의 메시지 루프는 앱이 돌린다 (`external_message_pump`): CEF가 일을 원하면 `waker`를 부르고, 앱은 `pump()`를 부른다
+//! - CEF 콜백은 리소스 요청 판단(네트워크 스레드)을 빼면 모두 `pump()`를 부르는 스레드에서 불린다
+
+mod client;
+mod eval;
+mod input;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use cef::{args::Args, *};
+
+use crate::EngineError;
+use crate::api::*;
+
+pub(crate) use client::Shared;
+
+/// 엔진이 깨워 달라고 할 때 부르는 함수 (지연 시간 뒤에 `pump()`를 불러 달라는 뜻)
+pub type Waker = Box<dyn Fn(Duration) + Send + Sync>;
+
+/// CEF 설정
+#[derive(Clone, Debug)]
+pub struct CefConfig {
+    /// 쿠키·캐시 폴더
+    pub cache_dir: PathBuf,
+    /// 화면 갱신 최대 횟수 (초당)
+    pub frame_rate: u32,
+    /// GPU 공유 텍스처로 화면 받기 (없으면 CPU 그림)
+    pub gpu: bool,
+    /// 크로미움 샌드박스. 루트로 도는 컨테이너·CI에서는 끈다
+    pub sandbox: bool,
+    /// CEF 파일(리소스·로케일) 폴더. `None`이면 실행 파일 옆
+    pub cef_dir: Option<PathBuf>,
+    /// 추가 명령줄 스위치 (`--` 없이 "이름" 또는 "이름=값")
+    pub extra_switches: Vec<String>,
+}
+
+/// 메모리를 아끼려고 끄는 크롬 내장 기능 (설계 2-4). Widevine이 컴포넌트로 오므로 component-update는 끄지 않는다
+pub const DEFAULT_SWITCHES: &[&str] = &[
+    "disable-features=OptimizationHints,Translate,MediaRouter,SpareRendererForSitePerProcess,Prerender2,SpeculationRulesPrefetchFuture",
+    "disable-background-networking",
+];
+
+impl CefConfig {
+    pub fn new(cache_dir: PathBuf) -> CefConfig {
+        CefConfig {
+            cache_dir,
+            frame_rate: 60,
+            gpu: true,
+            sandbox: true,
+            cef_dir: None,
+            extra_switches: DEFAULT_SWITCHES.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    /// 시험용: 샌드박스·GPU 끔, CEF 파일은 `CEF_PATH`, 화면 없는 환경에서도 돌게
+    pub fn for_tests(cache_dir: PathBuf) -> CefConfig {
+        let mut c = CefConfig::new(cache_dir);
+        c.gpu = false;
+        c.sandbox = false;
+        c.frame_rate = 30;
+        c.cef_dir = std::env::var_os("CEF_PATH").map(PathBuf::from);
+        c.extra_switches.extend(["ozone-platform=headless", "disable-gpu", "use-mock-keychain"].map(String::from));
+        c
+    }
+}
+
+/// CEF 하위 프로세스면 그 일을 하고 종료 코드를 돌려준다. 브라우저(앱) 프로세스면 `None`
+pub fn subprocess_dispatch() -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    {
+        // macOS는 CEF 프레임워크를 직접 불러야 한다 (앱 번들 안의 위치)
+        let loader = library_loader::LibraryLoader::new(&std::env::current_exe().ok()?, false);
+        if !loader.load() {
+            return Some(1);
+        }
+        std::mem::forget(loader);
+    }
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let args = Args::new();
+    let cmd = args.as_cmd_line()?;
+    let is_browser = cmd.has_switch(Some(&CefString::from("type"))) != 1;
+    if is_browser {
+        return None;
+    }
+    let mut app = client::app(Arc::new(Mutex::new(None)), vec![]);
+    let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
+    Some(code.max(0))
+}
+
+struct Page {
+    browser: cef::Browser,
+    _devtools: Option<Registration>,
+}
+
+/// 크롬 엔진
+pub struct CefEngine {
+    shared: Arc<Mutex<Shared>>,
+    filter: Arc<RwLock<Option<RequestFilter>>>,
+    pages: HashMap<PageId, Page>,
+    next_page: u64,
+    next_ticket: u64,
+    cfg: CefConfig,
+}
+
+impl CefEngine {
+    /// CEF를 시작한다. 한 프로세스에서 한 번만 (CEF 제약)
+    pub fn start(cfg: CefConfig, waker: Waker) -> Result<CefEngine, EngineError> {
+        let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+        std::fs::create_dir_all(&cfg.cache_dir).map_err(|e| EngineError::RenderingContext(e.to_string()))?;
+        let waker = Arc::new(Mutex::new(Some(waker)));
+        let mut app = client::app(waker, cfg.extra_switches.clone());
+        let mut settings = Settings {
+            windowless_rendering_enabled: 1,
+            external_message_pump: 1,
+            multi_threaded_message_loop: 0,
+            no_sandbox: (!cfg.sandbox) as _,
+            background_color: 0,
+            cache_path: CefString::from(cfg.cache_dir.to_string_lossy().as_ref()),
+            root_cache_path: CefString::from(cfg.cache_dir.to_string_lossy().as_ref()),
+            log_severity: LogSeverity::WARNING,
+            ..Default::default()
+        };
+        if let Some(dir) = &cfg.cef_dir {
+            settings.resources_dir_path = CefString::from(dir.to_string_lossy().as_ref());
+            settings.locales_dir_path = CefString::from(dir.join("locales").to_string_lossy().as_ref());
+        }
+        let args = Args::new();
+        if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+            return Err(EngineError::RenderingContext("CEF를 시작하지 못했습니다".into()));
+        }
+        Ok(CefEngine {
+            shared: Arc::new(Mutex::new(Shared::default())),
+            filter: Arc::new(RwLock::new(None)),
+            pages: HashMap::new(),
+            next_page: 0,
+            next_ticket: 0,
+            cfg,
+        })
+    }
+
+    /// 모든 페이지를 닫고 CEF를 끈다
+    pub fn shutdown(mut self) {
+        let ids: Vec<PageId> = self.pages.keys().copied().collect();
+        for id in ids {
+            self.close_page(id);
+        }
+        let start = std::time::Instant::now();
+        while !self.shared.lock().unwrap().live.is_empty() && start.elapsed() < Duration::from_secs(10) {
+            do_message_loop_work();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cef::shutdown();
+    }
+
+    fn host(&self, id: PageId) -> Option<BrowserHost> {
+        self.pages.get(&id).and_then(|p| p.browser.host())
+    }
+}
+
+impl Engine for CefEngine {
+    fn create_page(&mut self, url: &str, size: (u32, u32), scale: f32) -> PageId {
+        self.next_page += 1;
+        let id = PageId(self.next_page);
+        {
+            let mut s = self.shared.lock().unwrap();
+            s.sizes.insert(id, (clamp_size(size.0, size.1), scale));
+            s.live.insert(id);
+        }
+        let window_info = WindowInfo {
+            windowless_rendering_enabled: 1,
+            shared_texture_enabled: self.cfg.gpu as _,
+            ..Default::default()
+        };
+        let browser_settings = BrowserSettings {
+            windowless_frame_rate: self.cfg.frame_rate as _,
+            background_color: 0xFFFF_FFFF,
+            ..Default::default()
+        };
+        let mut client = client::client(id, self.shared.clone(), self.filter.clone());
+        let browser = browser_host_create_browser_sync(
+            Some(&window_info),
+            Some(&mut client),
+            Some(&CefString::from(url)),
+            Some(&browser_settings),
+            None,
+            None,
+        );
+        if let Some(browser) = browser {
+            let mut observer = eval::observer(id, self.shared.clone());
+            let reg = browser.host().and_then(|h| h.add_dev_tools_message_observer(Some(&mut observer)));
+            self.pages.insert(id, Page { browser, _devtools: reg });
+        } else {
+            let mut s = self.shared.lock().unwrap();
+            s.live.remove(&id);
+            s.events.push((id, PageEvent::Crashed));
+        }
+        id
+    }
+
+    fn close_page(&mut self, id: PageId) {
+        if let Some(p) = self.pages.remove(&id)
+            && let Some(h) = p.browser.host()
+        {
+            h.close_browser(1);
+        }
+    }
+
+    fn load(&mut self, id: PageId, url: &str) {
+        if let Some(f) = self.pages.get(&id).and_then(|p| p.browser.main_frame()) {
+            f.load_url(Some(&CefString::from(url)));
+        }
+    }
+
+    fn back(&mut self, id: PageId) {
+        if let Some(p) = self.pages.get(&id) {
+            p.browser.go_back();
+        }
+    }
+
+    fn forward(&mut self, id: PageId) {
+        if let Some(p) = self.pages.get(&id) {
+            p.browser.go_forward();
+        }
+    }
+
+    fn reload(&mut self, id: PageId) {
+        if let Some(p) = self.pages.get(&id) {
+            p.browser.reload();
+        }
+    }
+
+    fn stop(&mut self, id: PageId) {
+        if let Some(p) = self.pages.get(&id) {
+            p.browser.stop_load();
+        }
+    }
+
+    fn resize(&mut self, id: PageId, size: (u32, u32), scale: f32) {
+        self.shared.lock().unwrap().sizes.insert(id, (clamp_size(size.0, size.1), scale));
+        if let Some(h) = self.host(id) {
+            h.notify_screen_info_changed();
+            h.was_resized();
+        }
+    }
+
+    fn set_visible(&mut self, id: PageId, visible: bool) {
+        if let Some(h) = self.host(id) {
+            h.was_hidden((!visible) as _);
+        }
+    }
+
+    fn set_muted(&mut self, id: PageId, muted: bool) {
+        if let Some(h) = self.host(id) {
+            h.set_audio_muted(muted as _);
+        }
+    }
+
+    fn send_input(&mut self, id: PageId, ev: InputEvent) {
+        if let Some(h) = self.host(id) {
+            input::send(&h, ev);
+        }
+    }
+
+    fn eval(&mut self, id: PageId, js: &str) -> EvalTicket {
+        self.next_ticket += 1;
+        let t = EvalTicket(self.next_ticket);
+        match self.host(id) {
+            Some(h) => {
+                self.shared.lock().unwrap().pending.insert(t.0 as i32, t);
+                if h.send_dev_tools_message(Some(eval::request(t, js).as_bytes())) != 1 {
+                    let mut s = self.shared.lock().unwrap();
+                    s.pending.remove(&(t.0 as i32));
+                    s.evals.push((t, Err("스크립트를 보내지 못했습니다".into())));
+                }
+            }
+            None => self.shared.lock().unwrap().evals.push((t, Err("없는 페이지입니다".into()))),
+        }
+        t
+    }
+
+    fn set_request_filter(&mut self, f: RequestFilter) {
+        *self.filter.write().unwrap() = Some(f);
+    }
+
+    fn pump(&mut self) {
+        do_message_loop_work();
+    }
+
+    fn drain_events(&mut self) -> Vec<(PageId, PageEvent)> {
+        std::mem::take(&mut self.shared.lock().unwrap().events)
+    }
+
+    fn drain_evals(&mut self) -> Vec<(EvalTicket, Result<serde_json::Value, String>)> {
+        std::mem::take(&mut self.shared.lock().unwrap().evals)
+    }
+
+    fn take_frame(&mut self, id: PageId) -> Option<crate::api::Frame> {
+        self.shared.lock().unwrap().frames.remove(&id)
+    }
+}

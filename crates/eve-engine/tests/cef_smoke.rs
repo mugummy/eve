@@ -1,0 +1,217 @@
+//! 크롬 엔진(CEF) 연기 시험. CEF는 같은 실행 파일을 하위 프로세스로 다시 실행하므로 시험 틀(harness)을 쓰지 않고
+//! 직접 `main`에서 하위 프로세스를 먼저 가른 뒤, 한 프로세스에서 엔진 하나로 시험을 차례로 돌린다.
+//!
+//! 실행: `CEF_PATH=… LD_LIBRARY_PATH=$CEF_PATH cargo test -p eve-engine --features cef --test cef_smoke`
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eve_engine::cef_backend::{CefConfig, CefEngine, subprocess_dispatch};
+use eve_engine::*;
+
+const WAIT: Duration = Duration::from_secs(20);
+
+struct H {
+    e: CefEngine,
+    events: Vec<(PageId, PageEvent)>,
+    evals: Vec<(EvalTicket, Result<serde_json::Value, String>)>,
+    server: String,
+    dispatch: Option<i32>,
+}
+
+impl H {
+    fn pump_until(&mut self, what: &str, mut done: impl FnMut(&mut H) -> bool) {
+        let start = Instant::now();
+        loop {
+            self.e.pump();
+            self.events.extend(self.e.drain_events());
+            self.evals.extend(self.e.drain_evals());
+            if done(self) {
+                return;
+            }
+            assert!(start.elapsed() < WAIT, "{what}: {}초 안에 일어나지 않음", WAIT.as_secs());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn eval_wait(&mut self, p: PageId, js: &str) -> Result<serde_json::Value, String> {
+        let t = self.e.eval(p, js);
+        let mut out = None;
+        self.pump_until(&format!("eval {js}"), |h| {
+            if let Some(i) = h.evals.iter().position(|(k, _)| *k == t) {
+                out = Some(h.evals.remove(i).1);
+                true
+            } else {
+                false
+            }
+        });
+        out.unwrap()
+    }
+
+    fn open_loaded(&mut self, url: &str) -> PageId {
+        let p = self.e.create_page(url, (800, 600), 1.0);
+        self.pump_until(&format!("load {url}"), |h| {
+            h.events.iter().any(|(id, ev)| *id == p && matches!(ev, PageEvent::LoadState { loading: false, .. }))
+        });
+        p
+    }
+}
+
+fn pages_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/pages")
+}
+
+/// 시험용 HTTP 서버: /img.html, /ok.png, /blocked.png
+fn start_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        // 1x1 PNG
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0,
+            1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8,
+            0xCF, 0xC0, 0xF0, 0x1F, 0, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0, 0, 0, 0, 0x49, 0x45, 0x4E,
+            0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        for mut s in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let (ctype, body): (&str, Vec<u8>) = if path.ends_with(".png") {
+                ("image/png", png.to_vec())
+            } else {
+                (
+                    "text/html; charset=utf-8",
+                    b"<!doctype html><title>img</title><img id=a src=ok.png><img id=b src=blocked.png>".to_vec(),
+                )
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = s.write_all(head.as_bytes());
+            let _ = s.write_all(&body);
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn subprocess_dispatch_returns_none_for_browser_process(h: &mut H) {
+    assert_eq!(h.dispatch, None);
+}
+
+fn loads_local_page_and_reports_title(h: &mut H) {
+    let url = format!("file://{}", pages_dir().join("hello.html").canonicalize().unwrap().display());
+    let p = h.open_loaded(&url);
+    h.pump_until("title", |h| {
+        h.events.iter().any(|(id, ev)| *id == p && *ev == PageEvent::TitleChanged("Eve 렌더링 확인".into()))
+    });
+    h.e.close_page(p);
+}
+
+fn eval_returns_json(h: &mut H) {
+    let p = h.open_loaded("data:text/html;charset=utf-8,<title>Eve 렌더링 확인</title>");
+    assert_eq!(h.eval_wait(p, "1+2"), Ok(serde_json::json!(3)));
+    assert_eq!(h.eval_wait(p, "document.title"), Ok(serde_json::json!("Eve 렌더링 확인")));
+    h.e.close_page(p);
+}
+
+fn eval_error_is_err(h: &mut H) {
+    let p = h.open_loaded("data:text/html,<p>x");
+    let r = h.eval_wait(p, "throw new Error('eve-boom')");
+    assert!(matches!(&r, Err(m) if m.contains("eve-boom")), "{r:?}");
+    h.e.close_page(p);
+}
+
+fn eval_results_match_their_tickets(h: &mut H) {
+    let p = h.open_loaded("data:text/html,<p>x");
+    let t1 = h.e.eval(p, "1");
+    let t2 = h.e.eval(p, "new Promise(r => setTimeout(() => r(2), 300))");
+    let t3 = h.e.eval(p, "3");
+    h.pump_until("three evals", |h| [t1, t2, t3].iter().all(|t| h.evals.iter().any(|(k, _)| k == t)));
+    for (t, want) in [(t1, 1), (t2, 2), (t3, 3)] {
+        let got = &h.evals.iter().find(|(k, _)| *k == t).unwrap().1;
+        assert_eq!(got, &Ok(serde_json::json!(want)));
+    }
+    h.evals.clear();
+    h.e.close_page(p);
+}
+
+fn request_filter_blocks(h: &mut H) {
+    h.e.set_request_filter(Arc::new(|r: &RequestInfo| {
+        if r.url.contains("blocked.png") { RequestVerdict::Block } else { RequestVerdict::Allow }
+    }));
+    let url = format!("{}/img.html", h.server);
+    let p = h.open_loaded(&url);
+    let js = "new Promise(r => { const f = () => (a.complete && b.complete) ? r([a.naturalWidth, b.naturalWidth]) : setTimeout(f, 50); f(); })";
+    assert_eq!(h.eval_wait(p, js), Ok(serde_json::json!([1, 0])));
+    h.e.set_request_filter(Arc::new(|_: &RequestInfo| RequestVerdict::Allow));
+    h.e.close_page(p);
+}
+
+fn console_message_arrives(h: &mut H) {
+    let p = h.open_loaded("data:text/html,<p>x");
+    let _ = h.eval_wait(p, "console.warn('eve-test')");
+    h.pump_until("console", |h| {
+        h.events.iter().any(|(id, ev)| {
+            *id == p && matches!(ev, PageEvent::Console { level: ConsoleLevel::Warn, text } if text == "eve-test")
+        })
+    });
+    h.e.close_page(p);
+}
+
+type Case = (&'static str, fn(&mut H));
+
+fn cases() -> Vec<Case> {
+    vec![
+        ("subprocess_dispatch_returns_none_for_browser_process", subprocess_dispatch_returns_none_for_browser_process),
+        ("loads_local_page_and_reports_title", loads_local_page_and_reports_title),
+        ("eval_returns_json", eval_returns_json),
+        ("eval_error_is_err", eval_error_is_err),
+        ("eval_results_match_their_tickets", eval_results_match_their_tickets),
+        ("request_filter_blocks", request_filter_blocks),
+        ("console_message_arrives", console_message_arrives),
+    ]
+}
+
+fn main() {
+    let dispatch = subprocess_dispatch();
+    if let Some(code) = dispatch {
+        std::process::exit(code);
+    }
+    let filter = std::env::args().nth(1).filter(|a| !a.starts_with('-'));
+    let cache = std::env::temp_dir().join(format!("eve-cef-smoke-{}", std::process::id()));
+    let cfg = CefConfig::for_tests(cache.clone());
+    let e = CefEngine::start(cfg, Box::new(|_| {})).expect("CEF 시작");
+    let mut h = H { e, events: vec![], evals: vec![], server: start_server(), dispatch };
+    let mut failed = vec![];
+    let mut ran = 0;
+    for (name, f) in cases() {
+        if filter.as_deref().is_some_and(|w| !name.contains(w)) {
+            continue;
+        }
+        ran += 1;
+        h.events.clear();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut h)));
+        println!("test {name} ... {}", if r.is_ok() { "ok" } else { "FAILED" });
+        if r.is_err() {
+            failed.push(name);
+        }
+    }
+    let H { e, .. } = h;
+    e.shutdown();
+    let _ = std::fs::remove_dir_all(cache);
+    println!(
+        "\ntest result: {}. {} passed; {} failed",
+        if failed.is_empty() { "ok" } else { "FAILED" },
+        ran - failed.len(),
+        failed.len()
+    );
+    if !failed.is_empty() {
+        std::process::exit(1);
+    }
+}
