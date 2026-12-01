@@ -82,7 +82,7 @@ pub struct Probe {
     pub audio: bool,
     pub form: bool,
     pub scroll: (i32, i32),
-    /// JS 메모리 (바이트, `performance.memory.usedJSHeapSize`). 메모리 창의 탭별 값
+    /// JS 메모리 (바이트, `performance.memory.usedJSHeapSize`, 크롬이 개인정보 보호로 뭉갠 값). 메모리 창의 탭별 값
     pub heap: u64,
 }
 

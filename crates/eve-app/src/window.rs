@@ -431,14 +431,7 @@ impl Browser {
 
         // 크롬 엔진: 깨워 달라고 하면 시계에 적고 이벤트 루프를 깨운다
         let clock = PumpClock::new(PUMP_MAX_IDLE);
-        let engine_dir = dir
-            .as_ref()
-            .map(|d| d.join("engine"))
-            .unwrap_or_else(|| std::env::temp_dir().join(format!("eve-engine-{}", std::process::id())));
-        let mut engine_cfg = CefConfig::new(engine_dir);
-        engine_cfg.cef_dir = std::env::var_os("CEF_PATH").map(PathBuf::from);
-        // 탭별 JS 메모리 (메모리 창): 크롬은 기본으로 값을 뭉개서 준다
-        engine_cfg.extra_switches.push("enable-precise-memory-info".into());
+        let mut engine_cfg = engine_config(dir.as_deref());
         if no_sandbox() {
             engine_cfg.sandbox = false;
         } else if let Some(help) = crate::sandbox::check() {
@@ -2605,6 +2598,17 @@ fn map_cursor(c: CursorKind) -> CursorIcon {
     }
 }
 
+/// 앱의 엔진 설정: 쿠키·캐시는 프로필의 `engine` 폴더 (프로필이 없으면 임시 폴더), CEF 파일은 `CEF_PATH` 또는 실행 파일 옆.
+/// 탭별 JS 메모리는 크롬 기본값(뭉갠 값)을 쓴다: 정밀 값(`enable-precise-memory-info`)은 사이트가 지문 수집에 쓸 수 있다
+fn engine_config(profile: Option<&std::path::Path>) -> CefConfig {
+    let dir = profile
+        .map(|d| d.join("engine"))
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("eve-engine-{}", std::process::id())));
+    let mut cfg = CefConfig::new(dir);
+    cfg.cef_dir = std::env::var_os("CEF_PATH").map(PathBuf::from);
+    cfg
+}
+
 /// 크로미움 샌드박스를 끌지: 루트로 도는 컨테이너·CI, 또는 `EVE_NO_SANDBOX`가 있을 때만
 fn no_sandbox() -> bool {
     if std::env::var_os("EVE_NO_SANDBOX").is_some() {
@@ -2766,5 +2770,18 @@ impl Browser {
         }
         self.egui_ctx.request_repaint_after(Duration::from_millis(50));
         Flow::Continue
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_keeps_chrome_privacy_defaults() {
+        let cfg = engine_config(Some(std::path::Path::new("/p")));
+        assert_eq!(cfg.cache_dir, std::path::Path::new("/p/engine"));
+        assert!(cfg.sandbox && cfg.gpu && cfg.external_begin_frame);
+        assert!(!cfg.extra_switches.iter().any(|s| s.contains("precise-memory")), "{:?}", cfg.extra_switches);
     }
 }
