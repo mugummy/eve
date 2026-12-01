@@ -918,3 +918,12 @@ Eve(MPL-2.0)가 쓰는 Rust 크레이트 목록입니다. `python3 tools/third_p
 | zune-core | 0.5.3 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image |
 | zune-inflate | 0.2.54 | MIT OR Apache-2.0 OR Zlib |  |
 | zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg |
+
+## 빌드 도구
+
+| 도구 | 라이선스 | 쓰는 곳 |
+|---|---|---|
+| [bottreas-cef](https://github.com/qinuoyun/bottreas-cef) `scripts/cef-build.sh`, 워크플로 (Copyright (c) 2026 Bottreas contributors) | MIT | `tools/cef/cef-build.sh`, `.github/workflows/cef-*.yml` (코덱 포함 CEF 빌드, linux64 추가) |
+| [OpenArch](https://github.com/dpfaffenbauer/OpenArch) `scripts/cef-codecs.sh` (Copyright (c) 2026 Dominik Pfaffenbauer), 위 스크립트의 원본 | MIT | 같음 |
+
+코덱(H.264·AAC·HEVC)은 여러 나라에서 특허가 걸려 있다. 공개 배포 전에 사용료 조건을 확인한다.
