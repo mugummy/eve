@@ -113,6 +113,9 @@ gn_defines() {
   defines="$defines treat_warnings_as_errors=false"
   # Official builds use PGO profiles; without them they must be turned off.
   if [[ "${CEF_PGO:-true}" != true ]]; then defines="$defines chrome_pgo_phase=0"; fi
+  # Eve: Linux는 크롬 공식 빌드처럼 sysroot(고정된 Debian 헤더·라이브러리)로 빌드한다.
+  # CEF 기본값(use_sysroot=false)은 러너의 헤더를 써서 X11/xcb 같은 개발 패키지가 하나씩 빠질 때마다 실패한다
+  if $IS_LINUX; then defines="$defines use_sysroot=true"; fi
   # Later values win, so the workflow input can override any of the above.
   echo "$defines ${GN_DEFINES_EXTRA:-}"
 }
@@ -147,6 +150,11 @@ free_disk_linux() {
 # Eve: Chromium의 Linux 빌드 의존성 (시스템 패키지라 작업마다 다시 깐다)
 ensure_linux_deps() {
   $IS_LINUX || return 0
+  # sysroot가 없으면 받는다 (트리 안에 있어 다음 작업으로 넘어간다)
+  # (이름은 크로미움 버전마다 다르다: debian_<배포판>_amd64-sysroot)
+  if ! compgen -G "$SRC/build/linux/debian_*_amd64-sysroot" > /dev/null; then
+    $PY "$SRC/build/linux/sysroot_scripts/install-sysroot.py" --arch=amd64
+  fi
   sudo "$SRC/build/install-build-deps.sh" --no-prompt --no-arm --no-chromeos-fonts --no-nacl
   # gn gen이 시스템 pkg-config로 찾는데 install-build-deps.sh가 깔지 않는 것들
   sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libspa-0.2-dev
