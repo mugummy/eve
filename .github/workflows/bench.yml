@@ -81,6 +81,18 @@ jobs:
           cargo build --release -p eve-engine --no-default-features --features cef --example probe
           # macOS: 크롬 엔진은 앱 번들(프레임워크·도우미 앱) 안에서만 돈다
           if [ "$RUNNER_OS" = macOS ]; then sh packaging/macos/bundle.sh target/release/examples/probe "$RUNNER_TEMP/probe.app" 0.0.0; fi
+      # macOS 진단: 측정 도구 앱에서 크롬 엔진 하위 프로세스가 바로 끝나는 원인 찾기 (설치본 Eve.app은 창 시험을 통과한다)
+      - name: macOS 진단
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          cargo build --release -p eve-app > /dev/null 2>&1 || echo "앱 빌드 실패"
+          sh packaging/macos/bundle.sh target/release/eve "$RUNNER_TEMP/Eve.app" 0.0.0 > /dev/null
+          unset CEF_PATH
+          echo "== probe.app 화면 찍기 (크로미움 로그)"
+          EVE_EXTRA_SWITCHES="enable-logging=stderr v=1" "$RUNNER_TEMP/probe.app/Contents/MacOS/probe" screenshot https://example.com "$RUNNER_TEMP/p.png" 2>&1 | grep -viE "network_service|^\s*$" | head -80 || true
+          echo "== Eve.app 창 없이 메모리 재기"
+          "$RUNNER_TEMP/Eve.app/Contents/MacOS/eve" --measure https://example.com 2>&1 | tail -20 || true
       - name: 측정
         env:
           # Ubuntu 24.04 러너는 크로미움 샌드박스(사용자 네임스페이스)를 막아 Eve·크롬 모두 샌드박스 없이 잰다
