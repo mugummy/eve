@@ -58,6 +58,8 @@ use crate::{cli, look};
 
 mod agent;
 #[allow(dead_code)] // 창을 옮기는 중 (계획 2 Task 6~9)
+mod compose;
+#[allow(dead_code)] // 창을 옮기는 중 (계획 2 Task 6~9)
 mod hooks;
 #[allow(dead_code)] // Task 6에서 창이 쓰기 시작한다
 mod input;

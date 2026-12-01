@@ -17,7 +17,7 @@ winresource = "0.1.34"
 
 [dependencies]
 eve-ai = { workspace = true }
-eve-engine = { workspace = true }
+eve-engine = { workspace = true, features = ["cef"] }
 eve-memory = { workspace = true }
 eve-lifecycle = { workspace = true }
 eve-shield = { workspace = true }
@@ -27,6 +27,8 @@ eve-theme = { workspace = true }
 eve-ui = { workspace = true }
 egui = { workspace = true }
 egui_glow = { workspace = true }
+egui-wgpu = { workspace = true }
+wgpu = { workspace = true }
 egui-winit = { workspace = true }
 winit = { workspace = true }
 euclid = { workspace = true }
