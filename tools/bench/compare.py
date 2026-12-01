@@ -194,7 +194,7 @@ def chrome_args(chrome, prof, port, sandbox):
     return args
 
 
-def chrome_run(chrome, urls, settle_s, probe):
+def chrome_run(chrome, urls, settle_s, probe, wait_keys=(), max_wait=90):
     """크롬을 띄워 urls를 탭으로 열고, settle_s초 뒤 프로세스 트리 메모리.
     첫 주소만 명령줄로 주고 나머지는 DevTools(/json/new)로 연다 (화면 없는 크롬은 주소를 여럿 주면 끝나 버렸다)"""
     prof = tempfile.mkdtemp(prefix="eve-bench-chrome-")
@@ -212,6 +212,9 @@ def chrome_run(chrome, urls, settle_s, probe):
                 except OSError:
                     time.sleep(0.2)
         time.sleep(settle_s)
+        # 페이지가 결과를 보내는 경우: 도착할 때까지 기다린다 (Windows CI는 크롬이 처음 켜지는 데 오래 걸려, 정해진 시간만 기다리면 결과가 오기 전에 꺼졌다)
+        if wait_keys:
+            wait_results(list(wait_keys), max_wait)
         if p.poll() is not None:
             raise RuntimeError(f"크롬이 먼저 끝남 (종료 코드 {p.returncode})")
         out = subprocess.run([probe, "memory-of", str(p.pid)], capture_output=True, text=True, timeout=60)
@@ -228,8 +231,8 @@ def chrome_run(chrome, urls, settle_s, probe):
 def chrome_viewport(chrome, base, probe):
     """창 있는 크롬에서 페이지가 실제로 그려지는 크기 (창 크기에서 탭·주소창을 뺀 것)"""
     url = f"{base}/viewport.html?" + urllib.parse.urlencode({"report": f"{base}/result/viewport"})
-    chrome_run(chrome, [url], 4, probe)
-    return viewport_from(wait_results(["viewport"], 10)["viewport"])
+    chrome_run(chrome, [url], 2, probe, wait_keys=["viewport"])
+    return viewport_from(_Handler.results.get("viewport"))
 
 
 def viewport_from(v):
@@ -295,11 +298,12 @@ def main():
     for target, key in [("Eve (CEF)", "eve"), ("Chrome", "chrome")]:
         urls = video_urls(base, key, seconds)
         for name, url in urls.items():
+            k = f"{key}-{name}"
             if target == "Eve (CEF)":
-                probe_memory(a.probe, [url], (seconds + 3) * 1000)
+                probe_memory(a.probe, [url], (seconds + 5) * 1000)
             else:
-                chrome_run(a.chrome, [url], seconds + 3, a.probe)
-            got = wait_results([f"{key}-{name}"], 10)[f"{key}-{name}"]
+                chrome_run(a.chrome, [url], seconds, a.probe, wait_keys=[k])
+            got = wait_results([k], 10)[k]
             results[target]["video"][name] = got or {"error": "결과가 오지 않음", "total": 0}
 
     extra = ""
