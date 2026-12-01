@@ -62,7 +62,7 @@ jobs:
       - name: ffmpeg
         run: |
           if ! command -v ffmpeg > /dev/null; then
-            if [ "$RUNNER_OS" = Windows ]; then choco install ffmpeg -y --no-progress > /dev/null; else sudo apt-get install -y ffmpeg > /dev/null; fi
+            if [ "$RUNNER_OS" = Windows ]; then choco install ffmpeg -y --no-progress > /dev/null; else sudo apt-get update -qq && sudo apt-get install -y ffmpeg > /dev/null; fi
           fi
           ffmpeg -version | head -1
       - name: 측정 도구 빌드
