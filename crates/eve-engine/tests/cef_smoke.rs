@@ -225,6 +225,24 @@ fn zero_size_does_not_hang(h: &mut H) {
     h.e.close_page(p);
 }
 
+fn renderers() -> usize {
+    procs::process_tree(std::process::id()).iter().filter(|p| p.kind == procs::ProcKind::Renderer).count()
+}
+
+fn closing_page_ends_its_renderer(h: &mut H) {
+    // 127.0.0.1과 localhost는 서로 다른 사이트라 렌더러가 따로 뜬다
+    let a = h.open_loaded(&format!("{}/img.html", h.server));
+    let b = h.open_loaded(&h.server.replace("127.0.0.1", "localhost"));
+    let mut before = 0;
+    h.pump_until("renderers >= 2", |_| {
+        before = renderers();
+        before >= 2
+    });
+    h.e.close_page(b);
+    h.pump_until("renderer ended", |_| renderers() < before);
+    h.e.close_page(a);
+}
+
 type Case = (&'static str, fn(&mut H));
 
 fn cases() -> Vec<Case> {
@@ -239,6 +257,7 @@ fn cases() -> Vec<Case> {
         ("software_fallback_frame_is_not_blank", software_fallback_frame_is_not_blank),
         ("frame_size_follows_resize", frame_size_follows_resize),
         ("zero_size_does_not_hang", zero_size_does_not_hang),
+        ("closing_page_ends_its_renderer", closing_page_ends_its_renderer),
     ]
 }
 
