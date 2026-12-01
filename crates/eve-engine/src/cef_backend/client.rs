@@ -21,6 +21,12 @@ pub(crate) struct Shared {
     pub sizes: HashMap<PageId, ((u32, u32), f32)>,
     /// 아직 닫히지 않은 페이지
     pub live: HashSet<PageId>,
+    /// 화면 통계
+    pub stats: HashMap<PageId, super::render::FrameStats>,
+    /// GPU 공유 텍스처를 가져올 장치 (`CefEngine::set_gpu`)
+    pub gpu: Option<(wgpu::Device, wgpu::Queue)>,
+    /// GPU 가져오기가 계속 실패하면 새 페이지부터 CPU 화면으로
+    pub force_software: bool,
 }
 
 fn text(s: Option<&CefString>) -> String {
@@ -68,33 +74,6 @@ wrap_app! {
 
 pub(crate) fn app(waker: Arc<Mutex<Option<Waker>>>, switches: Vec<String>) -> cef::App {
     EveApp::new(waker, switches)
-}
-
-// --- 화면 크기 (화면 받기는 render.rs) ---
-
-wrap_render_handler! {
-    struct SizeHandler {
-        page: PageId,
-        shared: Arc<Mutex<Shared>>,
-    }
-
-    impl RenderHandler {
-        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
-            let Some(rect) = rect else { return };
-            let ((w, h), _) = self.shared.lock().unwrap().sizes.get(&self.page).copied().unwrap_or(((800, 600), 1.0));
-            rect.x = 0;
-            rect.y = 0;
-            rect.width = w as _;
-            rect.height = h as _;
-        }
-
-        fn screen_info(&self, _browser: Option<&mut Browser>, screen_info: Option<&mut ScreenInfo>) -> ::std::os::raw::c_int {
-            let Some(info) = screen_info else { return 0 };
-            let (_, scale) = self.shared.lock().unwrap().sizes.get(&self.page).copied().unwrap_or(((800, 600), 1.0));
-            info.device_scale_factor = scale;
-            1
-        }
-    }
 }
 
 // --- 주소·제목·콘솔·커서 ---
@@ -234,6 +213,7 @@ wrap_life_span_handler! {
             s.live.remove(&self.page);
             s.sizes.remove(&self.page);
             s.frames.remove(&self.page);
+            s.stats.remove(&self.page);
             s.events.push((self.page, PageEvent::Closed));
         }
     }
@@ -354,7 +334,7 @@ wrap_client! {
 
 pub(crate) fn client(page: PageId, shared: Arc<Mutex<Shared>>, filter: Arc<RwLock<Option<RequestFilter>>>) -> Client {
     EveClient::new(
-        SizeHandler::new(page, shared.clone()),
+        super::render::handler(page, shared.clone()),
         Display::new(page, shared.clone()),
         Load::new(page, shared.clone()),
         Life::new(page, shared.clone()),

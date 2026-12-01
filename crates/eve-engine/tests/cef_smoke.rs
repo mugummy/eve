@@ -164,6 +164,67 @@ fn console_message_arrives(h: &mut H) {
     h.e.close_page(p);
 }
 
+/// 다음 CPU 화면을 기다린다
+fn next_cpu_frame(h: &mut H, p: PageId) -> (Vec<u8>, u32, u32) {
+    let mut got = None;
+    h.pump_until("frame", |h| {
+        if let Some(Frame::Cpu { rgba, width, height }) = h.e.take_frame(p) {
+            got = Some((rgba, width, height));
+            true
+        } else {
+            false
+        }
+    });
+    got.unwrap()
+}
+
+fn software_fallback_frame_is_not_blank(h: &mut H) {
+    let url = format!("file://{}", pages_dir().join("hello.html").canonicalize().unwrap().display());
+    let p = h.open_loaded(&url);
+    // 처음 몇 장은 아직 그리는 중일 수 있다: 흰색이 아닌 픽셀이 1%를 넘는 화면이 2초 안에 와야 한다
+    let start = Instant::now();
+    loop {
+        let (rgba, w, hh) = next_cpu_frame(h, p);
+        assert_eq!((w, hh), (800, 600));
+        assert_eq!(rgba.len(), (w * hh * 4) as usize);
+        let non_white = rgba.chunks(4).filter(|px| px[0] < 240 || px[1] < 240 || px[2] < 240).count();
+        if non_white * 100 > (w * hh) as usize {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "화면이 비어 있음");
+    }
+    h.e.close_page(p);
+}
+
+fn frame_size_follows_resize(h: &mut H) {
+    let p = h.open_loaded("data:text/html,<body style=background:red>");
+    let _ = next_cpu_frame(h, p);
+    h.e.resize(p, (640, 360), 1.0);
+    let start = Instant::now();
+    loop {
+        let (_, w, hh) = next_cpu_frame(h, p);
+        if (w, hh) == (640, 360) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "크기가 바뀌지 않음: {w}x{hh}");
+    }
+    h.e.close_page(p);
+}
+
+fn zero_size_does_not_hang(h: &mut H) {
+    let p = h.open_loaded("data:text/html,<body style=background:blue>");
+    h.e.resize(p, (0, 0), 1.0);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(2) {
+        h.e.pump();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.e.resize(p, (320, 200), 1.0);
+    let (_, w, hh) = next_cpu_frame(h, p);
+    assert!(w >= 1 && hh >= 1);
+    h.e.close_page(p);
+}
+
 type Case = (&'static str, fn(&mut H));
 
 fn cases() -> Vec<Case> {
@@ -175,6 +236,9 @@ fn cases() -> Vec<Case> {
         ("eval_results_match_their_tickets", eval_results_match_their_tickets),
         ("request_filter_blocks", request_filter_blocks),
         ("console_message_arrives", console_message_arrives),
+        ("software_fallback_frame_is_not_blank", software_fallback_frame_is_not_blank),
+        ("frame_size_follows_resize", frame_size_follows_resize),
+        ("zero_size_does_not_hang", zero_size_does_not_hang),
     ]
 }
 

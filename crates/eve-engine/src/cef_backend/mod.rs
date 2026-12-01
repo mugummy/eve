@@ -9,6 +9,9 @@
 mod client;
 mod eval;
 mod input;
+mod render;
+
+pub use render::FrameStats;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -160,6 +163,22 @@ impl CefEngine {
         cef::shutdown();
     }
 
+    /// GPU 공유 텍스처로 화면을 받을 wgpu 장치. 앱의 화면 그리기와 같은 장치여야 한다
+    pub fn set_gpu(&mut self, device: wgpu::Device, queue: wgpu::Queue) {
+        self.shared.lock().unwrap().gpu = Some((device, queue));
+    }
+
+    /// 페이지의 화면 통계
+    pub fn frame_stats(&self, id: PageId) -> FrameStats {
+        self.shared.lock().unwrap().stats.get(&id).copied().unwrap_or_default()
+    }
+
+    /// 새 페이지를 GPU 공유 텍스처로 받을지 (설정이 켜져 있고, 장치가 있고, 계속 실패하지 않았을 때)
+    fn gpu_ready(&self) -> bool {
+        let s = self.shared.lock().unwrap();
+        self.cfg.gpu && s.gpu.is_some() && !s.force_software
+    }
+
     fn host(&self, id: PageId) -> Option<BrowserHost> {
         self.pages.get(&id).and_then(|p| p.browser.host())
     }
@@ -176,7 +195,7 @@ impl Engine for CefEngine {
         }
         let window_info = WindowInfo {
             windowless_rendering_enabled: 1,
-            shared_texture_enabled: self.cfg.gpu as _,
+            shared_texture_enabled: self.gpu_ready() as _,
             ..Default::default()
         };
         let browser_settings = BrowserSettings {
