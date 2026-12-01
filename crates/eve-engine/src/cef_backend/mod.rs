@@ -14,7 +14,7 @@ mod render;
 pub use render::FrameStats;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -43,6 +43,35 @@ pub struct CefConfig {
     pub cef_dir: Option<PathBuf>,
     /// 추가 명령줄 스위치 (`--` 없이 "이름" 또는 "이름=값")
     pub extra_switches: Vec<String>,
+    /// 다운로드를 묻지 않고 저장할 폴더
+    pub download_dir: PathBuf,
+}
+
+/// OS의 다운로드 폴더. Linux는 `user-dirs.dirs`의 `XDG_DOWNLOAD_DIR`(한국어 데스크톱은 "다운로드")를 따른다
+pub fn default_download_dir() -> PathBuf {
+    let home =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+        if let Some(dir) =
+            std::fs::read_to_string(config.join("user-dirs.dirs")).ok().and_then(|t| xdg_download_dir(&t, &home))
+        {
+            return dir;
+        }
+    }
+    home.join("Downloads")
+}
+
+/// `user-dirs.dirs`의 `XDG_DOWNLOAD_DIR="$HOME/다운로드"` 줄을 읽는다
+pub(crate) fn xdg_download_dir(text: &str, home: &Path) -> Option<PathBuf> {
+    let line = text.lines().map(str::trim).find(|l| l.starts_with("XDG_DOWNLOAD_DIR="))?;
+    let v = line.split_once('=')?.1.trim().trim_matches('"');
+    let p = match v.strip_prefix("$HOME") {
+        Some(rest) => home.join(rest.trim_start_matches('/')),
+        None => PathBuf::from(v),
+    };
+    (p.is_absolute() && p != home).then_some(p)
 }
 
 /// 메모리를 아끼려고 끄는 크롬 내장 기능 (설계 2-4). Widevine이 컴포넌트로 오므로 component-update는 끄지 않는다
@@ -60,6 +89,7 @@ impl CefConfig {
             sandbox: true,
             cef_dir: None,
             extra_switches: DEFAULT_SWITCHES.iter().map(|s| s.to_string()).collect(),
+            download_dir: default_download_dir(),
         }
     }
 
@@ -70,6 +100,7 @@ impl CefConfig {
         c.sandbox = false;
         c.frame_rate = 30;
         c.cef_dir = std::env::var_os("CEF_PATH").map(PathBuf::from);
+        c.download_dir = c.cache_dir.join("downloads");
         c.extra_switches.extend(["ozone-platform=headless", "disable-gpu", "use-mock-keychain"].map(String::from));
         c
     }
@@ -131,7 +162,6 @@ pub struct CefEngine {
     shared: Arc<Mutex<Shared>>,
     filter: Arc<RwLock<Option<RequestFilter>>>,
     pages: HashMap<PageId, Page>,
-    next_page: u64,
     next_ticket: u64,
     cfg: CefConfig,
 }
@@ -162,11 +192,16 @@ impl CefEngine {
         if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
             return Err(EngineError::RenderingContext("CEF를 시작하지 못했습니다".into()));
         }
+        let shared = Shared {
+            cfg_gpu: cfg.gpu,
+            frame_rate: cfg.frame_rate,
+            download_dir: cfg.download_dir.clone(),
+            ..Default::default()
+        };
         Ok(CefEngine {
-            shared: Arc::new(Mutex::new(Shared::default())),
+            shared: Arc::new(Mutex::new(shared)),
             filter: Arc::new(RwLock::new(None)),
             pages: HashMap::new(),
-            next_page: 0,
             next_ticket: 0,
             cfg,
         })
@@ -181,6 +216,12 @@ impl CefEngine {
         let start = std::time::Instant::now();
         while !self.shared.lock().unwrap().live.is_empty() && start.elapsed() < Duration::from_secs(10) {
             do_message_loop_work();
+            // 끄는 동안 만들어진 팝업도 닫는다
+            self.adopt_popups();
+            let ids: Vec<PageId> = self.pages.keys().copied().collect();
+            for id in ids {
+                self.close_page(id);
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
         cef::shutdown();
@@ -196,10 +237,18 @@ impl CefEngine {
         self.shared.lock().unwrap().stats.get(&id).copied().unwrap_or_default()
     }
 
-    /// 새 페이지를 GPU 공유 텍스처로 받을지 (설정이 켜져 있고, 장치가 있고, 계속 실패하지 않았을 때)
-    fn gpu_ready(&self) -> bool {
-        let s = self.shared.lock().unwrap();
-        self.cfg.gpu && s.gpu.is_some() && !s.force_software
+    /// CEF가 만든 팝업 브라우저를 페이지로 등록한다 (스크립트 실행용 DevTools 연결 포함)
+    fn adopt_popups(&mut self) {
+        let adopted = std::mem::take(&mut self.shared.lock().unwrap().adopted);
+        for (id, browser) in adopted {
+            self.register(id, browser);
+        }
+    }
+
+    fn register(&mut self, id: PageId, browser: cef::Browser) {
+        let mut observer = eval::observer(id, self.shared.clone());
+        let reg = browser.host().and_then(|h| h.add_dev_tools_message_observer(Some(&mut observer)));
+        self.pages.insert(id, Page { browser, _devtools: reg });
     }
 
     fn host(&self, id: PageId) -> Option<BrowserHost> {
@@ -209,18 +258,15 @@ impl CefEngine {
 
 impl Engine for CefEngine {
     fn create_page(&mut self, url: &str, size: (u32, u32), scale: f32) -> PageId {
-        self.next_page += 1;
-        let id = PageId(self.next_page);
-        {
+        let (id, gpu) = {
             let mut s = self.shared.lock().unwrap();
+            let id = s.alloc_page();
             s.sizes.insert(id, (clamp_size(size.0, size.1), scale));
             s.live.insert(id);
-        }
-        let window_info = WindowInfo {
-            windowless_rendering_enabled: 1,
-            shared_texture_enabled: self.gpu_ready() as _,
-            ..Default::default()
+            (id, s.gpu_ready())
         };
+        let window_info =
+            WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: gpu as _, ..Default::default() };
         let browser_settings = BrowserSettings {
             windowless_frame_rate: self.cfg.frame_rate as _,
             background_color: 0xFFFF_FFFF,
@@ -236,9 +282,7 @@ impl Engine for CefEngine {
             None,
         );
         if let Some(browser) = browser {
-            let mut observer = eval::observer(id, self.shared.clone());
-            let reg = browser.host().and_then(|h| h.add_dev_tools_message_observer(Some(&mut observer)));
-            self.pages.insert(id, Page { browser, _devtools: reg });
+            self.register(id, browser);
         } else {
             let mut s = self.shared.lock().unwrap();
             s.live.remove(&id);
@@ -334,6 +378,7 @@ impl Engine for CefEngine {
 
     fn pump(&mut self) {
         do_message_loop_work();
+        self.adopt_popups();
     }
 
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)> {
@@ -346,5 +391,22 @@ impl Engine for CefEngine {
 
     fn take_frame(&mut self, id: PageId) -> Option<crate::api::Frame> {
         self.shared.lock().unwrap().frames.remove(&id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xdg_download_dir_follows_user_dirs_file() {
+        let home = Path::new("/srv/me");
+        let t = "# 주석\nXDG_DESKTOP_DIR=\"$HOME/바탕화면\"\nXDG_DOWNLOAD_DIR=\"$HOME/다운로드\"\n";
+        assert_eq!(xdg_download_dir(t, home), Some(PathBuf::from("/srv/me/다운로드")));
+        assert_eq!(xdg_download_dir("XDG_DOWNLOAD_DIR=\"/data/dl\"", home), Some(PathBuf::from("/data/dl")));
+        // 집 폴더 자체나 상대 경로는 쓰지 않는다 (기본값 ~/Downloads로)
+        assert_eq!(xdg_download_dir("XDG_DOWNLOAD_DIR=\"$HOME/\"", home), None);
+        assert_eq!(xdg_download_dir("XDG_DOWNLOAD_DIR=\"dl\"", home), None);
+        assert_eq!(xdg_download_dir("", home), None);
     }
 }

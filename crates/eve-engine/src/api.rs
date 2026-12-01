@@ -2,6 +2,7 @@
 //!
 //! 앱은 이 타입들로만 엔진과 이야기한다. 크롬 엔진(`cef_backend`)과 시험용 엔진(`fake`)이 이것을 구현한다.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// 엔진 안의 페이지(탭 하나의 웹 화면)
@@ -89,10 +90,34 @@ pub enum PageEvent {
         level: ConsoleLevel,
         text: String,
     },
-    /// 페이지가 새 창을 열려고 했다. 엔진은 막고, 앱이 새 탭으로 열지 정한다
-    PopupRequested {
+    /// 주 프레임이 새 문서를 시작했다 (페이지에 넣을 스크립트를 이때 넣는다)
+    LoadStarted,
+    /// 주 프레임을 다 불러왔다 (HTTP 상태, 파일·data 주소는 0일 수 있다)
+    LoadFinished {
+        status: i32,
+    },
+    /// 마우스를 올린 링크 주소 (없으면 `None`)
+    StatusText(Option<String>),
+    /// 이 페이지가 새 페이지를 열었다 (`target=_blank`, 사용자 동작으로 연 `window.open`).
+    /// 엔진이 이미 만들었고(숨김, 여는 페이지와 같은 크기) `window.opener`가 이어져 있다.
+    /// 앱은 탭으로 받거나 `close_page`로 닫는다
+    NewPage {
+        page: PageId,
         url: String,
-        user_gesture: bool,
+        kind: OpenKind,
+    },
+    /// 사용자 동작 없이 연 팝업을 막았다. 크롬의 팝업 차단기가 먼저 막은 것은 여기 오지 않는다
+    /// (그때 페이지의 `window.open`은 `null`을 돌려받는다). 차단 알림 UI는 설계 3의 단계에서 정한다
+    PopupBlocked {
+        url: String,
+    },
+    /// 다운로드 진행 (묻지 않고 다운로드 폴더에 저장한다)
+    Download {
+        id: u32,
+        name: String,
+        received: u64,
+        total: Option<u64>,
+        state: DownloadState,
     },
     AudioPlaying(bool),
     Fullscreen(bool),
@@ -100,6 +125,26 @@ pub enum PageEvent {
     Closed,
     /// 새 화면이 준비됐다 (`Engine::take_frame`으로 가져간다)
     FrameReady,
+}
+
+/// 새 페이지를 어떻게 열려고 했는지 (크롬의 링크 열기 방식)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenKind {
+    /// 보통 링크 (`target=_blank`)
+    ForegroundTab,
+    /// Ctrl+클릭·가운데 클릭
+    BackgroundTab,
+    /// Shift+클릭 (Eve는 미리보기 Peek로 연다)
+    Window,
+    /// 크기를 정한 `window.open` (로그인 창 등)
+    Popup,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadState {
+    InProgress,
+    Done(PathBuf),
+    Failed,
 }
 
 /// 페이지 화면 한 장
@@ -127,6 +172,8 @@ pub enum ResourceKind {
 /// 페이지가 받으려는 리소스 하나 (광고 차단 판단용)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestInfo {
+    /// 요청을 보낸 페이지
+    pub page: PageId,
     pub url: String,
     /// 그 리소스를 부른 문서(탭)의 주소
     pub top_url: String,

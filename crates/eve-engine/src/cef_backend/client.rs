@@ -1,6 +1,7 @@
 //! CEF 핸들러들: CEF가 알려 주는 일을 [`PageEvent`]로 바꿔 쌓는다.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -27,6 +28,30 @@ pub(crate) struct Shared {
     pub gpu: Option<(wgpu::Device, wgpu::Queue)>,
     /// GPU 가져오기가 계속 실패하면 새 페이지부터 CPU 화면으로
     pub force_software: bool,
+    /// 마지막으로 쓴 페이지 번호 (앱이 연 페이지와 팝업이 같이 쓴다)
+    pub next_page: u64,
+    /// 설정에서 GPU 화면을 켰는가 (`CefConfig::gpu`)
+    pub cfg_gpu: bool,
+    pub frame_rate: u32,
+    pub download_dir: PathBuf,
+    /// 만드는 중인 팝업 → (여는 페이지, 주소, 여는 방식)
+    pub popups: HashMap<PageId, (PageId, String, OpenKind)>,
+    /// CEF가 만든 팝업 브라우저: 엔진이 `pump`에서 받아 페이지로 등록한다
+    pub adopted: Vec<(PageId, cef::Browser)>,
+    /// 받는 중인 다운로드가 쓸 경로 (같은 이름이 겹치지 않게)
+    pub reserved: HashSet<PathBuf>,
+}
+
+impl Shared {
+    /// 새 페이지를 GPU 공유 텍스처로 받을지 (설정이 켜져 있고, 장치가 있고, 계속 실패하지 않았을 때)
+    pub fn gpu_ready(&self) -> bool {
+        self.cfg_gpu && self.gpu.is_some() && !self.force_software
+    }
+
+    pub fn alloc_page(&mut self) -> PageId {
+        self.next_page += 1;
+        PageId(self.next_page)
+    }
 }
 
 /// 커서 핸들 타입은 OS마다 다르다 (Linux 숫자, Windows HCURSOR, macOS 포인터)
@@ -164,6 +189,12 @@ wrap_display_handler! {
             0
         }
 
+        fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
+            let t = text(value);
+            let ev = PageEvent::StatusText(if t.is_empty() { None } else { Some(t) });
+            self.shared.lock().unwrap().events.push((self.page, ev));
+        }
+
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -200,15 +231,40 @@ wrap_load_handler! {
             let ev = PageEvent::LoadState { loading: is_loading == 1, can_back: can_go_back == 1, can_forward: can_go_forward == 1 };
             self.shared.lock().unwrap().events.push((self.page, ev));
         }
+
+        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, _transition_type: TransitionType) {
+            if frame.is_some_and(|f| f.is_main() == 1) {
+                self.shared.lock().unwrap().events.push((self.page, PageEvent::LoadStarted));
+            }
+        }
+
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, http_status_code: ::std::os::raw::c_int) {
+            if frame.is_some_and(|f| f.is_main() == 1) {
+                self.shared.lock().unwrap().events.push((self.page, PageEvent::LoadFinished { status: http_status_code }));
+            }
+        }
     }
 }
 
 // --- 팝업·닫힘 ---
 
+pub(crate) fn open_kind(d: WindowOpenDisposition) -> OpenKind {
+    if d == WindowOpenDisposition::NEW_BACKGROUND_TAB {
+        OpenKind::BackgroundTab
+    } else if d == WindowOpenDisposition::NEW_WINDOW {
+        OpenKind::Window
+    } else if d == WindowOpenDisposition::NEW_POPUP {
+        OpenKind::Popup
+    } else {
+        OpenKind::ForegroundTab
+    }
+}
+
 wrap_life_span_handler! {
     struct Life {
         page: PageId,
         shared: Arc<Mutex<Shared>>,
+        filter: Arc<RwLock<Option<RequestFilter>>>,
     }
 
     impl LifeSpanHandler {
@@ -219,19 +275,51 @@ wrap_life_span_handler! {
             _popup_id: ::std::os::raw::c_int,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
+            target_disposition: WindowOpenDisposition,
             user_gesture: ::std::os::raw::c_int,
             _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
-            _settings: Option<&mut BrowserSettings>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            // 엔진은 막고, 앱이 새 탭으로 열지 정한다
-            let ev = PageEvent::PopupRequested { url: text(target_url), user_gesture: user_gesture == 1 };
-            self.shared.lock().unwrap().events.push((self.page, ev));
-            1
+            let url = text(target_url);
+            let mut s = self.shared.lock().unwrap();
+            // 사용자 동작 없는 팝업은 막는다 (크롬의 팝업 차단과 같게)
+            if user_gesture != 1 {
+                s.events.push((self.page, PageEvent::PopupBlocked { url }));
+                return 1;
+            }
+            // 막고 주소만 새 탭으로 열면 window.opener가 끊겨 로그인 창이 끝나지 않는다.
+            // 그래서 CEF가 화면 없는 브라우저로 만들게 하고, 만들어지면(on_after_created) 앱에 알린다
+            let (Some(window_info), Some(client)) = (window_info, client) else {
+                s.events.push((self.page, PageEvent::PopupBlocked { url }));
+                return 1;
+            };
+            let id = s.alloc_page();
+            let size = s.sizes.get(&self.page).copied().unwrap_or(((800, 600), 1.0));
+            s.sizes.insert(id, size);
+            s.live.insert(id);
+            s.popups.insert(id, (self.page, url, open_kind(target_disposition)));
+            window_info.windowless_rendering_enabled = 1;
+            window_info.shared_texture_enabled = s.gpu_ready() as _;
+            if let Some(settings) = settings {
+                settings.windowless_frame_rate = s.frame_rate as _;
+                settings.background_color = 0xFFFF_FFFF;
+            }
+            drop(s);
+            *client = Some(self::client(id, self.shared.clone(), self.filter.clone()));
+            0
+        }
+
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(browser) = browser else { return };
+            let mut s = self.shared.lock().unwrap();
+            if let Some((opener, url, kind)) = s.popups.remove(&self.page) {
+                s.adopted.push((self.page, browser.clone()));
+                s.events.push((opener, PageEvent::NewPage { page: self.page, url, kind }));
+            }
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
@@ -240,6 +328,7 @@ wrap_life_span_handler! {
             s.sizes.remove(&self.page);
             s.frames.remove(&self.page);
             s.stats.remove(&self.page);
+            s.popups.remove(&self.page);
             s.events.push((self.page, PageEvent::Closed));
         }
     }
@@ -264,6 +353,7 @@ fn resource_kind(t: ResourceType) -> ResourceKind {
 
 wrap_resource_request_handler! {
     struct Resources {
+        page: PageId,
         filter: Arc<RwLock<Option<RequestFilter>>>,
     }
 
@@ -283,6 +373,7 @@ wrap_resource_request_handler! {
                 .map(|f| CefString::from(&f.url()).to_string())
                 .unwrap_or_default();
             let info = RequestInfo {
+                page: self.page,
                 url: CefString::from(&req.url()).to_string(),
                 top_url,
                 kind: resource_kind(req.resource_type()),
@@ -313,7 +404,7 @@ wrap_request_handler! {
             _request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
         ) -> Option<ResourceRequestHandler> {
-            Some(Resources::new(self.filter.clone()))
+            Some(Resources::new(self.page, self.filter.clone()))
         }
 
         fn on_render_process_terminated(
@@ -328,6 +419,98 @@ wrap_request_handler! {
     }
 }
 
+// --- 다운로드: 묻지 않고 다운로드 폴더에 (이어받기·관리 화면은 설계 5의 다운로드 단계) ---
+
+/// 다운로드 폴더 안에서 겹치지 않는 경로: 이미 있거나 받는 중이면 `이름 (1).확장자`, `(2)`, …
+/// 이름에 들어 있는 폴더 부분은 버린다 (사이트가 `../`로 다른 곳에 쓰지 못하게)
+pub(crate) fn unique_path(dir: &Path, suggested: &str, taken: &HashSet<PathBuf>) -> PathBuf {
+    let name = Path::new(suggested)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.trim().is_empty() && n != "." && n != "..")
+        .unwrap_or_else(|| "download".into());
+    let free = |p: &PathBuf| !p.exists() && !taken.contains(p);
+    let first = dir.join(&name);
+    if free(&first) {
+        return first;
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name.as_str(), ""),
+    };
+    (1..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(free).expect("끝없는 번호 중 빈 것이 있다")
+}
+
+wrap_download_handler! {
+    struct Downloads {
+        page: PageId,
+        shared: Arc<Mutex<Shared>>,
+    }
+
+    impl DownloadHandler {
+        // cef 크레이트의 기본 구현은 0(거부)을 돌려줘 모든 다운로드가 조용히 막힌다
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> ::std::os::raw::c_int {
+            1
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> ::std::os::raw::c_int {
+            let Some(callback) = callback else { return 0 };
+            let mut s = self.shared.lock().unwrap();
+            let _ = std::fs::create_dir_all(&s.download_dir);
+            let path = unique_path(&s.download_dir, &text(suggested_name), &s.reserved);
+            s.reserved.insert(path.clone());
+            drop(s);
+            callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            _callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else { return };
+            let path = PathBuf::from(CefString::from(&item.full_path()).to_string());
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| CefString::from(&item.suggested_file_name()).to_string());
+            let state = if item.is_complete() == 1 {
+                DownloadState::Done(path.clone())
+            } else if item.is_canceled() == 1 || item.is_interrupted() == 1 {
+                DownloadState::Failed
+            } else {
+                DownloadState::InProgress
+            };
+            let total = item.total_bytes();
+            let ev = PageEvent::Download {
+                id: item.id(),
+                name,
+                received: item.received_bytes().max(0) as u64,
+                total: (total > 0).then_some(total as u64),
+                state: state.clone(),
+            };
+            let mut s = self.shared.lock().unwrap();
+            if state != DownloadState::InProgress {
+                s.reserved.remove(&path);
+            }
+            s.events.push((self.page, ev));
+        }
+    }
+}
+
 // --- 클라이언트: 페이지마다 하나 ---
 
 wrap_client! {
@@ -337,6 +520,7 @@ wrap_client! {
         load: LoadHandler,
         life: LifeSpanHandler,
         requests: RequestHandler,
+        downloads: DownloadHandler,
     }
 
     impl Client {
@@ -355,6 +539,9 @@ wrap_client! {
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(self.requests.clone())
         }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(self.downloads.clone())
+        }
     }
 }
 
@@ -363,14 +550,33 @@ pub(crate) fn client(page: PageId, shared: Arc<Mutex<Shared>>, filter: Arc<RwLoc
         super::render::handler(page, shared.clone()),
         Display::new(page, shared.clone()),
         Load::new(page, shared.clone()),
-        Life::new(page, shared.clone()),
-        Requests::new(page, shared, filter),
+        Life::new(page, shared.clone(), filter.clone()),
+        Requests::new(page, shared.clone(), filter),
+        Downloads::new(page, shared),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unique_path_numbers_taken_names_and_drops_folders() {
+        let dir = std::env::temp_dir().join(format!("eve-unique-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut taken = HashSet::new();
+        assert_eq!(unique_path(&dir, "a.txt", &taken), dir.join("a.txt"));
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        assert_eq!(unique_path(&dir, "a.txt", &taken), dir.join("a (1).txt"));
+        taken.insert(dir.join("a (1).txt"));
+        assert_eq!(unique_path(&dir, "a.txt", &taken), dir.join("a (2).txt"));
+        assert_eq!(unique_path(&dir, "../../etc/passwd", &taken), dir.join("passwd"));
+        assert_eq!(unique_path(&dir, "", &taken), dir.join("download"));
+        assert_eq!(unique_path(&dir, "..", &taken), dir.join("download"));
+        std::fs::write(dir.join("README"), "x").unwrap();
+        assert_eq!(unique_path(&dir, "README", &taken), dir.join("README (1)"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn feature_lists_are_merged_not_replaced() {

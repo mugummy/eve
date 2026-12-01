@@ -32,7 +32,10 @@ impl H {
             if done(self) {
                 return;
             }
-            assert!(start.elapsed() < WAIT, "{what}: {}초 안에 일어나지 않음", WAIT.as_secs());
+            if start.elapsed() >= WAIT {
+                let tail: Vec<_> = self.events.iter().rev().take(12).rev().collect();
+                panic!("{what}: {}초 안에 일어나지 않음. 최근 이벤트: {tail:?}", WAIT.as_secs());
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -64,7 +67,19 @@ fn pages_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/pages")
 }
 
-/// 시험용 HTTP 서버: /img.html, /ok.png, /blocked.png
+/// 링크 시험 페이지: 위 왼쪽은 새 탭 링크, 그 아래는 마우스만 올리는 링크, 오른쪽 위는 로그인 창처럼 `window.open`을 여는 단추.
+/// 자식이 보낸 메시지를 제목으로
+const LINKS_HTML: &str = "<!doctype html><title>links</title><style>a,button{position:absolute;width:200px;height:100px;display:block}</style>\
+<a id=blank href=/child.html target=_blank style=left:0;top:0>open</a><a id=hover href=/target.html style=left:0;top:200px>hover</a>\
+<button id=login style=left:400px;top:0 onclick=\"window.open('/child.html','login','width=400,height=500')\">login</button>\
+<script>addEventListener('message',e=>document.title='got:'+e.data)</script>";
+/// 사용자 동작 없이 스스로 팝업을 여는 페이지
+const AUTO_POPUP_HTML: &str = "<!doctype html><title>auto</title><script>\
+setTimeout(()=>{document.title=window.open('/child.html')?'opened':'blocked'},200)</script>";
+const DOWNLOAD_HTML: &str = "<!doctype html><title>dl</title><a href=/dl.bin style=position:absolute;left:0;top:0;width:200px;height:100px;display:block>dl</a>";
+const DOWNLOAD_BODY: &str = "eve download";
+
+/// 시험용 HTTP 서버: /img.html, /ok.png, /blocked.png, /links.html, /child.html, /dl.html, /dl.bin
 fn start_server() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -81,8 +96,20 @@ fn start_server() -> String {
             let n = s.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]);
             let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let mut extra = "";
             let (ctype, body): (&str, Vec<u8>) = if path.ends_with(".png") {
                 ("image/png", png.to_vec())
+            } else if path == "/links.html" {
+                ("text/html; charset=utf-8", LINKS_HTML.as_bytes().to_vec())
+            } else if path == "/auto.html" {
+                ("text/html; charset=utf-8", AUTO_POPUP_HTML.as_bytes().to_vec())
+            } else if path == "/child.html" {
+                ("text/html; charset=utf-8", b"<!doctype html><title>child</title><p>child".to_vec())
+            } else if path == "/dl.html" {
+                ("text/html; charset=utf-8", DOWNLOAD_HTML.as_bytes().to_vec())
+            } else if path == "/dl.bin" {
+                extra = "Content-Disposition: attachment; filename=\"eve-dl.txt\"\r\n";
+                ("application/octet-stream", DOWNLOAD_BODY.as_bytes().to_vec())
             } else {
                 (
                     "text/html; charset=utf-8",
@@ -90,7 +117,7 @@ fn start_server() -> String {
                 )
             };
             let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
             let _ = s.write_all(head.as_bytes());
@@ -274,6 +301,153 @@ fn allocator_keeps_one_arena(h: &mut H) {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn allocator_keeps_one_arena(_h: &mut H) {}
 
+// --- 계획 2 Task 2: 불러오기 단계·상태 글·새 페이지·팝업·다운로드 ---
+
+fn click(h: &mut H, p: PageId, x: f32, y: f32) {
+    let m = Mods::default();
+    h.e.send_input(p, InputEvent::MouseMove { x, y, mods: m });
+    for down in [true, false] {
+        h.e.send_input(p, InputEvent::MouseButton { x, y, button: MouseButton::Left, down, clicks: 1, mods: m });
+    }
+}
+
+/// 페이지가 그려지고 입력을 받을 준비가 될 때까지 (두 번의 requestAnimationFrame).
+/// 불러오기가 끝난 직후, 첫 화면을 내기 전에 보낸 마우스 입력은 크롬이 맞힐 곳을 아직 몰라 버린다 (사람은 화면을 보고 움직이므로 늘 그 뒤다)
+fn settle(h: &mut H, p: PageId) {
+    let r = h.eval_wait(p, "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))");
+    assert_eq!(r, Ok(serde_json::json!(1)));
+}
+
+fn finished(h: &H, p: PageId) -> bool {
+    h.events.iter().any(|(id, ev)| *id == p && matches!(ev, PageEvent::LoadFinished { .. }))
+}
+
+fn load_events_bracket_the_load(h: &mut H) {
+    let url = format!("file://{}", pages_dir().join("hello.html").canonicalize().unwrap().display());
+    let p = h.e.create_page(&url, (800, 600), 1.0);
+    h.pump_until("LoadFinished", |h| finished(h, p));
+    let mine: Vec<&PageEvent> = h.events.iter().filter(|(id, _)| *id == p).map(|(_, e)| e).collect();
+    let started: Vec<usize> =
+        mine.iter().enumerate().filter(|(_, e)| matches!(e, PageEvent::LoadStarted)).map(|(i, _)| i).collect();
+    let done: Vec<usize> =
+        mine.iter().enumerate().filter(|(_, e)| matches!(e, PageEvent::LoadFinished { .. })).map(|(i, _)| i).collect();
+    assert_eq!((started.len(), done.len()), (1, 1), "{mine:?}");
+    assert!(started[0] < done[0], "{mine:?}");
+    h.e.close_page(p);
+}
+
+fn status_text_follows_hovered_link(h: &mut H) {
+    let p = h.open_loaded(&format!("{}/links.html", h.server));
+    settle(h, p);
+    h.e.send_input(p, InputEvent::MouseMove { x: 50.0, y: 250.0, mods: Mods::default() });
+    h.pump_until("status shows link", |h| {
+        h.events
+            .iter()
+            .any(|(id, ev)| *id == p && matches!(ev, PageEvent::StatusText(Some(t)) if t.ends_with("/target.html")))
+    });
+    h.events.clear();
+    h.e.send_input(p, InputEvent::MouseMove { x: 500.0, y: 500.0, mods: Mods::default() });
+    h.pump_until("status cleared", |h| h.events.iter().any(|(id, ev)| *id == p && *ev == PageEvent::StatusText(None)));
+    h.e.close_page(p);
+}
+
+/// links.html의 (x, y)를 눌러 새 페이지를 연다 → (여는 페이지, 새 페이지)
+fn open_child(h: &mut H, x: f32, y: f32, want: OpenKind) -> (PageId, PageId) {
+    let p = h.open_loaded(&format!("{}/links.html", h.server));
+    settle(h, p);
+    click(h, p, x, y);
+    let mut child = None;
+    h.pump_until("NewPage", |h| {
+        child = h.events.iter().find_map(|(id, ev)| match ev {
+            PageEvent::NewPage { page, url, kind } if *id == p => {
+                assert!(url.ends_with("/child.html"), "{url}");
+                assert_eq!(*kind, want);
+                Some(*page)
+            }
+            _ => None,
+        });
+        child.is_some()
+    });
+    let c = child.unwrap();
+    h.pump_until("child loaded", |h| finished(h, c));
+    (p, c)
+}
+
+fn link_with_target_blank_creates_new_page(h: &mut H) {
+    let (p, c) = open_child(h, 50.0, 50.0, OpenKind::ForegroundTab);
+    assert_ne!(p, c);
+    // target=_blank 링크는 크롬처럼 noopener (여는 페이지에 접근하지 못한다)
+    assert_eq!(h.eval_wait(c, "window.opener === null"), Ok(serde_json::json!(true)));
+    h.e.close_page(c);
+    h.e.close_page(p);
+}
+
+/// 로그인 창(구글·카카오·네이버 등)은 단추를 눌러 `window.open`으로 열고, 결과를 `window.opener`로 돌려준다
+fn new_page_keeps_opener(h: &mut H) {
+    let (p, c) = open_child(h, 500.0, 50.0, OpenKind::Popup);
+    assert_eq!(h.eval_wait(c, "window.opener !== null"), Ok(serde_json::json!(true)));
+    assert_eq!(h.eval_wait(c, "window.opener.postMessage('hi', '*'); 1"), Ok(serde_json::json!(1)));
+    h.pump_until("opener got message", |h| {
+        h.events.iter().any(|(id, ev)| *id == p && *ev == PageEvent::TitleChanged("got:hi".into()))
+    });
+    h.e.close_page(c);
+    h.e.close_page(p);
+}
+
+fn popup_without_gesture_is_blocked(h: &mut H) {
+    // 스크립트 실행(eval)은 AI 조작을 위해 사용자 동작으로 치므로, 페이지가 스스로 여는 경우로 시험한다.
+    // 크롬의 팝업 차단기가 CEF보다 먼저 막아 `PopupBlocked`는 오지 않을 수 있다: 막혔다는 것은 페이지가 본 결과로 확인한다
+    let p = h.e.create_page(&format!("{}/auto.html", h.server), (800, 600), 1.0);
+    h.pump_until("window.open returned null", |h| {
+        h.events.iter().any(|(id, ev)| *id == p && *ev == PageEvent::TitleChanged("blocked".into()))
+    });
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        h.e.pump();
+        h.events.extend(h.e.drain_events());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!h.events.iter().any(|(_, ev)| matches!(ev, PageEvent::NewPage { .. })), "{:?}", h.events);
+    h.e.close_page(p);
+}
+
+fn request_info_names_its_page(h: &mut H) {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<PageId>::new()));
+    let s2 = seen.clone();
+    h.e.set_request_filter(Arc::new(move |r: &RequestInfo| {
+        s2.lock().unwrap().push(r.page);
+        RequestVerdict::Allow
+    }));
+    let p = h.open_loaded(&format!("{}/img.html", h.server));
+    h.e.set_request_filter(Arc::new(|_: &RequestInfo| RequestVerdict::Allow));
+    let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty() && seen.iter().all(|x| *x == p), "{seen:?} vs {p:?}");
+    h.e.close_page(p);
+}
+
+fn download_link_saves_to_download_dir(h: &mut H) {
+    let mut names = vec![];
+    for _ in 0..2 {
+        let p = h.open_loaded(&format!("{}/dl.html", h.server));
+        settle(h, p);
+        click(h, p, 50.0, 50.0);
+        let mut path = None;
+        h.pump_until("download done", |h| {
+            path = h.events.iter().find_map(|(_, ev)| match ev {
+                PageEvent::Download { state: DownloadState::Done(path), .. } => Some(path.clone()),
+                _ => None,
+            });
+            path.is_some()
+        });
+        let path = path.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), DOWNLOAD_BODY);
+        names.push(path.file_name().unwrap().to_string_lossy().to_string());
+        h.events.clear();
+        h.e.close_page(p);
+    }
+    assert_eq!(names, ["eve-dl.txt", "eve-dl (1).txt"]);
+}
+
 type Case = (&'static str, fn(&mut H));
 
 fn cases() -> Vec<Case> {
@@ -290,6 +464,13 @@ fn cases() -> Vec<Case> {
         ("zero_size_does_not_hang", zero_size_does_not_hang),
         ("closing_page_ends_its_renderer", closing_page_ends_its_renderer),
         ("allocator_keeps_one_arena", allocator_keeps_one_arena),
+        ("load_events_bracket_the_load", load_events_bracket_the_load),
+        ("status_text_follows_hovered_link", status_text_follows_hovered_link),
+        ("link_with_target_blank_creates_new_page", link_with_target_blank_creates_new_page),
+        ("new_page_keeps_opener", new_page_keeps_opener),
+        ("popup_without_gesture_is_blocked", popup_without_gesture_is_blocked),
+        ("request_info_names_its_page", request_info_names_its_page),
+        ("download_link_saves_to_download_dir", download_link_saves_to_download_dir),
     ]
 }
 
