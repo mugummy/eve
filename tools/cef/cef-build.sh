@@ -148,6 +148,8 @@ free_disk_linux() {
 ensure_linux_deps() {
   $IS_LINUX || return 0
   sudo "$SRC/build/install-build-deps.sh" --no-prompt --no-arm --no-chromeos-fonts --no-nacl
+  # gn gen이 시스템 pkg-config로 찾는데 install-build-deps.sh가 깔지 않는 것들
+  sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libspa-0.2-dev
 }
 
 # Toolsets of the Windows image that Chromium does not need: tens of GB on C:.
