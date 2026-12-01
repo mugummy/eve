@@ -169,6 +169,9 @@ mod tests {
         assert!(e >= Duration::from_millis(29) && e < Duration::from_millis(200), "{e:?}");
     }
 
+    // Windows 전용: 다른 OS에서는 HighResTimer가 할 일이 없고, macOS CI 가상 머신은 짧은 대기를 원래 늦게 깨운다
+    // (2ms × 20 = 175ms를 봤다. macOS 앱의 타이머 지연은 계획 2에서 따로 다룬다)
+    #[cfg(windows)]
     #[test]
     fn short_waits_stay_short_with_high_res_timer() {
         // Windows 기본 타이머(15.6ms)면 20번 × 2ms 대기가 300ms를 넘는다
