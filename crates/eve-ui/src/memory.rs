@@ -39,7 +39,7 @@ pub(crate) fn total_label(ui: &mut Ui, lk: &Look, m: &MemoryView, at: egui::Pos2
     let over = m.budget > 0 && m.total > m.budget;
     let g = ui.painter().layout_no_wrap(text, FontId::proportional(11.0), lk.text_faint);
     let r = align.anchor_size(at, g.size() + vec2(12.0, 8.0));
-    let id = Id::new("eve-mem-total");
+    let id = Id::unique("eve-mem-total");
     let resp = ui.interact(r, id, Sense::click());
     let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
     let p = ui.painter();
@@ -75,14 +75,14 @@ pub(crate) fn panel(
     let card = Rect::from_min_size(pos2(x, y.clamp(screen.min.y + 8.0, screen.max.y - 8.0 - h)), vec2(w, h));
     let p = ui.painter().clone();
     lk.card(&p, card, radius::FLOAT, Depth::Float);
-    let blocker = ui.interact(card, Id::new("eve-mem-card"), Sense::click());
+    let blocker = ui.interact(card, Id::unique("eve-mem-card"), Sense::click());
     let _ = blocker;
 
     let pad = 16.0;
     let mut yy = card.min.y + pad;
     p.text(pos2(card.min.x + pad, yy), Align2::LEFT_TOP, "메모리", FontId::proportional(13.0), lk.text_dim);
     let close = Rect::from_min_size(pos2(card.max.x - 36.0, card.min.y + 10.0), vec2(26.0, 26.0));
-    let cr = ui.interact(close, Id::new("eve-mem-close"), Sense::click());
+    let cr = ui.interact(close, Id::unique("eve-mem-close"), Sense::click());
     if cr.hovered() {
         p.rect_filled(close, 13.0_f32, lk.hover);
     }
@@ -124,7 +124,7 @@ pub(crate) fn panel(
     for &i in order.iter().take(rows) {
         let t = &f.tabs[i];
         let row = Rect::from_min_size(pos2(card.min.x + 8.0, yy), vec2(w - 16.0, 30.0));
-        let id = Id::new(("eve-mem-row", i));
+        let id = Id::unique(("eve-mem-row", i));
         let resp = ui.interact(row, id, Sense::click());
         let hov = resp.hovered();
         if hov {
@@ -200,7 +200,7 @@ pub(crate) fn panel(
     for (mins, label) in SLEEP_CHOICES {
         let g = p.layout_no_wrap(label.to_string(), FontId::proportional(11.0), lk.text);
         let chip = Rect::from_min_size(pos2(cx, by + 1.0), vec2(g.size().x + 14.0, 22.0));
-        let id = Id::new(("eve-mem-chip", mins));
+        let id = Id::unique(("eve-mem-chip", mins));
         let r = ui.interact(chip, id, Sense::click());
         let on = m.sleep_after_min == mins;
         p.rect_filled(
@@ -227,7 +227,7 @@ pub(crate) fn panel(
         let g = p.layout_no_wrap(label.to_string(), FontId::proportional(12.0), lk.text);
         let label_w = g.size().x + if !primary && m.archived > 0 { 30.0 } else { 20.0 };
         let b = Rect::from_min_size(pos2(bx, by + 34.0), vec2(label_w, 28.0));
-        let r = ui.interact(b, Id::new(("eve-mem-btn", label)), Sense::click());
+        let r = ui.interact(b, Id::unique(("eve-mem-btn", label)), Sense::click());
         let enabled = primary || m.archived > 0;
         let fill = if primary {
             lk.accent

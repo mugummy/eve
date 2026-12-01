@@ -63,7 +63,7 @@ fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
 
 /// 달 버튼: 웹 페이지 다크 모드 켬/끔. 누르면 true
 pub(crate) fn moon_button(ui: &mut Ui, lk: &Look, r: Rect, on: bool) -> bool {
-    let id = Id::new(("eve-moon-btn", r.min.x as i32, r.min.y as i32));
+    let id = Id::unique(("eve-moon-btn", r.min.x as i32, r.min.y as i32));
     let resp = ui.interact(r, id, Sense::click());
     let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
     let t = ui.ctx().animate_bool_with_time(id.with("on"), on, motion::SHORT);
@@ -82,7 +82,7 @@ pub(crate) fn moon_button(ui: &mut Ui, lk: &Look, r: Rect, on: bool) -> bool {
 
 /// 방패 버튼. 막은 수가 있으면 작은 숫자. 누르면 true
 pub(crate) fn shield_button(ui: &mut Ui, lk: &Look, r: Rect, blocked: u32, on: bool) -> bool {
-    let id = Id::new(("eve-shield-btn", r.min.x as i32, r.min.y as i32));
+    let id = Id::unique(("eve-shield-btn", r.min.x as i32, r.min.y as i32));
     let resp = ui.interact(r, id, Sense::click());
     let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
     let p = ui.painter();
@@ -120,14 +120,14 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     let card = Rect::from_min_size(pos2(x, y), vec2(w, h));
     let p = ui.painter().clone();
     lk.card(&p, card, radius::FLOAT, Depth::Float);
-    let _ = ui.interact(card, Id::new("eve-site-card"), Sense::click());
+    let _ = ui.interact(card, Id::unique("eve-site-card"), Sense::click());
     let pad = 16.0;
     let mut yy = card.min.y + pad;
     let title = if s.host.is_empty() { "이 페이지".to_string() } else { s.host.clone() };
     let tr = Rect::from_min_max(pos2(card.min.x + pad, yy), pos2(card.max.x - 44.0, yy + 20.0));
     p.with_clip_rect(tr).text(tr.min, Align2::LEFT_TOP, title, FontId::proportional(14.0), lk.text);
     let close = Rect::from_min_size(pos2(card.max.x - 36.0, card.min.y + 10.0), vec2(26.0, 26.0));
-    let cr = ui.interact(close, Id::new("eve-site-close"), Sense::click());
+    let cr = ui.interact(close, Id::unique("eve-site-close"), Sense::click());
     if cr.hovered() {
         p.rect_filled(close, 13.0_f32, lk.hover);
     }
@@ -156,7 +156,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
             );
         }
         let sw = Rect::from_min_size(pos2(card.max.x - pad - 36.0, yy + 6.0), vec2(36.0, 20.0));
-        enabled && switch(ui, lk, sw, on, Id::new(("eve-site-sw", key)))
+        enabled && switch(ui, lk, sw, on, Id::unique(("eve-site-sw", key)))
     };
     let shield_detail = if !s.shield_enabled {
         "광고 차단이 전체 꺼져 있습니다".to_string()
@@ -200,7 +200,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
 
     // 사용자 CSS: 접혀 있으면 한 줄, 펼치면 입력칸과 적용 버튼
     let css_row = Rect::from_min_size(pos2(card.min.x + 8.0, yy), vec2(w - 16.0, 30.0));
-    let resp = ui.interact(css_row, Id::new("eve-site-css-row"), Sense::click());
+    let resp = ui.interact(css_row, Id::unique("eve-site-css-row"), Sense::click());
     if resp.hovered() {
         p.rect_filled(css_row, CornerRadius::same(radius::CONTROL), lk.hover);
     }
@@ -230,14 +230,14 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
         child.add_sized(
             er.shrink(6.0).size(),
             egui::TextEdit::multiline(draft)
-                .id(Id::new("eve-site-css"))
+                .id(Id::unique("eve-site-css"))
                 .frame(egui::Frame::NONE)
                 .font(FontId::monospace(12.0))
                 .text_color(lk.text)
                 .hint_text("body { font-size: 18px }"),
         );
         let apply = Rect::from_min_size(pos2(card.max.x - pad - 64.0, er.max.y + 8.0), vec2(64.0, 28.0));
-        let ar = ui.interact(apply, Id::new("eve-site-css-apply"), Sense::click());
+        let ar = ui.interact(apply, Id::unique("eve-site-css-apply"), Sense::click());
         p.rect_filled(apply, 14.0_f32, if ar.hovered() { lk.accent.gamma_multiply(0.85) } else { lk.accent });
         p.text(apply.center(), Align2::CENTER_CENTER, "적용", FontId::proportional(12.0), lk.on_accent);
         if ar.clicked() {
@@ -256,7 +256,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
         format!("저장된 로그인 {}개", s.logins)
     };
     let lr = Rect::from_min_size(pos2(card.min.x + pad + 20.0, by + 4.0), vec2(140.0, 22.0));
-    let lresp = ui.interact(lr, Id::new("eve-site-logins"), Sense::click());
+    let lresp = ui.interact(lr, Id::unique("eve-site-logins"), Sense::click());
     p.text(
         pos2(lr.min.x, lr.center().y),
         Align2::LEFT_CENTER,
@@ -273,7 +273,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
         lk.text_dim,
     );
     let b = Rect::from_min_size(pos2(card.max.x - pad - g.size().x - 16.0, by + 3.0), vec2(g.size().x + 16.0, 24.0));
-    let br = ui.interact(b, Id::new("eve-site-shield-all"), Sense::click());
+    let br = ui.interact(b, Id::unique("eve-site-shield-all"), Sense::click());
     p.rect_filled(b, 12.0_f32, if br.hovered() { lk.selected } else { lk.hover });
     p.galley(pos2(b.min.x + 8.0, b.center().y - g.size().y / 2.0), g, lk.text_dim);
     if br.clicked() {
@@ -288,7 +288,7 @@ pub(crate) fn save_login_card(ui: &mut Ui, lk: &Look, page: Rect, s: &SaveLogin,
     let card = Rect::from_min_size(pos2(page.max.x - w - 12.0, page.min.y + 12.0), vec2(w, 112.0));
     let p = ui.painter().clone();
     lk.card(&p, card, radius::FLOAT, Depth::Float);
-    let _ = ui.interact(card, Id::new("eve-login-card"), Sense::click());
+    let _ = ui.interact(card, Id::unique("eve-login-card"), Sense::click());
     icons::paint(&p, Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(16.0, 16.0)), Icon::Key, lk.accent);
     let title = if s.update { "비밀번호를 바꿔 저장할까요?" } else { "비밀번호를 저장할까요?" };
     p.text(card.min + vec2(40.0, 16.0), Align2::LEFT_TOP, title, FontId::proportional(13.0), lk.text);
@@ -303,7 +303,7 @@ pub(crate) fn save_login_card(ui: &mut Ui, lk: &Look, page: Rect, s: &SaveLogin,
     ] {
         let g = p.layout_no_wrap(label.to_string(), FontId::proportional(12.0), lk.text);
         let b = Rect::from_min_size(pos2(x - g.size().x - 24.0, card.max.y - 40.0), vec2(g.size().x + 24.0, 28.0));
-        let r = ui.interact(b, Id::new(("eve-login-btn", label)), Sense::click());
+        let r = ui.interact(b, Id::unique(("eve-login-btn", label)), Sense::click());
         let fill = if primary {
             lk.accent
         } else if r.hovered() {
@@ -362,12 +362,12 @@ pub(crate) fn login_menu(ui: &mut Ui, lk: &Look, page: Rect, m: &LoginMenu, out:
     let card = Rect::from_min_size(pos2(x, y), vec2(w, h));
     let p = ui.painter().clone();
     lk.card(&p, card, 12, Depth::Float);
-    let _ = ui.interact(card, Id::new("eve-login-menu"), Sense::click());
+    let _ = ui.interact(card, Id::unique("eve-login-menu"), Sense::click());
     let mut yy = card.min.y + 6.0;
     let mut row = |ui: &mut Ui, key: usize, icon: Icon, title: &str, detail: &str| -> bool {
         let r = Rect::from_min_size(pos2(card.min.x + 6.0, yy), vec2(w - 12.0, row_h));
         yy += row_h;
-        let resp = ui.interact(r, Id::new(("eve-login-menu-row", key)), Sense::click());
+        let resp = ui.interact(r, Id::unique(("eve-login-menu-row", key)), Sense::click());
         if resp.hovered() {
             p.rect_filled(r, CornerRadius::same(radius::CONTROL), lk.selected);
         }
@@ -405,7 +405,7 @@ pub(crate) fn login_menu(ui: &mut Ui, lk: &Look, page: Rect, m: &LoginMenu, out:
         [pos2(card.min.x + 1.0, fr.min.y - 2.0), pos2(card.max.x - 1.0, fr.min.y - 2.0)],
         Stroke::new(1.0_f32, lk.edge),
     );
-    let resp = ui.interact(fr, Id::new("eve-login-menu-manage"), Sense::click());
+    let resp = ui.interact(fr, Id::unique("eve-login-menu-manage"), Sense::click());
     p.text(
         pos2(fr.min.x + 10.0, fr.center().y),
         Align2::LEFT_CENTER,
@@ -432,7 +432,7 @@ pub(crate) fn fill_chips(ui: &mut Ui, lk: &Look, page: Rect, users: &[String], o
             pos2(page.max.x - g.size().x - 52.0, page.min.y + 12.0 + i as f32 * 36.0),
             vec2(g.size().x + 40.0, 30.0),
         );
-        let resp = ui.interact(r, Id::new(("eve-fill-chip", i)), Sense::click());
+        let resp = ui.interact(r, Id::unique(("eve-fill-chip", i)), Sense::click());
         lk.card(&p, r, 15, Depth::Float);
         if resp.hovered() {
             p.rect_filled(r.shrink(1.0), 14.0_f32, lk.hover);

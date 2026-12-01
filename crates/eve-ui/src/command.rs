@@ -793,7 +793,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
         ps.sel = ps.sel.min(items.len() - 1);
     }
 
-    let scrim = ui.interact(screen, Id::new("eve-pal-scrim"), Sense::click());
+    let scrim = ui.interact(screen, Id::unique("eve-pal-scrim"), Sense::click());
     if dock.is_none() {
         ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha(90));
     }
@@ -833,7 +833,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
 
     // 입력칸
     let edit_rect = Rect::from_min_max(card.min + vec2(48.0, 10.0), pos2(card.max.x - 16.0, card.min.y + INPUT - 10.0));
-    let edit_id = Id::new("eve-pal-edit");
+    let edit_id = Id::unique("eve-pal-edit");
     let mut child = ui
         .new_child(egui::UiBuilder::new().max_rect(edit_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let resp = child.add(
@@ -888,12 +888,12 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
         if row.max.y > list_clip.max.y + 0.5 {
             break;
         }
-        let r = ui.interact(row, Id::new(("eve-pal-row", i)), Sense::click());
+        let r = ui.interact(row, Id::unique(("eve-pal-row", i)), Sense::click());
         if r.hovered() && pointer_moved {
             ps.sel = i;
         }
         let on = ps.sel == i;
-        let t = ui.ctx().animate_bool_with_time(Id::new(("eve-pal-row-h", i)), on, motion::COLOR);
+        let t = ui.ctx().animate_bool_with_time(Id::unique(("eve-pal-row-h", i)), on, motion::COLOR);
         p.rect_filled(row, CornerRadius::same(radius::CONTROL), lerp(Color32::TRANSPARENT, lk.selected, t));
         let mut tx = row.min.x + 12.0;
         if let Some(icon) = it.icon {

@@ -72,7 +72,7 @@ pub fn chrome(
         bars.push((Rect::from_center_size(pos2(span.center().x, hy), vec2(span.width(), GAP)), 1));
     }
     for (bar, axis) in bars {
-        let id = Id::new(("eve-tile-div", axis));
+        let id = Id::unique(("eve-tile-div", axis));
         let r = ui.interact(bar, id, Sense::click_and_drag());
         let hot = r.hovered() || r.dragged();
         let t = ui.ctx().animate_bool_with_time(id, hot, motion::COLOR);
@@ -112,7 +112,7 @@ pub fn chrome(
         // 마우스를 올린 타일의 오른쪽 위에 "타일에서 빼기"
         if ui.rect_contains_pointer(*pane) {
             let b = Rect::from_min_size(pos2(pane.max.x - 34.0, pane.min.y + 8.0), vec2(26.0, 26.0));
-            let id = Id::new(("eve-tile-x", k));
+            let id = Id::unique(("eve-tile-x", k));
             let r = ui.interact(b, id, Sense::click());
             let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::COLOR);
             lk.card(&p, b, 13, Depth::Float);
@@ -157,8 +157,8 @@ const PEEK_BAR: f32 = 44.0;
 
 /// Peek: 페이지 위에 창 폭 80% 카드로 띄우고 뒤를 어둡게. 오른쪽 위에 탭으로 열기·옆에 타일로·닫기
 pub fn peek(ui: &mut Ui, lk: &Look, screen: Rect, title: &str, url: &str) -> PeekOut {
-    let t = ui.ctx().animate_bool_with_time(Id::new("eve-peek-in"), true, motion::MEDIUM);
-    let scrim = ui.interact(screen, Id::new("eve-peek-scrim"), Sense::click());
+    let t = ui.ctx().animate_bool_with_time(Id::unique("eve-peek-in"), true, motion::MEDIUM);
+    let scrim = ui.interact(screen, Id::unique("eve-peek-scrim"), Sense::click());
     ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha((110.0 * t) as u8));
     let size = vec2(screen.width() * 0.8, screen.height() * 0.86);
     // 살짝 아래에서 떠오른다
@@ -177,7 +177,7 @@ pub fn peek(ui: &mut Ui, lk: &Look, screen: Rect, title: &str, url: &str) -> Pee
     for (label, icon, key) in buttons.iter().rev() {
         x -= 32.0;
         let b = Rect::from_min_size(pos2(x, bar.center().y - 16.0), vec2(32.0, 32.0));
-        let id = Id::new(("eve-peek-btn", *key));
+        let id = Id::unique(("eve-peek-btn", *key));
         let r = ui.interact(b, id, Sense::click());
         let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::COLOR);
         p.rect_filled(b, radius::CONTROL, lerp(Color32::TRANSPARENT, lk.hover, h));

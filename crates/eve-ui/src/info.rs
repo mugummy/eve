@@ -33,12 +33,12 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, area: Rect, c: &InfoCard, out: &mut V
     let card = Rect::from_min_size(pos2(area.max.x - w - 12.0, area.max.y - h - 12.0), vec2(w, h));
     let p = ui.painter().clone();
     lk.card(&p, card, radius::FLOAT, Depth::Float);
-    let _ = ui.interact(card, Id::new("eve-info-card"), Sense::click());
+    let _ = ui.interact(card, Id::unique("eve-info-card"), Sense::click());
     icons::paint(&p, Rect::from_min_size(card.min + vec2(16.0, 15.0), vec2(16.0, 16.0)), Icon::Sparkle, lk.accent);
     let tr = Rect::from_min_max(card.min + vec2(40.0, 13.0), pos2(card.max.x - 40.0, card.min.y + 34.0));
     p.with_clip_rect(tr).text(tr.min, Align2::LEFT_TOP, &c.title, FontId::proportional(13.5), lk.text);
     let close = Rect::from_min_size(pos2(card.max.x - 34.0, card.min.y + 9.0), vec2(26.0, 26.0));
-    let cr = ui.interact(close, Id::new("eve-info-close"), Sense::click());
+    let cr = ui.interact(close, Id::unique("eve-info-close"), Sense::click());
     if cr.hovered() {
         p.rect_filled(close, 13.0_f32, lk.hover);
     }
@@ -61,7 +61,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, area: Rect, c: &InfoCard, out: &mut V
             if r.min.x < card.min.x + 8.0 {
                 break;
             }
-            let resp = ui.interact(r, Id::new(("eve-info-btn", i)), Sense::click());
+            let resp = ui.interact(r, Id::unique(("eve-info-btn", i)), Sense::click());
             let fill = if b.primary {
                 if resp.hovered() { lk.accent.gamma_multiply(0.88) } else { lk.accent }
             } else if resp.hovered() {

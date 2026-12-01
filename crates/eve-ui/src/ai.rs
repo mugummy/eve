@@ -157,7 +157,7 @@ impl AiUi {
 
 /// ✦ 버튼 (사이드바·레일·상단 줄). 패널이 열려 있으면 강조. 누르면 true
 pub(crate) fn button(ui: &mut Ui, lk: &Look, r: Rect, open: bool) -> bool {
-    let id = Id::new(("eve-ai-toggle", r.min.x as i32, r.min.y as i32));
+    let id = Id::unique(("eve-ai-toggle", r.min.x as i32, r.min.y as i32));
     let resp = ui.interact(r, id, Sense::click());
     let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), crate::tokens::motion::COLOR);
     let t = ui.ctx().animate_bool_with_time(id.with("on"), open, crate::tokens::motion::SHORT);
@@ -179,7 +179,7 @@ fn caution(lk: &Look) -> Color32 {
 
 /// 작은 둥근 아이콘 버튼
 fn icon_btn(ui: &mut Ui, lk: &Look, r: Rect, icon: Icon, tip: &str, key: &str) -> bool {
-    let resp = ui.interact(r, Id::new(("eve-ai-btn", key)), Sense::click());
+    let resp = ui.interact(r, Id::unique(("eve-ai-btn", key)), Sense::click());
     if resp.hovered() {
         ui.painter().rect_filled(r, CornerRadius::same(radius::CONTROL), lk.hover);
     }
@@ -204,7 +204,7 @@ fn text_btn(
 ) -> (bool, Rect) {
     let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.5), lk.text);
     let r = Rect::from_min_max(pos2(right.x - g.size().x - 28.0, right.y), pos2(right.x, right.y + 30.0));
-    let resp = ui.interact(r, Id::new(("eve-ai-tbtn", key)), if enabled { Sense::click() } else { Sense::hover() });
+    let resp = ui.interact(r, Id::unique(("eve-ai-tbtn", key)), if enabled { Sense::click() } else { Sense::hover() });
     let fill = match (primary, enabled, resp.hovered()) {
         (true, true, h) => {
             if h {
@@ -238,7 +238,7 @@ fn field(ui: &mut Ui, lk: &Look, r: Rect, text: &mut String, id: &str, hint: &st
     child.add_sized(
         inner.size(),
         egui::TextEdit::singleline(text)
-            .id(Id::new(("eve-ai-field", id)))
+            .id(Id::unique(("eve-ai-field", id)))
             .frame(egui::Frame::NONE)
             .password(password)
             .font(FontId::proportional(13.0))
@@ -254,7 +254,7 @@ fn segmented(ui: &mut Ui, lk: &Look, r: Rect, labels: &[&str], sel: usize, key: 
     let mut out = None;
     for (i, l) in labels.iter().enumerate() {
         let cell = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height())).shrink(3.0);
-        let resp = ui.interact(cell, Id::new(("eve-ai-seg", key, i)), Sense::click());
+        let resp = ui.interact(cell, Id::unique(("eve-ai-seg", key, i)), Sense::click());
         if i == sel {
             lk.card(ui.painter(), cell, radius::CONTROL - 2, Depth::Panel);
         } else if resp.hovered() {
@@ -359,7 +359,7 @@ fn push_seg(job: &mut LayoutJob, s: &str, mut f: TextFormat, bold: bool, lk: &Lo
 pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rect, out: &mut Vec<Action>) {
     let p = ui.painter().clone();
     lk.card(&p, rect, radius::PANEL, Depth::Panel);
-    let _ = ui.interact(rect, Id::new("eve-ai-panel"), Sense::click());
+    let _ = ui.interact(rect, Id::unique("eve-ai-panel"), Sense::click());
     let pad = 14.0;
 
     // 머리
@@ -473,7 +473,7 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
         p.with_clip_rect(title_r).text(title_r.min, Align2::LEFT_TOP, &c.title, FontId::proportional(13.0), lk.text);
         // 오른쪽 위: 권한 설정으로
         let link = Rect::from_min_size(pos2(card.max.x - 70.0, card.min.y + 10.0), vec2(60.0, 20.0));
-        let lr = ui.interact(link, Id::new("eve-ai-confirm-perm"), Sense::click());
+        let lr = ui.interact(link, Id::unique("eve-ai-confirm-perm"), Sense::click());
         p.text(
             link.right_center(),
             Align2::RIGHT_CENTER,
@@ -552,7 +552,7 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
     p.rect_stroke(input, CornerRadius::same(14), Stroke::new(1.0_f32, lk.edge), StrokeKind::Inside);
     let send_r = Rect::from_min_size(pos2(input.max.x - 38.0, input.max.y - 38.0), vec2(30.0, 30.0));
     let edit_r = Rect::from_min_max(input.min + vec2(12.0, 11.0), pos2(send_r.min.x - 6.0, input.max.y - 9.0));
-    let id = Id::new("eve-ai-input");
+    let id = Id::unique("eve-ai-input");
     let has_focus = ui.memory(|m| m.has_focus(id));
     // Enter는 보내기, Shift+Enter는 줄 바꿈
     let enter = has_focus && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
@@ -578,7 +578,7 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
         st.focus_input = false;
     }
     let can_send = !v.busy && !st.input.trim().is_empty();
-    let sresp = ui.interact(send_r, Id::new("eve-ai-send"), Sense::click());
+    let sresp = ui.interact(send_r, Id::unique("eve-ai-send"), Sense::click());
     let (fill, icon, color) = if v.busy {
         (if sresp.hovered() { lk.selected } else { lk.float }, Icon::Stop, lk.text)
     } else if can_send {
@@ -619,7 +619,7 @@ fn empty_chat(ui: &mut Ui, lk: &Look, st: &mut AiUi, list: Rect, out: &mut Vec<A
     let w = (list.width() - 40.0).min(300.0);
     for (i, (s, ext)) in suggestions.iter().enumerate() {
         let r = Rect::from_min_size(pos2(c.x - w / 2.0, y), vec2(w, 34.0));
-        let resp = ui.interact(r, Id::new(("eve-ai-suggest", i)), Sense::click());
+        let resp = ui.interact(r, Id::unique(("eve-ai-suggest", i)), Sense::click());
         p.rect_filled(r, 17.0_f32, if resp.hovered() { lk.selected } else { lk.hover });
         icons::paint(
             &p,
@@ -768,7 +768,7 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
         ];
         for (id, name, detail) in models {
             let r = Rect::from_min_size(pos2(x0, y), vec2(w, 34.0));
-            let resp = ui.interact(r, Id::new(("eve-ai-model", id)), Sense::click());
+            let resp = ui.interact(r, Id::unique(("eve-ai-model", id)), Sense::click());
             let on = s.model == id;
             if on || resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(radius::CONTROL), if on { lk.selected } else { lk.hover });
@@ -896,8 +896,11 @@ fn policy_pick(ui: &mut Ui, lk: &Look, r: Rect, sel: u8, sensitive: bool, key: &
     for (i, l) in labels.iter().enumerate() {
         let cell = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height())).shrink(2.0);
         let locked = sensitive && i == 0;
-        let resp =
-            ui.interact(cell, Id::new(("eve-ai-perm", key, i)), if locked { Sense::hover() } else { Sense::click() });
+        let resp = ui.interact(
+            cell,
+            Id::unique(("eve-ai-perm", key, i)),
+            if locked { Sense::hover() } else { Sense::click() },
+        );
         let on = sel as usize == i;
         if on {
             let c = match i {
@@ -975,7 +978,7 @@ fn perms_view(ui: &mut Ui, lk: &Look, _st: &mut AiUi, v: &AiView, body: Rect, ou
                         FontId::proportional(11.0),
                         lk.text_faint,
                     );
-                    let resp = ui.interact(tr, Id::new(("eve-ai-perm-row", row.key)), Sense::hover());
+                    let resp = ui.interact(tr, Id::unique(("eve-ai-perm-row", row.key)), Sense::hover());
                     resp.on_hover_text(row.detail);
                     if let Some(n) = policy_pick(ui, lk, pick, row.policy, row.sensitive, row.key) {
                         let policy = ["allow", "ask", "block"][n as usize].to_string();
@@ -1048,7 +1051,7 @@ fn perms_view(ui: &mut Ui, lk: &Look, _st: &mut AiUi, v: &AiView, body: Rect, ou
                     lk.text_faint,
                 );
                 let sw = Rect::from_min_size(pos2(r.max.x - 40.0, r.min.y + 8.0), vec2(36.0, 20.0));
-                if crate::site::switch(ui, lk, sw, v.mask, Id::new("eve-ai-mask")) {
+                if crate::site::switch(ui, lk, sw, v.mask, Id::unique("eve-ai-mask")) {
                     out.push(Action::Command(Command::AiToggleMask));
                 }
                 ui.add_space(8.0);
@@ -1088,7 +1091,7 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
     let resp = child.add_sized(
         inner.size(),
         egui::TextEdit::multiline(&mut st.ext_input)
-            .id(Id::new("eve-ai-ext-input"))
+            .id(Id::unique("eve-ai-ext-input"))
             .frame(egui::Frame::NONE)
             .font(FontId::proportional(13.0))
             .text_color(lk.text)
@@ -1167,7 +1170,7 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
                 lk.text_faint,
             );
             let sw = Rect::from_min_size(pos2(row.max.x - 76.0, row.center().y - 10.0), vec2(36.0, 20.0));
-            if crate::site::switch(ui, lk, sw, e.enabled, Id::new(("eve-ext-sw", i))) {
+            if crate::site::switch(ui, lk, sw, e.enabled, Id::unique(("eve-ext-sw", i))) {
                 out.push(Action::Command(Command::ExtToggle(i)));
             }
             let del = Rect::from_min_size(pos2(row.max.x - 30.0, row.center().y - 14.0), vec2(28.0, 28.0));
@@ -1283,7 +1286,7 @@ fn code_box(ui: &mut Ui, lk: &Look, text: &mut String, key: &str, w: f32, h: f32
                 ui.add_sized(
                     vec2(w - 18.0, h),
                     egui::TextEdit::multiline(text)
-                        .id(Id::new(("eve-ai-code-edit", key)))
+                        .id(Id::unique(("eve-ai-code-edit", key)))
                         .frame(egui::Frame::NONE)
                         .code_editor()
                         .font(FontId::monospace(11.5))

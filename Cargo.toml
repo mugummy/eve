@@ -25,9 +25,9 @@ eve-ui = { path = "crates/eve-ui" }
 servo = { version = "0.8", default-features = false, features = ["bundled", "clipboard", "js_jit", "multiprocess"] }
 winit = "0.30.13"
 dpi = "0.1"
-egui = "0.34.3"
-egui_glow = { version = "0.34.3", features = ["winit"] }
-egui-winit = { version = "0.34.3", default-features = false, features = ["clipboard", "links"] }
+egui = "0.37"
+egui_glow = { version = "0.37", features = ["winit"] }
+egui-winit = { version = "0.37", default-features = false, features = ["clipboard", "links"] }
 memmap2 = "0.9"
 # Servo의 메모리 보고서 콜백 타입이 이 크레이트에만 있다 (servo와 같은 버전으로 고정)
 servo-base = "=0.8.0"

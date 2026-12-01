@@ -387,9 +387,9 @@ pub fn draw(
             // 끌어 옮기기 (카드 전체), 크기 조절 (오른쪽 아래), 삭제 (오른쪽 위)
             let grip = Rect::from_min_size(r.max - vec2(22.0, 22.0), vec2(20.0, 20.0));
             let close = Rect::from_min_size(pos2(r.max.x - 30.0, r.min.y + 6.0), vec2(24.0, 24.0));
-            let body = ui.interact(r, Id::new(("eve-dash-move", i)), Sense::drag());
-            let gr = ui.interact(grip, Id::new(("eve-dash-size", i)), Sense::drag());
-            let cr = ui.interact(close, Id::new(("eve-dash-del", i)), Sense::click());
+            let body = ui.interact(r, Id::unique(("eve-dash-move", i)), Sense::drag());
+            let gr = ui.interact(grip, Id::unique(("eve-dash-size", i)), Sense::drag());
+            let cr = ui.interact(close, Id::unique(("eve-dash-del", i)), Sense::click());
             p.text(r.center(), Align2::CENTER_CENTER, w.kind.name(), FontId::proportional(14.0), lk.text_dim);
             for k in 0..3 {
                 let o = 4.0 + k as f32 * 4.0;
@@ -533,8 +533,9 @@ fn widget_body(
                 FontId::proportional(20.0),
                 lk.text,
             );
-            let resp = ui.interact(bx, Id::new(("eve-dash-search", i)), Sense::click());
-            let h = ui.ctx().animate_bool_with_time(Id::new(("eve-dash-search-h", i)), resp.hovered(), motion::COLOR);
+            let resp = ui.interact(bx, Id::unique(("eve-dash-search", i)), Sense::click());
+            let h =
+                ui.ctx().animate_bool_with_time(Id::unique(("eve-dash-search-h", i)), resp.hovered(), motion::COLOR);
             p.rect_filled(bx, CornerRadius::same(radius::CONTROL + 2), lerp(lk.hover, lk.selected, h));
             p.rect_stroke(
                 bx,
@@ -576,7 +577,7 @@ fn widget_body(
             let resp = child.add_sized(
                 er.size(),
                 egui::TextEdit::multiline(&mut d.memo)
-                    .id(Id::new(("eve-dash-memo", i)))
+                    .id(Id::unique(("eve-dash-memo", i)))
                     .frame(egui::Frame::NONE)
                     .font(FontId::proportional(14.0))
                     .text_color(lk.text)
@@ -623,7 +624,7 @@ fn favorites(ui: &mut Ui, lk: &Look, d: &mut Dashboard, i: usize, r: Rect, recen
         let origin = pos2(inner.min.x + cx as f32 * (cell.x + gx) + gx / 2.0, inner.min.y + cy as f32 * cell.y);
         let tile = Rect::from_min_size(origin + vec2((cell.x - icon) / 2.0, 0.0), vec2(icon, icon));
         let hit = Rect::from_min_size(origin, cell);
-        let id = Id::new(("eve-fav", i, k));
+        let id = Id::unique(("eve-fav", i, k));
         let resp = ui.interact(hit, id, Sense::click());
         let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
         // 올리면 2px 떠오르고, 누르면 96%
@@ -730,7 +731,7 @@ fn todo(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, i: usize, r:
             break;
         }
         let row = Rect::from_min_size(pos2(r.min.x + pad, y), vec2(r.width() - 2.0 * pad, row_h));
-        let id = Id::new(("eve-todo", i, k));
+        let id = Id::unique(("eve-todo", i, k));
         let resp = ui.interact(row, id, Sense::click());
         let c = pos2(row.min.x + 9.0, row.center().y);
         if t.done {
@@ -767,7 +768,7 @@ fn todo(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, i: usize, r:
     let edit = child.add_sized(
         input_r.size(),
         egui::TextEdit::singleline(&mut st.todo_input)
-            .id(Id::new(("eve-todo-input", i)))
+            .id(Id::unique(("eve-todo-input", i)))
             .frame(egui::Frame::NONE)
             .margin(vec2(10.0, 6.0))
             .font(FontId::proportional(13.0))
@@ -799,8 +800,8 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
             pos2(rect.max.x - 160.0, rect.min.y),
             pos2(rect.max.x, rect.min.y + 80.0),
         ));
-        let t = ui.ctx().animate_bool_with_time(Id::new("eve-dash-pen"), near, motion::SHORT);
-        let resp = ui.interact(pen, Id::new("eve-dash-pen-btn"), Sense::click());
+        let t = ui.ctx().animate_bool_with_time(Id::unique("eve-dash-pen"), near, motion::SHORT);
+        let resp = ui.interact(pen, Id::unique("eve-dash-pen-btn"), Sense::click());
         p.circle_filled(pen.center(), 18.0, lk.hover.gamma_multiply(0.4 + 0.6 * t));
         icons::paint(&p, pen.shrink(10.0), Icon::Edit, lerp(lk.text_faint, lk.text, t));
         if resp.on_hover_text("대시보드 편집").clicked() {
@@ -820,7 +821,7 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
     let mut x = bar.min.x + 8.0;
     for (k, (label, w)) in labels.iter().zip(&widths).enumerate() {
         let b = Rect::from_min_size(pos2(x, bar.min.y + 6.0), vec2(*w, 32.0));
-        let resp = ui.interact(b, Id::new(("eve-dash-tool", k)), Sense::click());
+        let resp = ui.interact(b, Id::unique(("eve-dash-tool", k)), Sense::click());
         let primary = k == 2;
         let fill = if primary {
             lk.accent
@@ -869,7 +870,7 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
                 pos2(g.min.x + 8.0, g.min.y + 38.0 + k as f32 * 36.0),
                 vec2(g.width() - 16.0, 34.0),
             );
-            let resp = ui.interact(row, Id::new(("eve-dash-add", k)), Sense::click());
+            let resp = ui.interact(row, Id::unique(("eve-dash-add", k)), Sense::click());
             if resp.hovered() {
                 p.rect_filled(row, CornerRadius::same(radius::CONTROL), lk.selected);
             }
