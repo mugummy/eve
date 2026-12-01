@@ -56,6 +56,29 @@ jobs:
       - name: Clippy
         shell: bash
         run: cargo clippy -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui -p eve-shield -p eve-vault -p eve-net -p eve-ai -p eve-update --tests -- -D warnings 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      # 크롬 엔진(CEF): 코덱 빌드가 릴리스에 있으면 그것을, 아직 없으면 공식 배포판(코덱 없음)을 받는다
+      - name: CEF 종류 고르기 (Linux)
+        id: cefkind
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          url="https://github.com/${{ github.repository }}/releases/download/cef-158.0.6-codecs/cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_linux64_minimal.tar.bz2"
+          if curl -fsIL -o /dev/null "$url"; then echo "official=0" >> "$GITHUB_OUTPUT"; else echo "official=1" >> "$GITHUB_OUTPUT"; fi
+      - name: CEF 캐시 (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/cef
+          key: cef-158.0.6-linux64-official${{ steps.cefkind.outputs.official }}
+      - name: CEF 받기와 크롬 엔진 시험 (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash tools/cef/fetch-test.sh
+          EVE_CEF_OFFICIAL=${{ steps.cefkind.outputs.official }} bash tools/cef/fetch.sh linux64 ~/cef | tee cef.txt
+          export CEF_PATH="$(tail -1 cef.txt | cut -d= -f2-)" LD_LIBRARY_PATH="$(tail -1 cef.txt | cut -d= -f2-)"
+          cargo test -p eve-engine --no-default-features --features cef --lib 2>&1 | tee out.txt; test ${PIPESTATUS[0]} -eq 0
+          cargo test -p eve-engine --no-default-features --features cef --test cef_smoke 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
       # 실패하면 원인 줄을 주석으로 남겨, 로그를 열지 않아도 무엇이 깨졌는지 보이게 한다
       - name: 실패 원인 요약
         if: failure()
