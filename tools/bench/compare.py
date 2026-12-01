@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Eve(크롬 엔진)와 크롬을 같은 조건으로 재서 표로 만든다 (계획 1 Task 8, 설계 9).
+
+  python3 tools/bench/compare.py --probe target/release/examples/probe --chrome <크롬 실행 파일> \
+      [--eve010 <0.1.0 eve 실행 파일>] [--out docs/bench/<날짜>-<os>.md] [--quick]
+
+- 메모리: 탭 1개, 탭 10개를 열고 잠시 둔 뒤 프로세스 트리의 비공유 메모리 (probe와 같은 규칙: tools 안의 probe memory-of)
+- 영상: ffmpeg로 만든 H.264 1080p60, VP9 2160p60 시험 영상을 tests/pages/video.html로 재생 → 끊긴 프레임, 첫 프레임 시간
+  (페이지가 결과를 이 스크립트의 작은 서버로 보내므로 브라우저와 상관없이 같은 방법으로 받는다)
+- 판정: Eve의 탭 10개 메모리가 크롬보다 많거나, 영상 끊긴 프레임 비율이 크롬보다 1%p 넘게 많거나, 크롬은 재생하는데 Eve는 못 하면 실패 (종료 코드 1)
+"""
+
+import argparse
+import http.server
+import json
+import os
+import platform
+import shutil
+import socketserver
+import subprocess
+import sys
+import socket
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PAGES = ROOT / "tests" / "pages"
+
+# 탭 10개: 로컬 1개 + 실제 사이트 9개 (사이트 사정으로 바뀔 수 있어 매번 같은 목록을 쓴다)
+SITES = [
+    "{local}/hello.html",
+    "https://ko.wikipedia.org/wiki/Rust_(%ED%94%84%EB%A1%9C%EA%B7%B8%EB%9E%98%EB%B0%8D_%EC%96%B8%EC%96%B4)",
+    "https://www.naver.com/",
+    "https://www.youtube.com/",
+    "https://github.com/servo/servo",
+    "https://en.wikipedia.org/wiki/Web_browser",
+    "https://news.ycombinator.com/",
+    "https://developer.mozilla.org/en-US/docs/Web/HTML",
+    "https://www.rust-lang.org/",
+    "https://www.bbc.com/news",
+]
+VIDEOS = {
+    # 이름: (ffmpeg 인자, 파일, video.html type)
+    "h264": (["-s", "1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p"], "t264.mp4", 'video/mp4; codecs="avc1.640028"'),
+    "vp9": (["-s", "3840x2160", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "12M"], "tvp9.webm", 'video/webm; codecs="vp9"'),
+}
+DROP_TOLERANCE = 0.01  # 크롬보다 1%p까지는 같은 것으로 본다
+
+
+# ---------- 판정과 표 (시험: tools/bench/test_compare.py) ----------
+
+def _drop_ratio(v):
+    return v.get("dropped", 0) / v["total"] if v.get("total") else None
+
+
+def verdict(eve, chrome):
+    """Eve가 크롬보다 나쁜 점 목록 (비어 있으면 통과)"""
+    problems = []
+    e10 = eve.get("memory", {}).get("10", {}).get("total_private_mb")
+    c10 = chrome.get("memory", {}).get("10", {}).get("total_private_mb")
+    # 0 이하는 측정 실패라 비교하지 않는다
+    if e10 is not None and c10 and c10 > 0 and e10 > c10:
+        problems.append(f"탭 10개 메모리: Eve {e10} MB > 크롬 {c10} MB")
+    for name, cv in chrome.get("video", {}).items():
+        ev = eve.get("video", {}).get(name)
+        if ev is None:
+            continue
+        cr, er = _drop_ratio(cv), _drop_ratio(ev)
+        if cr is not None and er is None:
+            problems.append(f"영상 {name}: Eve에서 재생되지 않음 ({ev.get('error') or '프레임 없음'})")
+        elif cr is not None and er > cr + DROP_TOLERANCE + 1e-9:
+            problems.append(f"영상 {name}: 끊긴 프레임 Eve {er:.1%} > 크롬 {cr:.1%} + 1%p")
+    return problems
+
+
+def _video_cell(v):
+    if not v:
+        return "-"
+    if not v.get("total"):
+        return f"재생 안 됨 ({v.get('error') or '-'})"
+    ff = v.get("first_frame_ms")
+    return f"{v['dropped']}/{v['total']} ({_drop_ratio(v):.1%})" + (f", 첫 프레임 {ff} ms" if ff is not None else "")
+
+
+def table(results):
+    names = sorted({n for r in results.values() for n in r.get("video", {})})
+    head = "| 대상 | 탭 1개 MB | 탭 10개 MB | " + " | ".join(f"영상 {n} (끊김/전체)" for n in names) + " |"
+    sep = "|" + "---|" * (3 + len(names))
+    rows = []
+    for target, r in results.items():
+        m = r.get("memory", {})
+        cells = [target, m.get("1", {}).get("total_private_mb", "-"), m.get("10", {}).get("total_private_mb", "-")]
+        cells += [_video_cell(r.get("video", {}).get(n)) for n in names]
+        rows.append("| " + " | ".join(str(c) for c in cells) + " |")
+    return "\n".join([head, sep, *rows])
+
+
+# ---------- 측정 ----------
+
+class _Handler(http.server.SimpleHTTPRequestHandler):
+    results = {}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(self.server_root), **kw)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        key = self.path.split("/result/", 1)[-1]
+        try:
+            _Handler.results[key] = json.loads(self.rfile.read(n) or b"{}")
+        except json.JSONDecodeError:
+            _Handler.results[key] = {"error": "결과를 읽지 못함"}
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+def serve(root):
+    """root 폴더를 내놓고 /result/<키> POST를 받는 서버. (주소, 서버)"""
+    _Handler.server_root = root
+    srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_address[1]}", srv
+
+
+def make_videos(root, seconds):
+    for _, (args, name, _) in VIDEOS.items():
+        out = root / name
+        if out.exists():
+            continue
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=rate=60", "-t", str(seconds), *args, str(out)]
+        subprocess.run(cmd, check=True)
+
+
+def _is_root():
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def probe_memory(probe, urls, settle_ms):
+    out = subprocess.run([probe, "memory", *urls, "--settle-ms", str(settle_ms)], capture_output=True, text=True, timeout=600)
+    line = [l for l in out.stdout.splitlines() if l.startswith("{")]
+    if not line:
+        raise RuntimeError(f"probe memory 실패: {out.stderr[-2000:]}")
+    return json.loads(line[-1])
+
+
+def new_tab_url(port, url):
+    """DevTools HTTP로 새 탭을 여는 주소"""
+    return f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(url, safe='/')}"
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def chrome_run(chrome, urls, settle_s, probe):
+    """크롬을 화면 없이 띄워 urls를 탭으로 열고, settle_s초 뒤 프로세스 트리 메모리.
+    화면 없는 크롬은 명령줄에 주소를 여럿 주면 끝나 버리므로(종료 코드 13) 첫 주소만 주고 나머지는 DevTools로 연다"""
+    prof = tempfile.mkdtemp(prefix="eve-bench-chrome-")
+    port = _free_port()
+    args = [chrome, "--headless=new", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={prof}",
+            "--autoplay-policy=no-user-gesture-required", f"--remote-debugging-port={port}"]
+    # Eve와 같은 조건: 루트이거나 EVE_NO_SANDBOX면 둘 다 샌드박스 없이 (Ubuntu 24.04 러너는 사용자 네임스페이스를 막는다)
+    if _is_root() or os.environ.get("EVE_NO_SANDBOX"):
+        args.append("--no-sandbox")
+    p = subprocess.Popen([*args, urls[0]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for u in urls[1:]:
+            for _ in range(50):
+                try:
+                    urllib.request.urlopen(urllib.request.Request(new_tab_url(port, u), method="PUT"), timeout=5).read()
+                    break
+                except OSError:
+                    time.sleep(0.2)
+        time.sleep(settle_s)
+        if p.poll() is not None:
+            raise RuntimeError(f"크롬이 먼저 끝남 (종료 코드 {p.returncode})")
+        out = subprocess.run([probe, "memory-of", str(p.pid)], capture_output=True, text=True, timeout=60)
+        return json.loads(out.stdout.strip().splitlines()[-1])
+    finally:
+        p.terminate()
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        shutil.rmtree(prof, ignore_errors=True)
+
+
+def eve010_memory(eve, url):
+    out = subprocess.run([eve, "--measure", "--timeout", "90", url], capture_output=True, text=True, timeout=300)
+    for l in out.stdout.splitlines():
+        if "MB" in l and ("합계" in l or "total" in l.lower()):
+            return l.strip()
+    return out.stdout.strip().splitlines()[-1] if out.stdout.strip() else "실패"
+
+
+def video_urls(base, key, seconds):
+    out = {}
+    for name, (_, f, typ) in VIDEOS.items():
+        q = f"src={base}/{f}&type={typ}&seconds={seconds}&report={base}/result/{key}-{name}"
+        out[name] = f"{base}/video.html?{q}"
+    return out
+
+
+def wait_results(keys, timeout):
+    end = time.time() + timeout
+    while time.time() < end and not all(k in _Handler.results for k in keys):
+        time.sleep(0.5)
+    return {k: _Handler.results.get(k) for k in keys}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--probe", required=True)
+    ap.add_argument("--chrome", required=True)
+    ap.add_argument("--eve010")
+    ap.add_argument("--out")
+    ap.add_argument("--quick", action="store_true", help="탭 3개, 영상 4초 (시험용)")
+    a = ap.parse_args()
+
+    work = Path(tempfile.mkdtemp(prefix="eve-bench-"))
+    for f in PAGES.iterdir():
+        shutil.copy(f, work / f.name)
+    seconds = 4 if a.quick else 10
+    make_videos(work, seconds + 2)
+    base, _srv = serve(work)
+    sites = [s.format(local=base) for s in SITES]
+    many = sites[:3] if a.quick else sites
+    settle = 3000 if a.quick else 8000
+
+    results = {"Eve (CEF)": {"memory": {}, "video": {}}, "Chrome": {"memory": {}, "video": {}}}
+    results["Eve (CEF)"]["memory"]["1"] = probe_memory(a.probe, sites[:1], settle)
+    results["Eve (CEF)"]["memory"]["10"] = probe_memory(a.probe, many, settle)
+    results["Chrome"]["memory"]["1"] = chrome_run(a.chrome, sites[:1], settle / 1000, a.probe)
+    results["Chrome"]["memory"]["10"] = chrome_run(a.chrome, many, settle / 1000, a.probe)
+
+    for target, key in [("Eve (CEF)", "eve"), ("Chrome", "chrome")]:
+        urls = video_urls(base, key, seconds)
+        for name, url in urls.items():
+            if target == "Eve (CEF)":
+                probe_memory(a.probe, [url], (seconds + 3) * 1000)
+            else:
+                chrome_run(a.chrome, [url], seconds + 3, a.probe)
+            got = wait_results([f"{key}-{name}"], 10)[f"{key}-{name}"]
+            results[target]["video"][name] = got or {"error": "결과가 오지 않음", "total": 0}
+
+    extra = ""
+    if a.eve010:
+        extra = f"\n0.1.0 (Servo), hello.html: {eve010_memory(a.eve010, sites[0])}\n"
+
+    problems = verdict(results["Eve (CEF)"], results["Chrome"])
+    report = "\n".join([
+        f"# 측정 {time.strftime('%Y-%m-%d')} · {platform.system()} {platform.machine()}",
+        "",
+        f"탭 10개 = {len(many)}개 페이지, 영상 {seconds}초, 메모리는 프로세스 트리의 비공유(private) 메모리",
+        "",
+        table(results),
+        extra,
+        "## 판정",
+        *(["- 통과: 크롬보다 나쁘지 않음"] if not problems else [f"- 실패: {p}" for p in problems]),
+        "",
+        "```json",
+        json.dumps(results, ensure_ascii=False, indent=1),
+        "```",
+    ])
+    print(report)
+    if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(report + "\n", encoding="utf-8")
+    shutil.rmtree(work, ignore_errors=True)
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

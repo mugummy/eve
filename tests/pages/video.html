@@ -41,4 +41,11 @@ setInterval(() => {
   if (q) { window.__eveVideo.dropped = q.droppedVideoFrames; window.__eveVideo.total = q.totalVideoFrames; }
 }, 200);
 if (src) { v.src = src; } else { window.__eveVideo.error = 'src 가 없습니다'; }
+// report=<주소>&seconds=N 이면 N초 뒤 결과를 그 주소로 보낸다 (tools/bench/compare.py가 브라우저와 상관없이 같은 방법으로 받는다)
+const report = params.get('report');
+if (report) {
+  setTimeout(() => {
+    fetch(report, { method: 'POST', body: JSON.stringify(window.__eveVideo) }).catch(() => {});
+  }, 1000 * Number(params.get('seconds') || 8));
+}
 </script>

@@ -196,8 +196,15 @@ fn memory(args: &[String]) {
         usage();
     }
     let mut pr = Probe::start();
+    let mut pages = vec![];
     for u in &urls {
-        pr.open(u, (1280, 800));
+        pages.push(pr.open(u, (1280, 800)));
+    }
+    // 실제 브라우저처럼 마지막 탭만 보이고 나머지는 뒤에 있다 (크롬도 뒤 탭은 그리기를 멈춘다)
+    if let Some((_, back)) = pages.split_last() {
+        for p in back {
+            pr.e.set_visible(*p, false);
+        }
     }
     pr.pump_for(Duration::from_millis(num(&opts, "settle-ms", 3000)));
     println!("{}", memory_json(std::process::id(), urls.len()));

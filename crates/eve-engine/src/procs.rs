@@ -49,6 +49,14 @@ pub fn kind_in_tree(cmdline: &[&str], parent: Option<&[&str]>) -> ProcKind {
     }
 }
 
+/// 명령줄을 인자 목록으로. 크롬처럼 명령줄을 공백으로 이은 문자열 하나로 바꿔 쓴 프로세스는 공백으로 나눈다
+pub fn split_cmdline(cmd: &[String]) -> Vec<&str> {
+    match cmd {
+        [one] if one.contains(' ') => one.split_whitespace().collect(),
+        _ => cmd.iter().map(String::as_str).collect(),
+    }
+}
+
 pub fn total_private(procs: &[ProcInfo]) -> u64 {
     procs.iter().map(|p| p.private_bytes).sum()
 }
@@ -72,8 +80,8 @@ pub fn process_tree(root: u32) -> Vec<ProcInfo> {
     while let Some((pid, parent)) = stack.pop() {
         let Ok(mem) = eve_memory::measure(pid) else { continue };
         let cmd = cmd_of(pid);
-        let args: Vec<&str> = cmd.iter().map(String::as_str).collect();
-        let parent_args: Option<Vec<&str>> = parent.as_ref().map(|p| p.iter().map(String::as_str).collect());
+        let args = split_cmdline(&cmd);
+        let parent_args: Option<Vec<&str>> = parent.as_ref().map(|p| split_cmdline(p));
         let kind = if pid == root { ProcKind::Browser } else { kind_in_tree(&args, parent_args.as_deref()) };
         out.push(ProcInfo { pid, kind, private_bytes: mem.private_bytes });
         for c in eve_memory::children(pid).unwrap_or_default() {
@@ -108,6 +116,15 @@ mod tests {
         assert_eq!(kind_in_tree(&unsandboxed, Some(&unsandboxed)), ProcKind::Other);
         assert_eq!(kind_in_tree(&zygote, Some(&["eve"])), ProcKind::Other);
         assert_eq!(kind_in_tree(&["eve", "--type=renderer"], Some(&["eve"])), ProcKind::Renderer);
+    }
+
+    #[test]
+    fn single_string_cmdline_is_split() {
+        // 크롬은 하위 프로세스의 명령줄을 공백으로 이은 문자열 하나로 바꿔 쓴다 (setproctitle)
+        let one = vec!["/opt/google/chrome/chrome --type=renderer --enable-features=x".to_string()];
+        assert_eq!(kind_of(&split_cmdline(&one)), ProcKind::Renderer);
+        let many = vec!["eve".to_string(), "--type=gpu-process".to_string()];
+        assert_eq!(kind_of(&split_cmdline(&many)), ProcKind::Gpu);
     }
 
     #[test]

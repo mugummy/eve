@@ -1,0 +1,60 @@
+"""tools/bench/compare.py 의 판정·표 만들기 시험: python3 -m unittest tools/bench/test_compare.py"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import compare  # noqa: E402
+
+
+class Verdict(unittest.TestCase):
+    def test_more_memory_than_chrome_with_10_tabs_fails(self):
+        eve = {"memory": {"10": {"total_private_mb": 900}}, "video": {}}
+        chrome = {"memory": {"10": {"total_private_mb": 800}}, "video": {}}
+        problems = compare.verdict(eve, chrome)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("탭 10개", problems[0])
+
+    def test_dropped_frames_allowed_up_to_one_percent_more(self):
+        eve = {"memory": {}, "video": {"h264": {"dropped": 11, "total": 1000}}}
+        chrome = {"memory": {}, "video": {"h264": {"dropped": 1, "total": 1000}}}
+        self.assertEqual(compare.verdict(eve, chrome), [])  # 1.1% vs 0.1% → +1.0%p, 경계 허용
+        eve["video"]["h264"]["dropped"] = 30
+        self.assertEqual(len(compare.verdict(eve, chrome)), 1)
+
+    def test_video_that_does_not_play_fails(self):
+        eve = {"memory": {}, "video": {"h264": {"dropped": 0, "total": 0, "error": "4: "}}}
+        chrome = {"memory": {}, "video": {"h264": {"dropped": 0, "total": 600}}}
+        self.assertIn("재생되지 않음", compare.verdict(eve, chrome)[0])
+
+    def test_missing_chrome_numbers_are_not_failures(self):
+        eve = {"memory": {"1": {"total_private_mb": 150}}, "video": {}}
+        self.assertEqual(compare.verdict(eve, {"memory": {}, "video": {}}), [])
+
+
+class ChromeTabs(unittest.TestCase):
+    def test_new_tab_url_quotes_the_page(self):
+        u = compare.new_tab_url(9222, "https://ko.wikipedia.org/wiki/Rust?a=1&b=2")
+        self.assertEqual(u, "http://127.0.0.1:9222/json/new?https%3A//ko.wikipedia.org/wiki/Rust%3Fa%3D1%26b%3D2")
+
+    def test_zero_memory_is_not_a_win(self):
+        # 크롬 측정이 실패해 0이 나오면 판정에서 빼야 한다 (Eve가 '졌다'고 잘못 보지 않게)
+        eve = {"memory": {"10": {"total_private_mb": 300}}, "video": {}}
+        chrome = {"memory": {"10": {"total_private_mb": 0.0}}, "video": {}}
+        self.assertEqual(compare.verdict(eve, chrome), [])
+
+
+class Table(unittest.TestCase):
+    def test_table_has_rows_for_each_target(self):
+        res = {
+            "Eve (CEF)": {"memory": {"1": {"total_private_mb": 150.0}}, "video": {"h264": {"dropped": 2, "total": 600, "first_frame_ms": 120}}},
+            "Chrome": {"memory": {"1": {"total_private_mb": 210.5}}, "video": {}},
+        }
+        t = compare.table(res)
+        self.assertIn("| Eve (CEF) | 150.0 |", t)
+        self.assertIn("| Chrome | 210.5 |", t)
+        self.assertIn("2/600 (0.3%)", t)
+
+
+if __name__ == "__main__":
+    unittest.main()
