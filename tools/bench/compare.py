@@ -50,6 +50,10 @@ VIDEOS = {
 }
 # 두 브라우저 모두 이 크기로 페이지를 그린다 (그리는 메모리는 화면 넓이에 비례한다. 화면 없는 크롬의 기본은 800x600)
 VIEW = (1280, 800)
+# 화면 없는 크롬은 사용자 에이전트에 "HeadlessChrome"을 밝혀, 사이트가 봇용 가벼운 페이지를 줄 수 있다 → 보통 크롬과 같은 값으로
+_UA_OS = {"Windows": "Windows NT 10.0; Win64; x64", "Darwin": "Macintosh; Intel Mac OS X 10_15_7"}
+CHROME_UA = (f"Mozilla/5.0 ({_UA_OS.get(platform.system(), 'X11; Linux x86_64')}) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 DROP_TOLERANCE = 0.01  # 크롬보다 1%p까지는 같은 것으로 본다
 
 
@@ -167,7 +171,7 @@ def _free_port():
 def chrome_args(chrome, prof, port, sandbox):
     args = [chrome, "--headless=new", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={prof}",
             "--autoplay-policy=no-user-gesture-required", f"--remote-debugging-port={port}",
-            f"--window-size={VIEW[0]},{VIEW[1]}"]
+            f"--window-size={VIEW[0]},{VIEW[1]}", f"--user-agent={CHROME_UA}"]
     if not sandbox:
         args.append("--no-sandbox")
     return args
@@ -214,7 +218,7 @@ def eve010_memory(eve, url):
 def video_urls(base, key, seconds):
     out = {}
     for name, (_, f, typ) in VIDEOS.items():
-        q = f"src={base}/{f}&type={typ}&seconds={seconds}&report={base}/result/{key}-{name}"
+        q = urllib.parse.urlencode({"src": f"{base}/{f}", "type": typ, "seconds": seconds, "report": f"{base}/result/{key}-{name}"})
         out[name] = f"{base}/video.html?{q}"
     return out
 

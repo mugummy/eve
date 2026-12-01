@@ -52,6 +52,22 @@ class ChromeArgs(unittest.TestCase):
         self.assertIn("--no-sandbox", compare.chrome_args("/c", "/p", 9000, sandbox=False))
 
 
+class Fairness(unittest.TestCase):
+    def test_chrome_does_not_announce_headless(self):
+        args = compare.chrome_args("/c", "/p", 9000, sandbox=True)
+        ua = [a for a in args if a.startswith("--user-agent=")]
+        self.assertEqual(len(ua), 1)
+        self.assertNotIn("Headless", ua[0])
+        self.assertIn("Chrome/158", ua[0])
+
+    def test_video_urls_have_no_raw_quotes_or_spaces(self):
+        # Windows 명령줄에서 깨지지 않게
+        for url in compare.video_urls("http://127.0.0.1:1", "k", 5).values():
+            self.assertNotIn('"', url)
+            self.assertNotIn(" ", url)
+            self.assertIn("type=video%2F", url)
+
+
 class Table(unittest.TestCase):
     def test_table_has_rows_for_each_target(self):
         res = {
