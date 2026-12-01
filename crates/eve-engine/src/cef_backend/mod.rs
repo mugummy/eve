@@ -65,7 +65,8 @@ pub fn default_download_dir() -> PathBuf {
     home.join("Downloads")
 }
 
-/// `user-dirs.dirs`의 `XDG_DOWNLOAD_DIR="$HOME/다운로드"` 줄을 읽는다
+/// `user-dirs.dirs`의 `XDG_DOWNLOAD_DIR="$HOME/다운로드"` 줄을 읽는다 (Linux)
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn xdg_download_dir(text: &str, home: &Path) -> Option<PathBuf> {
     let line = text.lines().map(str::trim).find(|l| l.starts_with("XDG_DOWNLOAD_DIR="))?;
     let v = line.split_once('=')?.1.trim().trim_matches('"');

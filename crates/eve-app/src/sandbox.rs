@@ -6,6 +6,7 @@
 use std::path::Path;
 
 /// 샌드박스를 쓸 수 없을 때 보여 줄 안내 (설치 폴더의 `install-sandbox.sh`)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Linux에서만 쓴다
 pub fn sandbox_help(dir: &Path) -> String {
     format!(
         "Eve는 웹 페이지를 크로미움 샌드박스에 가둬 실행합니다. 이 컴퓨터에서는 샌드박스를 쓸 수 없어 시작하지 않았습니다.\n\
@@ -16,6 +17,7 @@ pub fn sandbox_help(dir: &Path) -> String {
 
 /// 사용자 네임스페이스를 쓸 수 있는가: Debian식 `unprivileged_userns_clone`(0이면 막힘),
 /// Ubuntu 24.04의 `apparmor_restrict_unprivileged_userns`(1이면 막힘)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Linux에서만 쓴다
 pub fn userns_allowed(debian_clone: Option<&str>, apparmor_restrict: Option<&str>) -> bool {
     debian_clone.is_none_or(|v| v.trim() != "0") && apparmor_restrict.is_none_or(|v| v.trim() != "1")
 }
@@ -48,6 +50,8 @@ pub fn check() -> Option<String> {
 mod tests {
     use super::*;
 
+    // 샌드박스 안내는 Linux에서만 쓴다 (경로 구분자가 /)
+    #[cfg(target_os = "linux")]
     #[test]
     fn sandbox_message_names_install_script() {
         let m = sandbox_help(Path::new("/opt/eve"));
