@@ -14,15 +14,17 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eve_engine::cef_backend::{CefConfig, CefEngine, subprocess_dispatch};
+use eve_engine::frames::FrameDriver;
 use eve_engine::procs::{self, ProcKind};
 use eve_engine::pump::{HighResTimer, PumpClock};
 use eve_engine::*;
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
-/// 엔진의 알림이 없어도 이만큼마다 돌린다. CEF는 미뤄 둔 일(다음 화면 등)을 다 알리지 않아, CEF 권장값 33ms로는
-/// 화면이 30fps로 굳어 4K60 VP9에서 프레임이 47~86개씩 떨어지는 회차가 생겼다 (4ms: 2~9개, 예전 5ms 폴링과 같거나 낫다).
-/// 앱(계획 2)은 화면 주사율에 맞춰 직접 다음 화면을 부른다 (external begin frame)
-const PUMP_MAX_IDLE: Duration = Duration::from_millis(4);
+/// 엔진의 알림이 없어도 이만큼마다 돌린다 (CEF 권장값). 계획 1에서는 CEF가 다음 화면(BeginFrame)을 다 알리지 않아
+/// 4ms가 필요했다 (33ms에서 4K60 VP9 끊김 47~86개). 이제 화면은 앱처럼 `FrameDriver`가 주사율에 맞춰 직접 부른다
+const PUMP_MAX_IDLE: Duration = Duration::from_millis(33);
+/// 측정 화면 주사율 (CI 가상 머신의 화면과 같게)
+const REFRESH_HZ: f64 = 60.0;
 
 fn usage() -> ! {
     eprintln!("사용: probe screenshot <url> <out.png> [--size WxH] [--wait-ms N]");
@@ -87,6 +89,9 @@ struct Probe {
     e: CefEngine,
     /// 엔진이 원할 때 정확히 돌린다 (앱과 같은 방식: 일정 간격 폴링은 화면 갱신을 흔든다)
     clock: PumpClock,
+    /// 보이는 페이지의 다음 화면을 부를 때 (앱과 같은 외부 화면 박자)
+    frames: FrameDriver,
+    visible: Vec<PageId>,
     /// Windows 타이머 1ms (기본 15.6ms면 펌프가 한 틱씩 늦는다)
     _timer: HighResTimer,
     events: Vec<(PageId, PageEvent)>,
@@ -103,36 +108,69 @@ impl Probe {
             eprintln!("{err}");
             std::process::exit(1)
         });
-        Probe { e, clock, _timer: HighResTimer::new(), events: vec![], cache }
+        Probe {
+            e,
+            clock,
+            frames: FrameDriver::new(REFRESH_HZ),
+            visible: vec![],
+            _timer: HighResTimer::new(),
+            events: vec![],
+            cache,
+        }
+    }
+
+    /// 앱의 이벤트 루프 한 번: 엔진을 돌리고, 때가 되면 보이는 페이지에 화면을 부르고,
+    /// 엔진의 요청·다음 화면·`until` 중 가장 이른 때까지 잔다
+    fn step(&mut self, until: Instant) {
+        self.e.pump();
+        let new = self.e.drain_events();
+        let now = Instant::now();
+        if new.iter().any(|(id, _)| self.visible.contains(id)) {
+            self.frames.activity(now);
+        }
+        self.events.extend(new);
+        if self.frames.due(now) {
+            for p in self.visible.clone() {
+                self.e.begin_frame(p);
+            }
+        }
+        let wake = self.frames.next_at().map_or(until, |t| t.min(until));
+        self.clock.wait(wake);
+    }
+
+    fn create(&mut self, url: &str, size: (u32, u32)) -> PageId {
+        let p = self.e.create_page(url, size, 1.0);
+        self.visible.push(p);
+        self.frames.activity(Instant::now());
+        p
+    }
+
+    fn hide(&mut self, p: PageId) {
+        self.e.set_visible(p, false);
+        self.visible.retain(|v| *v != p);
     }
 
     fn pump_for(&mut self, d: Duration) {
         let end = Instant::now() + d;
         while Instant::now() < end {
-            self.e.pump();
-            self.events.extend(self.e.drain_events());
-            self.clock.wait(end);
+            self.step(end);
         }
     }
 
     fn pump_until_title(&mut self, title: &str, max: Duration) {
         let end = Instant::now() + max;
         while Instant::now() < end {
-            self.e.pump();
-            self.events.extend(self.e.drain_events());
             if self.events.iter().any(|(_, ev)| matches!(ev, PageEvent::TitleChanged(t) if t == title)) {
                 return;
             }
-            self.clock.wait(end);
+            self.step(end);
         }
     }
 
     fn open(&mut self, url: &str, size: (u32, u32)) -> PageId {
-        let p = self.e.create_page(url, size, 1.0);
+        let p = self.create(url, size);
         let start = Instant::now();
         loop {
-            self.e.pump();
-            self.events.extend(self.e.drain_events());
             if self.events.iter().any(|(id, ev)| *id == p && matches!(ev, PageEvent::LoadState { loading: false, .. }))
             {
                 return p;
@@ -141,7 +179,7 @@ impl Probe {
                 eprintln!("{}초 안에 열리지 않음: {url}", LOAD_TIMEOUT.as_secs());
                 std::process::exit(1);
             }
-            self.clock.wait(Instant::now() + Duration::from_secs(1));
+            self.step(Instant::now() + Duration::from_secs(1));
         }
     }
 
@@ -149,14 +187,13 @@ impl Probe {
         let t = self.e.eval(p, js);
         let start = Instant::now();
         loop {
-            self.e.pump();
             if let Some((_, r)) = self.e.drain_evals().into_iter().find(|(k, _)| *k == t) {
                 return r;
             }
             if start.elapsed() > Duration::from_secs(30) {
                 return Err("스크립트 결과가 오지 않음".into());
             }
-            self.clock.wait(Instant::now() + Duration::from_secs(1));
+            self.step(Instant::now() + Duration::from_secs(1));
         }
     }
 
@@ -250,9 +287,9 @@ fn memory(args: &[String]) {
     let mut pages: Vec<PageId> = vec![];
     for u in &urls {
         if let Some(prev) = pages.last() {
-            pr.e.set_visible(*prev, false);
+            pr.hide(*prev);
         }
-        pages.push(pr.e.create_page(u, size, 1.0));
+        pages.push(pr.create(u, size));
         pr.pump_for(Duration::from_millis(200));
     }
     let settle = Duration::from_millis(num(&opts, "settle-ms", 3000));

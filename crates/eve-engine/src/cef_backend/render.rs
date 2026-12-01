@@ -33,6 +33,55 @@ pub(crate) fn bgra_to_rgba(bgra: &[u8]) -> Vec<u8> {
     out
 }
 
+/// GPU 텍스처를 CPU로 읽는다 (썸네일용: 탭을 재우기 전 마지막 화면). RGBA, 한 줄 `width * 4` 바이트.
+/// 8비트 RGBA·BGRA 텍스처만 (CEF 화면이 그렇다), 그 밖은 `None`
+pub fn read_rgba(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture) -> Option<(Vec<u8>, u32, u32)> {
+    use wgpu::TextureFormat as F;
+    let bgra = match tex.format() {
+        F::Bgra8Unorm | F::Bgra8UnormSrgb => true,
+        F::Rgba8Unorm | F::Rgba8UnormSrgb => false,
+        _ => return None,
+    };
+    let (w, h) = (tex.width(), tex.height());
+    let row = w * 4;
+    // 버퍼로 복사할 때 한 줄은 256바이트 배수여야 한다
+    let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("eve-read-rgba"),
+        size: padded as u64 * h as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("eve-read-rgba") });
+    enc.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(h) },
+        },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    queue.submit([enc.finish()]);
+    let slice = buf.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+    rx.recv().ok()?.ok()?;
+    let data = slice.get_mapped_range().ok()?;
+    let mut out = Vec::with_capacity((row * h) as usize);
+    for y in 0..h as usize {
+        let line = &data[y * padded as usize..][..row as usize];
+        if bgra {
+            out.extend_from_slice(&bgra_to_rgba(line));
+        } else {
+            out.extend_from_slice(line);
+        }
+    }
+    Some((out, w, h))
+}
+
 fn ready(s: &mut Shared, page: PageId, frame: api::Frame) {
     s.frames.insert(page, frame);
     s.events.push((page, PageEvent::FrameReady));
@@ -142,5 +191,50 @@ mod tests {
     #[test]
     fn bgra_becomes_rgba() {
         assert_eq!(bgra_to_rgba(&[1, 2, 3, 4, 10, 20, 30, 40]), vec![3, 2, 1, 4, 30, 20, 10, 40]);
+    }
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+
+    /// 소프트웨어 GPU(GL·Vulkan)라도 있으면 시험한다. 없으면 건너뛴다 (CEF 화면은 진짜 GPU에서만 GPU 경로로 온다)
+    fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+    }
+
+    #[test]
+    fn read_rgba_round_trips_bgra_and_rgba() {
+        let Some((device, queue)) = device() else {
+            eprintln!("GPU 어댑터 없음: 건너뜀");
+            return;
+        };
+        // 폭 70: 한 줄 280바이트 → 256바이트 정렬 때문에 줄 사이에 빈칸이 생기는 경우까지
+        let (w, h) = (70u32, 3u32);
+        let rgba: Vec<u8> = (0..w * h).flat_map(|i| [(i % 256) as u8, (i * 7 % 256) as u8, 200, 255]).collect();
+        for format in [wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Bgra8Unorm] {
+            let upload = if format == wgpu::TextureFormat::Bgra8Unorm { bgra_to_rgba(&rgba) } else { rgba.clone() };
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                tex.as_image_copy(),
+                &upload,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+                tex.size(),
+            );
+            let (out, ow, oh) = read_rgba(&device, &queue, &tex).expect("읽기");
+            assert_eq!((ow, oh), (w, h));
+            assert_eq!(out, rgba, "{format:?}");
+        }
     }
 }

@@ -11,7 +11,7 @@ mod eval;
 mod input;
 mod render;
 
-pub use render::FrameStats;
+pub use render::{FrameStats, read_rgba};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -45,6 +45,8 @@ pub struct CefConfig {
     pub extra_switches: Vec<String>,
     /// 다운로드를 묻지 않고 저장할 폴더
     pub download_dir: PathBuf,
+    /// 화면을 CEF 안의 타이머(최대 60fps)가 아니라 앱이 `begin_frame`으로 부른다 (모니터 주사율에 맞춤, 설계 9)
+    pub external_begin_frame: bool,
 }
 
 /// OS의 다운로드 폴더. Linux는 `user-dirs.dirs`의 `XDG_DOWNLOAD_DIR`(한국어 데스크톱은 "다운로드")를 따른다
@@ -90,6 +92,7 @@ impl CefConfig {
             cef_dir: None,
             extra_switches: DEFAULT_SWITCHES.iter().map(|s| s.to_string()).collect(),
             download_dir: default_download_dir(),
+            external_begin_frame: true,
         }
     }
 
@@ -195,6 +198,7 @@ impl CefEngine {
         let shared = Shared {
             cfg_gpu: cfg.gpu,
             frame_rate: cfg.frame_rate,
+            external_begin_frame: cfg.external_begin_frame,
             download_dir: cfg.download_dir.clone(),
             ..Default::default()
         };
@@ -232,6 +236,22 @@ impl CefEngine {
         self.shared.lock().unwrap().gpu = Some((device, queue));
     }
 
+    /// 열려 있는 페이지들
+    pub fn pages(&self) -> Vec<PageId> {
+        let mut v: Vec<PageId> = self.pages.keys().copied().collect();
+        v.sort();
+        v
+    }
+
+    /// DevTools 명령 (결과는 받지 않는다). 번호는 스크립트 티켓과 겹치지 않게 같은 수열에서
+    fn devtools(&mut self, id: PageId, method: &str, params: serde_json::Value) {
+        self.next_ticket += 1;
+        let msg = serde_json::json!({ "id": self.next_ticket, "method": method, "params": params }).to_string();
+        if let Some(h) = self.host(id) {
+            h.send_dev_tools_message(Some(msg.as_bytes()));
+        }
+    }
+
     /// 페이지의 화면 통계
     pub fn frame_stats(&self, id: PageId) -> FrameStats {
         self.shared.lock().unwrap().stats.get(&id).copied().unwrap_or_default()
@@ -265,8 +285,12 @@ impl Engine for CefEngine {
             s.live.insert(id);
             (id, s.gpu_ready())
         };
-        let window_info =
-            WindowInfo { windowless_rendering_enabled: 1, shared_texture_enabled: gpu as _, ..Default::default() };
+        let window_info = WindowInfo {
+            windowless_rendering_enabled: 1,
+            shared_texture_enabled: gpu as _,
+            external_begin_frame_enabled: self.cfg.external_begin_frame as _,
+            ..Default::default()
+        };
         let browser_settings = BrowserSettings {
             windowless_frame_rate: self.cfg.frame_rate as _,
             background_color: 0xFFFF_FFFF,
@@ -374,6 +398,23 @@ impl Engine for CefEngine {
 
     fn set_request_filter(&mut self, f: RequestFilter) {
         *self.filter.write().unwrap() = Some(f);
+    }
+
+    fn set_dark(&mut self, id: PageId, dark: bool) {
+        let value = if dark { "dark" } else { "light" };
+        self.devtools(
+            id,
+            "Emulation.setEmulatedMedia",
+            serde_json::json!({ "media": "", "features": [{ "name": "prefers-color-scheme", "value": value }] }),
+        );
+    }
+
+    fn begin_frame(&mut self, id: PageId) {
+        if self.cfg.external_begin_frame
+            && let Some(h) = self.host(id)
+        {
+            h.send_external_begin_frame();
+        }
     }
 
     fn pump(&mut self) {

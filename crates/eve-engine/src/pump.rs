@@ -65,6 +65,33 @@ impl PumpClock {
     }
 }
 
+impl PumpClock {
+    /// 앱의 이벤트 루프용 (막지 않는다): 지금 돌려야 하면 true, 그 요청을 지운다 ("지금"이 예약보다 먼저)
+    pub fn take_due(&self, now: Instant) -> bool {
+        let mut due = self.inner.0.lock().unwrap();
+        if due.now {
+            due.now = false;
+            return true;
+        }
+        if due.timer.is_some_and(|t| t <= now) {
+            due.timer = None;
+            return true;
+        }
+        false
+    }
+
+    /// 다음에 돌릴 시각 ("지금" 요청이 있으면 지금). 없으면 `None` (앱은 자기 타이머·`max_idle`까지 잔다)
+    pub fn next_due(&self) -> Option<Instant> {
+        let due = self.inner.0.lock().unwrap();
+        if due.now { Some(Instant::now()) } else { due.timer }
+    }
+
+    /// 알림이 없어도 이만큼마다 한 번은 돌린다
+    pub fn max_idle(&self) -> Duration {
+        self.max_idle
+    }
+}
+
 /// 이것이 살아 있는 동안 OS 타이머를 1ms 단위로 (Windows). 기본은 15.6ms라, 16ms 간격(60fps)으로 깨야 하는
 /// 펌프의 대기가 한 틱씩 밀려 영상 프레임이 떨어진다. 크롬도 영상 재생 중에는 같은 일을 한다. 다른 OS는 할 일 없음
 pub struct HighResTimer(());
@@ -184,6 +211,40 @@ mod tests {
             c.wait(far());
         }
         assert!(t.elapsed() < Duration::from_millis(120), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn take_due_is_false_before_the_timer() {
+        let c = PumpClock::new(Duration::from_secs(1));
+        let t = Instant::now();
+        c.request(Duration::from_millis(50));
+        assert!(!c.take_due(t));
+        assert!(c.take_due(t + Duration::from_millis(60)));
+        assert!(!c.take_due(t + Duration::from_millis(70)), "예약은 한 번만");
+    }
+
+    #[test]
+    fn take_due_true_for_immediate_then_false() {
+        let c = PumpClock::new(Duration::from_secs(1));
+        c.request(Duration::ZERO);
+        let t = Instant::now();
+        assert!(c.take_due(t));
+        assert!(!c.take_due(t));
+    }
+
+    #[test]
+    fn next_due_reports_earliest_of_now_and_timer() {
+        let c = PumpClock::new(Duration::from_secs(1));
+        assert_eq!(c.next_due(), None);
+        let before = Instant::now();
+        c.request(Duration::from_millis(50));
+        let t = c.next_due().unwrap();
+        assert!(t >= before + Duration::from_millis(50) && t < before + Duration::from_millis(500), "{t:?}");
+        c.request(Duration::ZERO);
+        assert!(c.next_due().unwrap() <= Instant::now());
+        // "지금"을 처리해도 예약은 남는다
+        assert!(c.take_due(Instant::now()));
+        assert_eq!(c.next_due(), Some(t));
     }
 
     #[test]

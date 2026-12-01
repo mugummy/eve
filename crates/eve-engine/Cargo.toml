@@ -41,6 +41,8 @@ libc = "0.2"
 
 [dev-dependencies]
 image = { workspace = true }
+# wgpu의 비동기 함수(어댑터 요청)를 시험에서 기다린다
+pollster = "0.4"
 
 # 측정 도구 (CI 측정용): cargo run -p eve-engine --features cef --example probe
 [[example]]

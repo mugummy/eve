@@ -33,6 +33,8 @@ pub(crate) struct Shared {
     /// 설정에서 GPU 화면을 켰는가 (`CefConfig::gpu`)
     pub cfg_gpu: bool,
     pub frame_rate: u32,
+    /// 외부 화면 박자 (`CefConfig::external_begin_frame`)
+    pub external_begin_frame: bool,
     pub download_dir: PathBuf,
     /// 만드는 중인 팝업 → (여는 페이지, 주소, 여는 방식)
     pub popups: HashMap<PageId, (PageId, String, OpenKind)>,
@@ -304,6 +306,7 @@ wrap_life_span_handler! {
             s.popups.insert(id, (self.page, url, open_kind(target_disposition)));
             window_info.windowless_rendering_enabled = 1;
             window_info.shared_texture_enabled = s.gpu_ready() as _;
+            window_info.external_begin_frame_enabled = s.external_begin_frame as _;
             if let Some(settings) = settings {
                 settings.windowless_frame_rate = s.frame_rate as _;
                 settings.background_color = 0xFFFF_FFFF;

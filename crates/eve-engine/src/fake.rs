@@ -83,6 +83,12 @@ impl Engine for FakeEngine {
     fn set_request_filter(&mut self, f: RequestFilter) {
         self.filter = Some(f);
     }
+    fn set_dark(&mut self, _id: PageId, dark: bool) {
+        self.calls.push(format!("dark {dark}"));
+    }
+    fn begin_frame(&mut self, _id: PageId) {
+        self.calls.push("begin_frame".into());
+    }
     fn pump(&mut self) {}
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)> {
         std::mem::take(&mut self.events)

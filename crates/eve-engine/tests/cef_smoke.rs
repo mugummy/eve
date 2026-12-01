@@ -10,12 +10,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eve_engine::cef_backend::{CefConfig, CefEngine, subprocess_dispatch};
+use eve_engine::frames::FrameDriver;
 use eve_engine::*;
 
 const WAIT: Duration = Duration::from_secs(20);
 
 struct H {
     e: CefEngine,
+    /// 앱처럼 화면 박자를 넣는다 (외부 화면 박자). 끄면 CEF는 화면을 만들지 않는다
+    drive: bool,
+    frames: FrameDriver,
     events: Vec<(PageId, PageEvent)>,
     evals: Vec<(EvalTicket, Result<serde_json::Value, String>)>,
     server: String,
@@ -27,7 +31,17 @@ impl H {
         let start = Instant::now();
         loop {
             self.e.pump();
-            self.events.extend(self.e.drain_events());
+            let now = Instant::now();
+            if self.drive && self.frames.due(now) {
+                for p in self.e.pages() {
+                    self.e.begin_frame(p);
+                }
+            }
+            let new = self.e.drain_events();
+            if !new.is_empty() {
+                self.frames.activity(now);
+            }
+            self.events.extend(new);
             self.evals.extend(self.e.drain_evals());
             if done(self) {
                 return;
@@ -448,6 +462,44 @@ fn download_link_saves_to_download_dir(h: &mut H) {
     assert_eq!(names, ["eve-dl.txt", "eve-dl (1).txt"]);
 }
 
+// --- 계획 2 Task 3: 다크·외부 화면 박자 ---
+
+fn set_dark_changes_prefers_color_scheme(h: &mut H) {
+    let p = h.open_loaded("data:text/html,<p>x");
+    let q = "matchMedia('(prefers-color-scheme: dark)').matches";
+    h.e.set_dark(p, true);
+    assert_eq!(h.eval_wait(p, q), Ok(serde_json::json!(true)));
+    h.e.set_dark(p, false);
+    assert_eq!(h.eval_wait(p, q), Ok(serde_json::json!(false)));
+    h.e.close_page(p);
+}
+
+fn frames_in(h: &mut H, p: PageId, d: Duration) -> usize {
+    h.events.clear();
+    let start = Instant::now();
+    while start.elapsed() < d {
+        h.pump_until("pump", |_| true);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.events.iter().filter(|(id, ev)| *id == p && *ev == PageEvent::FrameReady).count()
+}
+
+fn external_begin_frame_drives_frames(h: &mut H) {
+    // 계속 움직이는 페이지: 화면 박자가 있을 때만 새 화면이 나온다
+    let page = "data:text/html,<body><div id=d style=width:100px;height:100px;background:red></div>\
+<script>let n=0;(function f(){d.style.marginLeft=((n++)&127)+'px';requestAnimationFrame(f)})()</script>";
+    // (data 주소 안에서 %는 퍼센트 인코딩으로 읽히므로 쓰지 않는다)
+    let p = h.open_loaded(page);
+    h.drive = false;
+    let _ = frames_in(h, p, Duration::from_millis(300)); // 이미 나온 화면은 버린다
+    let without = frames_in(h, p, Duration::from_secs(1));
+    h.drive = true;
+    let with = frames_in(h, p, Duration::from_secs(1));
+    assert!(without <= 1, "박자 없이 화면 {without}장");
+    assert!(with >= 20, "60Hz 박자로 1초에 화면 {with}장");
+    h.e.close_page(p);
+}
+
 type Case = (&'static str, fn(&mut H));
 
 fn cases() -> Vec<Case> {
@@ -471,6 +523,8 @@ fn cases() -> Vec<Case> {
         ("popup_without_gesture_is_blocked", popup_without_gesture_is_blocked),
         ("request_info_names_its_page", request_info_names_its_page),
         ("download_link_saves_to_download_dir", download_link_saves_to_download_dir),
+        ("set_dark_changes_prefers_color_scheme", set_dark_changes_prefers_color_scheme),
+        ("external_begin_frame_drives_frames", external_begin_frame_drives_frames),
     ]
 }
 
@@ -483,7 +537,15 @@ fn main() {
     let cache = std::env::temp_dir().join(format!("eve-cef-smoke-{}", std::process::id()));
     let cfg = CefConfig::for_tests(cache.clone());
     let e = CefEngine::start(cfg, Box::new(|_| {})).expect("CEF 시작");
-    let mut h = H { e, events: vec![], evals: vec![], server: start_server(), dispatch };
+    let mut h = H {
+        e,
+        drive: true,
+        frames: FrameDriver::new(60.0),
+        events: vec![],
+        evals: vec![],
+        server: start_server(),
+        dispatch,
+    };
     let mut failed = vec![];
     let mut ran = 0;
     for (name, f) in cases() {

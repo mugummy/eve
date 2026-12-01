@@ -10,6 +10,7 @@ pub mod api;
 #[cfg(feature = "cef")]
 pub mod cef_backend;
 pub mod fake;
+pub mod frames;
 pub mod procs;
 pub mod pump;
 #[cfg(feature = "servo")]
