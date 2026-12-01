@@ -41,6 +41,21 @@ fn text(s: Option<&CefString>) -> String {
 
 // --- App: 명령줄 스위치와 메시지 펌프 ---
 
+/// 쉼표 목록 두 개를 합친다 (순서 유지, 중복 없음)
+pub(crate) fn merge_list(existing: &str, ours: &str) -> String {
+    let mut out: Vec<&str> = vec![];
+    for f in existing.split(',').chain(ours.split(',')).map(str::trim).filter(|f| !f.is_empty()) {
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    out.join(",")
+}
+
+/// 값이 쉼표 목록인 스위치: 이미 있으면 바꾸지 않고 합친다
+const LIST_SWITCHES: &[&str] =
+    &["disable-features", "enable-features", "disable-blink-features", "enable-blink-features"];
+
 wrap_browser_process_handler! {
     struct PumpHandler {
         waker: Arc<Mutex<Option<Waker>>>,
@@ -66,6 +81,11 @@ wrap_app! {
             let Some(cmd) = command_line else { return };
             for s in &self.switches {
                 match s.split_once('=') {
+                    Some((k, v)) if LIST_SWITCHES.contains(&k) => {
+                        let name = CefString::from(k);
+                        let existing = CefString::from(&cmd.switch_value(Some(&name))).to_string();
+                        cmd.append_switch_with_value(Some(&name), Some(&CefString::from(merge_list(&existing, v).as_str())));
+                    }
                     Some((k, v)) => cmd.append_switch_with_value(Some(&CefString::from(k)), Some(&CefString::from(v))),
                     None => cmd.append_switch(Some(&CefString::from(s.as_str()))),
                 }
@@ -346,4 +366,17 @@ pub(crate) fn client(page: PageId, shared: Arc<Mutex<Shared>>, filter: Arc<RwLoc
         Life::new(page, shared.clone()),
         Requests::new(page, shared, filter),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feature_lists_are_merged_not_replaced() {
+        // 크로미움은 같은 스위치가 여러 번이면 마지막 것만 쓴다 → CEF가 넣은 목록과 합쳐야 한다
+        assert_eq!(merge_list("A,B", "B,C"), "A,B,C");
+        assert_eq!(merge_list("", "C"), "C");
+        assert_eq!(merge_list("A", ""), "A");
+    }
 }

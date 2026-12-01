@@ -48,9 +48,9 @@ VIDEOS = {
     "h264": (["-s", "1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p"], "t264.mp4", 'video/mp4; codecs="avc1.640028"'),
     "vp9": (["-s", "3840x2160", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "12M"], "tvp9.webm", 'video/webm; codecs="vp9"'),
 }
-# 두 브라우저 모두 이 크기로 페이지를 그린다 (그리는 메모리는 화면 넓이에 비례한다. 화면 없는 크롬의 기본은 800x600)
+# 두 브라우저 모두 이 크기로 페이지를 그린다 (그리는 메모리는 화면 넓이에 비례한다)
 VIEW = (1280, 800)
-# 화면 없는 크롬은 사용자 에이전트에 "HeadlessChrome"을 밝혀, 사이트가 봇용 가벼운 페이지를 줄 수 있다 → 보통 크롬과 같은 값으로
+# 사용자 에이전트를 Eve와 똑같이 맞춘다 (화면 없는 크롬은 "HeadlessChrome"을 밝혀 사이트가 가벼운 페이지를 주기도 했다)
 _UA_OS = {"Windows": "Windows NT 10.0; Win64; x64", "Darwin": "Macintosh; Intel Mac OS X 10_15_7"}
 CHROME_UA = (f"Mozilla/5.0 ({_UA_OS.get(platform.system(), 'X11; Linux x86_64')}) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
@@ -149,8 +149,12 @@ def _is_root():
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
-def probe_memory(probe, urls, settle_ms):
-    out = subprocess.run([probe, "memory", *urls, "--settle-ms", str(settle_ms)], capture_output=True, text=True, timeout=600)
+def eve_memory_args(probe, urls, settle_ms, size):
+    return [probe, "memory", *urls, "--settle-ms", str(settle_ms), "--size", f"{size[0]}x{size[1]}"]
+
+
+def probe_memory(probe, urls, settle_ms, size=VIEW):
+    out = subprocess.run(eve_memory_args(probe, urls, settle_ms, size), capture_output=True, text=True, timeout=900)
     line = [l for l in out.stdout.splitlines() if l.startswith("{")]
     if not line:
         raise RuntimeError(f"probe memory 실패: {out.stderr[-2000:]}")
@@ -169,7 +173,9 @@ def _free_port():
 
 
 def chrome_args(chrome, prof, port, sandbox):
-    args = [chrome, "--headless=new", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={prof}",
+    # 창 있는 크롬 (사용자가 쓰는 그대로). 화면 없는 크롬은 그리기를 덜 해 메모리가 적게 나온다. Linux CI는 xvfb-run으로 화면을 준다
+    args = [chrome, "--no-first-run", "--no-default-browser-check", f"--user-data-dir={prof}",
+            "--window-position=0,0", "--disable-session-crashed-bubble",
             "--autoplay-policy=no-user-gesture-required", f"--remote-debugging-port={port}",
             f"--window-size={VIEW[0]},{VIEW[1]}", f"--user-agent={CHROME_UA}"]
     if not sandbox:
@@ -178,8 +184,8 @@ def chrome_args(chrome, prof, port, sandbox):
 
 
 def chrome_run(chrome, urls, settle_s, probe):
-    """크롬을 화면 없이 띄워 urls를 탭으로 열고, settle_s초 뒤 프로세스 트리 메모리.
-    화면 없는 크롬은 명령줄에 주소를 여럿 주면 끝나 버리므로(종료 코드 13) 첫 주소만 주고 나머지는 DevTools로 연다"""
+    """크롬을 띄워 urls를 탭으로 열고, settle_s초 뒤 프로세스 트리 메모리.
+    첫 주소만 명령줄로 주고 나머지는 DevTools(/json/new)로 연다 (화면 없는 크롬은 주소를 여럿 주면 끝나 버렸다)"""
     prof = tempfile.mkdtemp(prefix="eve-bench-chrome-")
     port = _free_port()
     # Eve와 같은 조건: 루트이거나 EVE_NO_SANDBOX면 둘 다 샌드박스 없이 (Ubuntu 24.04 러너는 사용자 네임스페이스를 막는다)
@@ -190,6 +196,7 @@ def chrome_run(chrome, urls, settle_s, probe):
             for _ in range(50):
                 try:
                     urllib.request.urlopen(urllib.request.Request(new_tab_url(port, u), method="PUT"), timeout=5).read()
+                    time.sleep(0.2)  # probe와 같은 간격
                     break
                 except OSError:
                     time.sleep(0.2)
@@ -205,6 +212,14 @@ def chrome_run(chrome, urls, settle_s, probe):
         except subprocess.TimeoutExpired:
             p.kill()
         shutil.rmtree(prof, ignore_errors=True)
+
+
+def chrome_viewport(chrome, base, probe):
+    """창 있는 크롬에서 페이지가 실제로 그려지는 크기 (창 크기에서 탭·주소창을 뺀 것)"""
+    url = f"{base}/viewport.html?" + urllib.parse.urlencode({"report": f"{base}/result/viewport"})
+    chrome_run(chrome, [url], 4, probe)
+    v = wait_results(["viewport"], 10)["viewport"] or {}
+    return (int(v.get("w", VIEW[0])), int(v.get("h", VIEW[1])))
 
 
 def eve010_memory(eve, url):
@@ -251,11 +266,13 @@ def main():
     base, _srv = serve(work)
     sites = [s.format(local=base) for s in SITES]
     many = sites[:3] if a.quick else sites
-    settle = 3000 if a.quick else 8000
+    settle = 3000 if a.quick else 15000
 
     results = {"Eve (CEF)": {"memory": {}, "video": {}}, "Chrome": {"memory": {}, "video": {}}}
-    results["Eve (CEF)"]["memory"]["1"] = probe_memory(a.probe, sites[:1], settle)
-    results["Eve (CEF)"]["memory"]["10"] = probe_memory(a.probe, many, settle)
+    view = chrome_viewport(a.chrome, base, a.probe)
+    print(f"크롬의 페이지 크기: {view[0]}x{view[1]} (Eve도 이 크기로)", file=sys.stderr)
+    results["Eve (CEF)"]["memory"]["1"] = probe_memory(a.probe, sites[:1], settle, view)
+    results["Eve (CEF)"]["memory"]["10"] = probe_memory(a.probe, many, settle, view)
     results["Chrome"]["memory"]["1"] = chrome_run(a.chrome, sites[:1], settle / 1000, a.probe)
     results["Chrome"]["memory"]["10"] = chrome_run(a.chrome, many, settle / 1000, a.probe)
 
@@ -277,7 +294,8 @@ def main():
     report = "\n".join([
         f"# 측정 {time.strftime('%Y-%m-%d')} · {platform.system()} {platform.machine()}",
         "",
-        f"탭 10개 = {len(many)}개 페이지, 영상 {seconds}초, 메모리는 프로세스 트리의 비공유(private) 메모리",
+        f"탭 10개 = {len(many)}개 페이지, 영상 {seconds}초, 메모리는 프로세스 트리의 비공유(private) 메모리, "
+        f"페이지 크기 {view[0]}x{view[1]} (창 있는 크롬의 실제 페이지 영역, Eve도 같게)",
         "",
         table(results),
         extra,

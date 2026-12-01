@@ -2,9 +2,10 @@
 //!
 //! ```text
 //! probe screenshot <url> <out.png> [--size WxH] [--wait-ms N]
-//! probe memory <url>... [--settle-ms N]          → JSON
+//! probe memory <url>... [--settle-ms N] [--size WxH] → JSON
 //! probe memory-of <pid>                            → JSON (다른 브라우저의 프로세스 트리)
 //! probe video <page-url> [--seconds N]             → JSON (tests/pages/video.html 이 채운 값)
+//! probe eval <url> <js> [--seconds N]              → JSON (페이지를 열고 N초 뒤 스크립트 결과)
 //! ```
 //! CEF 파일은 `CEF_PATH` (없으면 실행 파일 옆).
 
@@ -23,6 +24,7 @@ fn usage() -> ! {
     eprintln!("      probe memory <url>... [--settle-ms N]");
     eprintln!("      probe memory-of <pid>");
     eprintln!("      probe video <page-url> [--seconds N]");
+    eprintln!("      probe eval <url> <js> [--seconds N]");
     std::process::exit(2);
 }
 
@@ -62,8 +64,17 @@ fn config() -> CefConfig {
             c.extra_switches.push("ozone-platform=headless".into());
         }
     }
-    // 시험 영상은 자동 재생해야 한다
-    c.extra_switches.push("autoplay-policy=no-user-gesture-required".into());
+    // 시험 영상은 자동 재생해야 한다. 메모리 측정은 사용자와 같은 기본 정책으로 (EVE_AUTOPLAY=1일 때만 허용)
+    if std::env::var_os("EVE_AUTOPLAY").is_some() {
+        c.extra_switches.push("autoplay-policy=no-user-gesture-required".into());
+    }
+    // 실험용: EVE_EXTRA_SWITCHES="a b=c" (공백으로 구분)
+    if let Ok(extra) = std::env::var("EVE_EXTRA_SWITCHES") {
+        c.extra_switches.extend(extra.split_whitespace().map(String::from));
+    }
+    if std::env::var_os("EVE_NO_DEFAULT_SWITCHES").is_some() {
+        c.extra_switches.retain(|s| !eve_engine::cef_backend::DEFAULT_SWITCHES.contains(&s.as_str()));
+    }
     c
 }
 
@@ -137,6 +148,7 @@ impl Probe {
 fn memory_json(root: u32, tabs: usize) -> serde_json::Value {
     let tree = procs::process_tree(root);
     let mut by_kind: BTreeMap<&str, f64> = BTreeMap::new();
+    let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
     for p in &tree {
         let k = match p.kind {
             ProcKind::Browser => "Browser",
@@ -146,6 +158,7 @@ fn memory_json(root: u32, tabs: usize) -> serde_json::Value {
             ProcKind::Other => "Other",
         };
         *by_kind.entry(k).or_default() += p.private_bytes as f64 / 1048576.0;
+        *counts.entry(k).or_default() += 1;
     }
     let round = |v: f64| (v * 10.0).round() / 10.0;
     serde_json::json!({
@@ -153,6 +166,7 @@ fn memory_json(root: u32, tabs: usize) -> serde_json::Value {
         "processes": tree.len(),
         "total_private_mb": round(procs::total_private(&tree) as f64 / 1048576.0),
         "by_kind": by_kind.into_iter().map(|(k, v)| (k, round(v))).collect::<BTreeMap<_, _>>(),
+        "counts": counts,
     })
 }
 
@@ -196,15 +210,19 @@ fn memory(args: &[String]) {
         usage();
     }
     let mut pr = Probe::start();
-    let mut pages = vec![];
+    let size = opts
+        .get("size")
+        .and_then(|s| s.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((1280, 800));
+    // 크롬과 같은 방법: 탭을 기다리지 않고 차례로 열고(새 탭이 앞, 이전 탭은 뒤로), 마지막 탭을 연 뒤 같은 시간만큼 둔다
+    let mut pages: Vec<PageId> = vec![];
     for u in &urls {
-        pages.push(pr.open(u, (1280, 800)));
-    }
-    // 실제 브라우저처럼 마지막 탭만 보이고 나머지는 뒤에 있다 (크롬도 뒤 탭은 그리기를 멈춘다)
-    if let Some((_, back)) = pages.split_last() {
-        for p in back {
-            pr.e.set_visible(*p, false);
+        if let Some(prev) = pages.last() {
+            pr.e.set_visible(*prev, false);
         }
+        pages.push(pr.e.create_page(u, size, 1.0));
+        pr.pump_for(Duration::from_millis(200));
     }
     pr.pump_for(Duration::from_millis(num(&opts, "settle-ms", 3000)));
     println!("{}", memory_json(std::process::id(), urls.len()));
@@ -218,6 +236,8 @@ fn memory_of(args: &[String]) {
 }
 
 fn video(args: &[String]) {
+    // SAFETY: 엔진을 시작하기 전, 스레드가 하나뿐일 때 설정한다
+    unsafe { std::env::set_var("EVE_AUTOPLAY", "1") };
     let (rest, opts) = split_opts(args);
     let [url] = rest.as_slice() else { usage() };
     let mut pr = Probe::start();
@@ -227,6 +247,22 @@ fn video(args: &[String]) {
         Ok(v) => println!("{v}"),
         Err(e) => {
             eprintln!("측정값을 읽지 못했습니다: {e}");
+            std::process::exit(1);
+        }
+    }
+    pr.finish();
+}
+
+fn eval_cmd(args: &[String]) {
+    let (rest, opts) = split_opts(args);
+    let [url, js] = rest.as_slice() else { usage() };
+    let mut pr = Probe::start();
+    let p = pr.open(url, (1280, 800));
+    pr.pump_for(Duration::from_secs(num(&opts, "seconds", 0)));
+    match pr.eval(p, js) {
+        Ok(v) => println!("{v}"),
+        Err(e) => {
+            eprintln!("{e}");
             std::process::exit(1);
         }
     }
@@ -244,6 +280,7 @@ fn main() {
         "memory" => memory(rest),
         "memory-of" => memory_of(rest),
         "video" => video(rest),
+        "eval" => eval_cmd(rest),
         _ => usage(),
     }
 }

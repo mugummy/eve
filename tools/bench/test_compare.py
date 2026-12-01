@@ -52,6 +52,25 @@ class ChromeArgs(unittest.TestCase):
         self.assertIn("--no-sandbox", compare.chrome_args("/c", "/p", 9000, sandbox=False))
 
 
+class RealChrome(unittest.TestCase):
+    def test_chrome_runs_windowed_like_users(self):
+        # 화면 없는 크롬은 창 있는 크롬보다 메모리를 덜 써(그리기를 덜 한다) 비교 기준이 될 수 없다
+        args = compare.chrome_args("/c", "/p", 9000, sandbox=True)
+        self.assertFalse(any(a.startswith("--headless") for a in args))
+
+
+class Viewport(unittest.TestCase):
+    def test_eve_uses_chromes_real_viewport(self):
+        # 창 있는 크롬은 탭·주소창을 빼고 페이지가 그려진다. Eve도 그 크기로 열어야 같은 양을 불러온다
+        args = compare.eve_memory_args("probe", ["a", "b"], 15000, (1280, 600))
+        self.assertEqual(args, ["probe", "memory", "a", "b", "--settle-ms", "15000", "--size", "1280x600"])
+
+    def test_viewport_page_reports_inner_size(self):
+        html = (compare.PAGES / "viewport.html").read_text(encoding="utf-8")
+        self.assertIn("innerWidth", html)
+        self.assertIn("report", html)
+
+
 class Fairness(unittest.TestCase):
     def test_chrome_does_not_announce_headless(self):
         args = compare.chrome_args("/c", "/p", 9000, sandbox=True)

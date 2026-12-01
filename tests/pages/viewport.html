@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>페이지 크기</title>
+<p>이 페이지가 그려지는 크기(탭·주소창을 뺀 부분)를 report=<주소>로 보낸다 (tools/bench/compare.py)</p>
+<script>
+const report = new URLSearchParams(location.search).get('report');
+const send = () => fetch(report, { method: 'POST', body: JSON.stringify({ w: innerWidth, h: innerHeight }) }).catch(() => {});
+if (report) setTimeout(send, 1500);
+</script>
