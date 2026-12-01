@@ -201,6 +201,7 @@ def chrome_run(chrome, urls, settle_s, probe, wait_keys=(), max_wait=90):
     port = _free_port()
     # Eve와 같은 조건: 루트이거나 EVE_NO_SANDBOX면 둘 다 샌드박스 없이 (Ubuntu 24.04 러너는 사용자 네임스페이스를 막는다)
     args = chrome_args(chrome, prof, port, sandbox=not (_is_root() or os.environ.get("EVE_NO_SANDBOX")))
+    args += ["--enable-logging", "--v=0"]  # 프로필 폴더의 chrome_debug.log (진단용)
     p = subprocess.Popen([*args, urls[0]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for u in urls[1:]:
@@ -214,7 +215,17 @@ def chrome_run(chrome, urls, settle_s, probe, wait_keys=(), max_wait=90):
         time.sleep(settle_s)
         # 페이지가 결과를 보내는 경우: 도착할 때까지 기다린다 (Windows CI는 크롬이 처음 켜지는 데 오래 걸려, 정해진 시간만 기다리면 결과가 오기 전에 꺼졌다)
         if wait_keys:
-            wait_results(list(wait_keys), max_wait)
+            got = wait_results(list(wait_keys), max_wait)
+            if not all(got.values()):
+                # 진단: 크롬이 실제로 연 탭들과 로그
+                try:
+                    tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5).read())
+                    print("크롬 탭:", [(t.get("type"), t.get("url", "")[:80]) for t in tabs], file=sys.stderr)
+                except OSError as e:
+                    print(f"크롬 DevTools에 연결하지 못함: {e}", file=sys.stderr)
+                log = Path(prof) / "chrome_debug.log"
+                if log.exists():
+                    print("크롬 로그 끝:", *log.read_text(errors="replace").splitlines()[-25:], sep="\n  ", file=sys.stderr)
         if p.poll() is not None:
             raise RuntimeError(f"크롬이 먼저 끝남 (종료 코드 {p.returncode})")
         out = subprocess.run([probe, "memory-of", str(p.pid)], capture_output=True, text=True, timeout=60)
