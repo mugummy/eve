@@ -29,6 +29,12 @@ pub(crate) struct Shared {
     pub force_software: bool,
 }
 
+/// 커서 핸들 타입은 OS마다 다르다 (Linux 숫자, Windows HCURSOR, macOS 포인터)
+#[cfg(target_os = "macos")]
+type CursorArg = *mut u8;
+#[cfg(not(target_os = "macos"))]
+type CursorArg = cef::CursorHandle;
+
 fn text(s: Option<&CefString>) -> String {
     s.map(|s| s.to_string()).unwrap_or_default()
 }
@@ -141,7 +147,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: ::std::os::raw::c_ulong,
+            _cursor: CursorArg,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
