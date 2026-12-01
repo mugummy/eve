@@ -343,6 +343,8 @@ build() {
   # which cefclient does not need; automate-git.py adds them the same way.
   local targets=(cefclient)
   if [[ $PLATFORM == windows64 ]]; then targets+=(bootstrap bootstrapc); fi
+  # make_distrib.py packs Linux's setuid sandbox helper too (Eve ships it with install-sandbox.sh).
+  if [[ $PLATFORM == linux64 ]]; then targets+=(chrome_sandbox); fi
   NINJA_STATUS="[%p %f/%t %e] " "$NINJA" -C "$OUT" -j "$(cpus)" "${targets[@]}" &
   ninja_pid=$!
   (
