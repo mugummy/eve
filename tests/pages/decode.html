@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>Eve 디코딩 속도</title>
+<script>
+// 소프트웨어 디코딩 속도만 잰다 (화면 그리기·재생 박자와 상관없이): WebCodecs로 H.264 원본(Annex B, AUD로 프레임 구분)을
+// 처음부터 끝까지 최대한 빨리 디코딩해 초당 프레임 수를 report=<주소>로 보낸다 (tools/bench/compare.py 진단)
+const params = new URLSearchParams(location.search);
+const out = { fps: null, frames: 0, ms: null, error: null };
+
+// 접근 단위 구분자(AUD, NAL 유형 9) 앞에서 자른다. 시작 코드는 00 00 01 또는 00 00 00 01
+function accessUnits(buf) {
+  const starts = [];
+  for (let i = 0; i + 3 < buf.length; i++) {
+    if (buf[i] === 0 && buf[i + 1] === 0 && buf[i + 2] === 1) {
+      if ((buf[i + 3] & 31) === 9) starts.push(i > 0 && buf[i - 1] === 0 ? i - 1 : i);
+      i += 2;
+    }
+  }
+  starts.push(buf.length);
+  const units = [];
+  for (let k = 0; k + 1 < starts.length; k++) units.push(buf.subarray(starts[k], starts[k + 1]));
+  return units;
+}
+
+(async () => {
+  try {
+    const buf = new Uint8Array(await (await fetch(params.get('src'))).arrayBuffer());
+    const units = accessUnits(buf);
+    if (units.length < 2) throw new Error('프레임을 나누지 못했습니다 (AUD 없음)');
+    let done = 0;
+    const decoder = new VideoDecoder({ output: f => { done++; f.close(); }, error: e => { out.error = String(e); } });
+    decoder.configure({ codec: params.get('codec') || 'avc1.640028', hardwareAcceleration: 'prefer-software' });
+    const t0 = performance.now();
+    for (let k = 0; k < units.length && !out.error; k++) {
+      // 첫 프레임만 키 프레임으로 알린다 (키 프레임을 delta로 알리는 것은 허용된다)
+      decoder.decode(new EncodedVideoChunk({ type: k === 0 ? 'key' : 'delta', timestamp: k * 16667, data: units[k] }));
+      if (decoder.decodeQueueSize > 8) await new Promise(r => decoder.addEventListener('dequeue', r, { once: true }));
+    }
+    await decoder.flush();
+    out.ms = Math.round(performance.now() - t0);
+    out.frames = done;
+    out.fps = Math.round(done * 1000 / Math.max(out.ms, 1));
+  } catch (e) {
+    out.error = out.error || String(e);
+  }
+  const report = params.get('report');
+  const done = () => { document.title = 'eve-bench:done'; };
+  if (report) fetch(report, { method: 'POST', body: JSON.stringify(out) }).catch(() => {}).finally(done); else done();
+})();
+</script>

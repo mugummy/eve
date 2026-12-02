@@ -48,6 +48,8 @@ VIDEOS = {
     "h264": (["-s", "1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p"], "t264.mp4", 'video/mp4; codecs="avc1.640028"'),
     "vp9": (["-s", "3840x2160", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "12M"], "tvp9.webm", 'video/webm; codecs="vp9"'),
 }
+# 진단: 디코딩 속도용 H.264 원본 (Annex B). decode.html이 AUD로 프레임을 나눈다
+RAW_H264 = (["-s", "1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-x264-params", "aud=1", "-f", "h264"], "t264.h264")
 # 두 브라우저 모두 이 크기로 페이지를 그린다 (그리는 메모리는 화면 넓이에 비례한다)
 VIEW = (1280, 800)
 # 사용자 에이전트를 Eve와 똑같이 맞춘다 (화면 없는 크롬은 "HeadlessChrome"을 밝혀 사이트가 가벼운 페이지를 주기도 했다)
@@ -158,6 +160,9 @@ def make_videos(root, seconds):
             continue
         cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=rate=60", "-t", str(seconds), *args, str(out)]
         subprocess.run(cmd, check=True)
+    args, name = RAW_H264
+    if not (root / name).exists():
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=rate=60", "-t", str(seconds), *args, str(root / name)], check=True)
 
 
 def _is_root():
@@ -322,6 +327,7 @@ def main():
     ap.add_argument("--eve010")
     ap.add_argument("--out")
     ap.add_argument("--quick", action="store_true", help="탭 3개, 영상 4초 (시험용)")
+    ap.add_argument("--diag-decode", action="store_true", help="진단: H.264 소프트웨어 디코딩 속도 (WebCodecs, 두 브라우저)")
     ap.add_argument("--diag-video", action="append", default=[], metavar="SWITCHES",
                     help="진단: Eve 영상을 이 엔진 스위치로 다시 잰다 (여러 번, 빈 값은 기본값). 판정에는 넣지 않는다")
     a = ap.parse_args()
@@ -372,6 +378,18 @@ def main():
             probe_memory(a.probe, [url], 90_000, until_title=DONE_TITLE, env=diag_env(switches))
             got = wait_results([k], 10)[k]
             print(f"진단 영상 {name} [{switches or '기본'}]: {_video_cell(got)}", file=sys.stderr)
+
+    if a.diag_decode:
+        for target, key in [("Eve (CEF)", "eve"), ("Chrome", "chrome")]:
+            k = f"decode-{key}"
+            q = urllib.parse.urlencode({"src": f"{base}/{RAW_H264[1]}", "report": f"{base}/result/{k}"})
+            url = f"{base}/decode.html?{q}"
+            if key == "eve":
+                probe_memory(a.probe, [url], 120_000, until_title=DONE_TITLE)
+            else:
+                chrome_run(a.chrome, [url], 2, a.probe, wait_keys=[k], max_wait=120)
+            got = wait_results([k], 10)[k]
+            print(f"진단 H.264 디코딩 속도 [{target}]: {got}", file=sys.stderr)
 
     extra = ""
     if a.eve010:

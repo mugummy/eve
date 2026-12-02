@@ -147,6 +147,17 @@ class Waiting(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "../../tests/pages/video.html"), encoding="utf-8") as f:
             self.assertIn(compare.DONE_TITLE, f.read())
 
+    def test_decode_page_measures_software_decoding_speed(self):
+        with open(os.path.join(os.path.dirname(__file__), "../../tests/pages/decode.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("VideoDecoder", html)
+        self.assertIn("prefer-software", html)
+        self.assertIn(compare.DONE_TITLE, html)
+
+    def test_raw_h264_has_access_unit_delimiters(self):
+        # decode.html은 접근 단위 구분자(AUD)로 프레임을 나눈다
+        self.assertIn("aud=1", compare.RAW_H264[0])
+
     def test_memory_runs_do_not_stop_early(self):
         self.assertNotIn("--until-title", compare.eve_memory_args("probe", ["u"], 1000, (1, 1)))
 

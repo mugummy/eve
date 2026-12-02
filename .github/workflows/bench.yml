@@ -113,8 +113,8 @@ jobs:
           py=python3; command -v python3 > /dev/null || py=python
           # 크롬은 창을 띄운다: Linux는 가상 화면(Xvfb)
           run=(); if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
-          # 진단 (판정에 넣지 않음): 같은 영상을 기본값으로 한 번 더, 영상 하드웨어 디코딩 끔, GPU 끔
-          diag=(--diag-video "" --diag-video "disable-accelerated-video-decode" --diag-video "disable-gpu")
+          # 진단 (판정에 넣지 않음): H.264 소프트웨어 디코딩 속도(두 브라우저), 같은 영상을 기본값으로 한 번 더, GPU 끔
+          diag=(--diag-decode --diag-video "" --diag-video "disable-gpu")
           "${run[@]}" $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" "${diag[@]}" || rc=$?
           cat "$out" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
