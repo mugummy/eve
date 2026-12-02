@@ -832,6 +832,10 @@ impl Browser {
         if let Some(dark) = hooks::dark_for_url(url, self.web_dark, &self.sites) {
             self.pages.engine.set_dark(p, dark);
         }
+        // 소리를 끈 탭은 다시 열어도 (깨워도) 끈 채로
+        if self.muted.contains(&tab) {
+            self.pages.engine.set_muted(p, true);
+        }
         self.sizes.insert(p, (size, scale));
         p
     }
