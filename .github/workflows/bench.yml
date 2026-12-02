@@ -121,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [codecs, official]
+        kind: [codecs]  # 공식 빌드도 같게 실패했다 (샌드박스를 끄면 둘 다 된다)
     runs-on: macos-latest
     timeout-minutes: 60
     defaults:
@@ -149,15 +149,24 @@ jobs:
       - name: 진단
         run: |
           unset CEF_PATH
+          APP="$RUNNER_TEMP/probe.app"
           rm -f ~/Library/Logs/DiagnosticReports/probe* 2>/dev/null || true
-          shot() { "$RUNNER_TEMP/probe.app/Contents/MacOS/probe" screenshot https://example.com "$RUNNER_TEMP/p.png" > "$RUNNER_TEMP/out.txt" 2>&1 && echo 성공 || echo "실패 ($?)"; }
-          for sw in "" "no-sandbox" "disable-gpu-sandbox" "enable-logging=stderr v=1"; do
+          shot() { "$APP/Contents/MacOS/probe" screenshot https://example.com "$RUNNER_TEMP/p.png" > "$RUNNER_TEMP/out.txt" 2>&1 && echo 성공 || echo "실패 ($?)"; }
+          verify() { codesign --verify --deep --strict -vv "$APP" 2>&1 | tail -4; }
+          echo "== 서명 검사 (bundle.sh 그대로)"; verify
+          codesign -dvv "$APP/Contents/Frameworks/probe Helper (GPU).app" 2>&1 | grep -E "Identifier|Signature|Info.plist|TeamIdentifier|flags"
+          for sw in "" "no-sandbox" "disable-gpu-sandbox"; do
             echo "== 화면 찍기 [${sw:-기본}]: $(EVE_EXTRA_SWITCHES="$sw" shot)"
-            grep -vE "network_service|^\s*$" "$RUNNER_TEMP/out.txt" | head -25
+            grep -vE "network_service|^\s*$" "$RUNNER_TEMP/out.txt" | head -8
           done
           echo "== 충돌 보고서"
-          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i probe | head -8
-          for r in $(ls -t ~/Library/Logs/DiagnosticReports/probe* 2>/dev/null | head -2); do
-            echo "--- $r"
-            python3 tools/bench/crash_report.py "$r"
+          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i probe | head -4
+          ls -t ~/Library/Logs/DiagnosticReports/probe* 2>/dev/null | head -2 | while IFS= read -r r; do
+            echo "--- $r"; python3 tools/bench/crash_report.py "$r" || true
           done
+          echo "== 안쪽부터 서명 (프레임워크 → 도우미 → 앱, --deep 없이)"
+          codesign --force --sign - "$APP/Contents/Frameworks/Chromium Embedded Framework.framework/Libraries/"*.dylib 2>&1 | tail -2
+          codesign --force --sign - "$APP/Contents/Frameworks/Chromium Embedded Framework.framework" 2>&1 | tail -2
+          for h in "$APP/Contents/Frameworks/"*Helper*.app; do codesign --force --sign - "$h"; done
+          codesign --force --sign - "$APP"; verify
+          echo "== 화면 찍기 [안쪽부터 서명]: $(shot)"; grep -vE "network_service|^\s*$" "$RUNNER_TEMP/out.txt" | head -8
