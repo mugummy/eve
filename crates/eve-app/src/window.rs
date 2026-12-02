@@ -1876,13 +1876,8 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
     fn inject(&mut self, page: PageId, url: &str, phase: LoadPhase) {
         let scripts = {
             let Ok(shield) = self.shield.read() else { return };
-            let ctx = HookCtx {
-                shield: &shield,
-                sites: &self.sites,
-                web_dark: self.web_dark,
-                watch_logins: self.watch_logins,
-                exts: &self.exts,
-            };
+            let ctx =
+                HookCtx { shield: &shield, sites: &self.sites, watch_logins: self.watch_logins, exts: &self.exts };
             hooks::scripts_for(url, phase, &ctx)
         };
         for js in scripts {
@@ -2576,13 +2571,13 @@ impl Browser {
         }
     }
 
-    /// 페이지의 다크 모드를 지금 바로 켜거나 끈다 (사이트에 밝기를 알리고, 다크 엔진을 켜거나 끈다)
+    /// 페이지의 다크 모드를 지금 바로 켜거나 끈다: 사이트에 밝기를 알리고, 다크 테마가 없는 페이지는 엔진이
+    /// 크롬처럼 어둡게 그린다 (자동 다크 모드, 사진·그림은 뒤집지 않는다)
     fn apply_dark(&mut self, page: Option<PageId>) {
         let Some(p) = page else { return };
         let Some(url) = self.page_url(p) else { return };
         let Some(dark) = hooks::dark_for_url(&url, self.web_dark, &self.sites) else { return };
         self.pages.engine.set_dark(p, dark);
-        self.pages.engine.eval(p, &sitejs::dark_js(dark));
     }
 
     fn active_host(&self) -> String {

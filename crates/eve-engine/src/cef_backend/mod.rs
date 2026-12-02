@@ -459,6 +459,9 @@ impl Engine for CefEngine {
             "Emulation.setEmulatedMedia",
             serde_json::json!({ "media": "", "features": [{ "name": "prefers-color-scheme", "value": value }] }),
         );
+        // 크롬의 "웹 콘텐츠 자동 다크 모드": 다크 테마가 없는 페이지를 엔진이 어둡게 그린다 (사진·그림은 뒤집지 않고,
+        // 스스로 다크 테마가 있는 페이지는 그대로 둔다)
+        self.devtools(id, "Emulation.setAutoDarkModeOverride", serde_json::json!({ "enabled": dark }));
     }
 
     fn begin_frame(&mut self, id: PageId) {

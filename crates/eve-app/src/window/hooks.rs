@@ -90,7 +90,6 @@ pub enum LoadPhase {
 pub struct HookCtx<'a> {
     pub shield: &'a Shield,
     pub sites: &'a Sites,
-    pub web_dark: bool,
     pub watch_logins: bool,
     pub exts: &'a [Extension],
 }
@@ -115,9 +114,6 @@ pub fn scripts_for(url: &str, phase: LoadPhase, ctx: &HookCtx) -> Vec<String> {
     let hide = ctx.shield.hide_css(url);
     if let Some(js) = site::page_script(hide.as_deref(), cfg) {
         out.push(js);
-    }
-    if site::dark_for(ctx.web_dark, cfg) {
-        out.push(site::dark_js(true));
     }
     if ctx.watch_logins {
         out.push(site::LOGIN_WATCH_JS.to_string());
@@ -201,8 +197,8 @@ mod tests {
         );
     }
 
-    fn ctx<'a>(shield: &'a Shield, sites: &'a Sites, web_dark: bool, watch: bool) -> HookCtx<'a> {
-        HookCtx { shield, sites, web_dark, watch_logins: watch, exts: &[] }
+    fn ctx<'a>(shield: &'a Shield, sites: &'a Sites, _web_dark: bool, watch: bool) -> HookCtx<'a> {
+        HookCtx { shield, sites, watch_logins: watch, exts: &[] }
     }
 
     #[test]
@@ -215,7 +211,8 @@ mod tests {
         }
         let s = scripts_for(PAGE, LoadPhase::Started, &c);
         assert!(s.iter().any(|j| j == site::LOGIN_WATCH_JS));
-        assert!(s.iter().any(|j| *j == site::dark_js(true)));
+        // 다크는 엔진의 자동 다크 모드(크롬과 같은 방식)로 한다: 페이지에 색을 다시 칠하는 스크립트를 넣지 않는다
+        assert!(!s.iter().any(|j| j.contains("__eveDark")));
     }
 
     #[test]

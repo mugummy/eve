@@ -474,6 +474,27 @@ fn set_dark_changes_prefers_color_scheme(h: &mut H) {
     h.e.close_page(p);
 }
 
+/// 크롬처럼: 다크를 켜면 다크 테마가 없는 흰 페이지도 엔진이 어둡게 그린다 (자동 다크 모드)
+fn set_dark_darkens_light_pages_like_chrome(h: &mut H) {
+    let p = h.open_loaded("data:text/html,<body style='margin:0;background:white'><p>x</p></body>");
+    let mean = |rgba: &[u8]| {
+        rgba.chunks(4).map(|px| px[0] as u64 + px[1] as u64 + px[2] as u64).sum::<u64>() / (rgba.len() as u64 / 4) / 3
+    };
+    h.e.set_dark(p, true);
+    let t = Instant::now();
+    h.pump_until("dark", |_| t.elapsed() > Duration::from_millis(500));
+    h.e.resize(p, (800, 600), 1.0);
+    let (rgba, _, _) = next_cpu_frame(h, p);
+    assert!(mean(&rgba) < 80, "다크에서 흰 페이지 평균 밝기 {}", mean(&rgba));
+    h.e.set_dark(p, false);
+    let t = Instant::now();
+    h.pump_until("dark", |_| t.elapsed() > Duration::from_millis(500));
+    h.e.invalidate(p);
+    let (rgba, _, _) = next_cpu_frame(h, p);
+    assert!(mean(&rgba) > 200, "다크를 끄면 다시 밝게 {}", mean(&rgba));
+    h.e.close_page(p);
+}
+
 fn frames_in(h: &mut H, p: PageId, d: Duration) -> usize {
     h.events.clear();
     let start = Instant::now();
@@ -524,6 +545,7 @@ fn cases() -> Vec<Case> {
         ("request_info_names_its_page", request_info_names_its_page),
         ("download_link_saves_to_download_dir", download_link_saves_to_download_dir),
         ("set_dark_changes_prefers_color_scheme", set_dark_changes_prefers_color_scheme),
+        ("set_dark_darkens_light_pages_like_chrome", set_dark_darkens_light_pages_like_chrome),
         ("external_begin_frame_drives_frames", external_begin_frame_drives_frames),
     ]
 }

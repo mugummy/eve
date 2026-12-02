@@ -27,15 +27,6 @@ impl SiteCfg {
 /// 호스트 → 설정
 pub type Sites = BTreeMap<String, SiteCfg>;
 
-/// 다크 엔진 (페이지의 색을 읽어 다시 칠한다). 한 번 넣으면 `window.__eveDark.on()/off()`로 바로 켜고 끈다
-pub const DARK_ENGINE_JS: &str = include_str!("dark.js");
-
-/// 다크 모드를 켜거나 끄는 스크립트 (엔진이 없으면 함께 넣는다)
-pub fn dark_js(on: bool) -> String {
-    let call = if on { "window.__eveDark.on()" } else { "window.__eveDark.off()" };
-    format!("{DARK_ENGINE_JS}\n;try{{{call}}}catch(e){{}}")
-}
-
 /// 이 사이트에서 다크 모드인가 (사이트 예외 > 전체 설정)
 pub fn dark_for(global: bool, cfg: Option<&SiteCfg>) -> bool {
     cfg.and_then(|c| c.dark).unwrap_or(global)
@@ -305,7 +296,6 @@ mod tests {
         assert!(!dark_for(false, None));
         assert!(dark_for(false, Some(&on)), "사이트 예외가 이긴다");
         assert!(!dark_for(true, Some(&off)));
-        assert!(dark_js(true).contains("__eveDark.on()") && dark_js(false).contains("__eveDark.off()"));
     }
 
     #[test]
