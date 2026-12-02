@@ -94,8 +94,9 @@ impl PumpClock {
 
 /// 이것이 살아 있는 동안 OS가 타이머를 늦추지 않게 한다. 앱·측정 도구가 60fps로 화면을 부르려면 정확히 깨야 한다.
 /// - Windows: 타이머 1ms 단위 (기본 15.6ms면 펌프의 대기가 한 틱씩 밀려 영상 프레임이 떨어진다)
-/// - macOS: "지연에 민감한 사용자 작업" 선언 (NSActivityLatencyCritical). 앞에 있지 않은 앱은 App Nap·타이머 합치기로
-///   깨는 시각이 밀려, 측정 도구가 10초 동안 화면을 100~200장(10~19fps)밖에 부르지 못했다. 잠자기는 막지 않는다
+/// - macOS: 이것을 만든 스레드(화면 루프)의 QoS를 사용자 상호작용으로 올리고, "지연에 민감한 사용자 작업"을 선언한다
+///   (NSActivityLatencyCritical, 잠자기는 막지 않는다). 앞에 있지 않은 프로세스는 타이머 합치기로 깨는 시각이 최대
+///   130ms까지 밀려, 측정 도구가 화면을 초당 25번밖에 부르지 못했다 (선언만으로는 그대로였다)
 ///
 /// 크롬도 영상 재생 중에는 같은 일을 한다. 다른 OS는 할 일 없음
 pub struct HighResTimer {
@@ -109,6 +110,11 @@ impl HighResTimer {
         #[cfg(windows)]
         unsafe {
             windows_sys::Win32::Media::timeBeginPeriod(1);
+        }
+        // SAFETY: 이 스레드 자신의 QoS만 바꾼다
+        #[cfg(target_os = "macos")]
+        unsafe {
+            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
         }
         HighResTimer {
             #[cfg(target_os = "macos")]
