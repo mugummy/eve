@@ -134,6 +134,14 @@ fn tune_allocator() {
     }
 }
 
+/// 엔진 캐시 폴더를 만들고 실제 경로(심볼릭 링크를 푼 것)를 돌려준다. macOS 임시 폴더는 /private/var의 링크인데
+/// 크로미움 하위 프로세스의 샌드박스 규칙은 실제 경로로만 맞춰져, 링크 경로면 GPU·네트워크 프로세스가 바로 끝났다.
+/// Windows는 canonicalize가 `\\?\` 경로를 주므로 그대로 쓴다
+fn engine_cache_dir(dir: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    if cfg!(unix) { dir.canonicalize() } else { Ok(dir.to_path_buf()) }
+}
+
 /// CEF 하위 프로세스면 그 일을 하고 종료 코드를 돌려준다. 브라우저(앱) 프로세스면 `None`
 pub fn subprocess_dispatch() -> Option<i32> {
     tune_allocator();
@@ -184,7 +192,7 @@ impl CefEngine {
     /// CEF를 시작한다. 한 프로세스에서 한 번만 (CEF 제약)
     pub fn start(cfg: CefConfig, waker: Waker) -> Result<CefEngine, EngineError> {
         let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-        std::fs::create_dir_all(&cfg.cache_dir).map_err(|e| EngineError::RenderingContext(e.to_string()))?;
+        let cache_dir = engine_cache_dir(&cfg.cache_dir).map_err(|e| EngineError::RenderingContext(e.to_string()))?;
         let waker = Arc::new(Mutex::new(Some(waker)));
         let mut app = client::app(waker, cfg.extra_switches.clone());
         let mut settings = Settings {
@@ -193,8 +201,8 @@ impl CefEngine {
             multi_threaded_message_loop: 0,
             no_sandbox: (!cfg.sandbox) as _,
             background_color: 0,
-            cache_path: CefString::from(cfg.cache_dir.to_string_lossy().as_ref()),
-            root_cache_path: CefString::from(cfg.cache_dir.to_string_lossy().as_ref()),
+            cache_path: CefString::from(cache_dir.to_string_lossy().as_ref()),
+            root_cache_path: CefString::from(cache_dir.to_string_lossy().as_ref()),
             log_severity: LogSeverity::WARNING,
             ..Default::default()
         };
@@ -465,5 +473,22 @@ mod tests {
         assert_eq!(xdg_download_dir("XDG_DOWNLOAD_DIR=\"$HOME/\"", home), None);
         assert_eq!(xdg_download_dir("XDG_DOWNLOAD_DIR=\"dl\"", home), None);
         assert_eq!(xdg_download_dir("", home), None);
+    }
+
+    /// macOS 임시 폴더(/var/folders/..)는 /private/var의 심볼릭 링크다. 크로미움 하위 프로세스의 샌드박스 규칙은
+    /// 실제 경로로만 맞춰져, 링크 경로를 캐시로 주면 GPU·네트워크 프로세스가 시작하자마자 끝났다
+    #[cfg(unix)]
+    #[test]
+    fn cache_dir_is_created_and_given_by_its_real_path() {
+        let base = std::env::temp_dir().join(format!("eve-cache-link-{}", std::process::id()));
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = base.join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let dir = engine_cache_dir(&link.join("engine")).unwrap();
+        assert_eq!(dir, real.canonicalize().unwrap().join("engine"));
+        assert!(dir.is_dir());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
