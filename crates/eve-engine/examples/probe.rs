@@ -158,7 +158,8 @@ fn memory(args: &[String]) {
     let l = pr.loop_stats();
     out["frames"] = serde_json::json!({
         "gpu": frames.0, "cpu": frames.1, "import_failures": frames.2,
-        "begin_frames": l.begin_frames, "pump_ms": l.pump_ms, "elapsed_ms": l.elapsed_ms,
+        "begin_frames": l.begin_frames, "pump_ms": l.pump_ms, "frame_ms": l.frame_ms,
+        "wait_ms": l.wait_ms, "late_max_ms": l.late_max_ms, "elapsed_ms": l.elapsed_ms,
     });
     println!("{out}");
     pr.finish();

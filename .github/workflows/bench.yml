@@ -6,6 +6,10 @@ name: Bench
 on:
   workflow_dispatch:
     inputs:
+      quick:
+        description: "짧게 (탭 3개, 영상 4초, 1회차): 진단용"
+        type: boolean
+        default: false
       mac_diag:
         description: "측정 대신 macOS 엔진 진단만 (코덱/공식 CEF, 샌드박스 켜고 끄기, 충돌 보고서)"
         type: boolean
@@ -103,6 +107,7 @@ jobs:
           run=(); if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
           # 진단 (판정에 넣지 않음): 같은 영상을 기본값으로 한 번 더, CPU로 화면을 읽는 경로(이전 측정 방식)
           diag=(--diag-video "" --diag-video "env:EVE_PROBE_CPU=1")
+          if [ "${{ inputs.quick }}" = true ]; then diag+=(--quick); fi
           "${run[@]}" $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" "${diag[@]}" || rc=$?
           cat "$out" >> "$GITHUB_STEP_SUMMARY"
           exit $rc

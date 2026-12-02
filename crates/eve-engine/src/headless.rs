@@ -81,6 +81,10 @@ pub struct Headless {
     /// 진단: 부른 화면 수와 엔진 처리(펌프)에 쓴 시간, 시작 시각
     begin_frames: u64,
     pump_time: Duration,
+    /// 화면을 부르는 호출(begin_frame)에 쓴 시간, 기다린 시간, 깨기로 한 시각보다 가장 늦게 깬 정도
+    frame_time: Duration,
+    wait_time: Duration,
+    late_max: Duration,
     started: Instant,
 }
 
@@ -89,6 +93,9 @@ pub struct Headless {
 pub struct LoopStats {
     pub begin_frames: u64,
     pub pump_ms: u64,
+    pub frame_ms: u64,
+    pub wait_ms: u64,
+    pub late_max_ms: u64,
     pub elapsed_ms: u64,
 }
 
@@ -115,6 +122,9 @@ impl Headless {
             cache,
             begin_frames: 0,
             pump_time: Duration::ZERO,
+            frame_time: Duration::ZERO,
+            wait_time: Duration::ZERO,
+            late_max: Duration::ZERO,
             started: Instant::now(),
         })
     }
@@ -132,13 +142,21 @@ impl Headless {
         }
         self.events.extend(new);
         if self.frames.due(now) {
+            let t = Instant::now();
             for p in self.visible.clone() {
                 self.e.begin_frame(p);
                 self.begin_frames += 1;
             }
+            self.frame_time += t.elapsed();
         }
         let wake = self.frames.next_at().map_or(until, |t| t.min(until));
-        self.clock.wait(wake);
+        let t = Instant::now();
+        let by_engine = self.clock.wait(wake);
+        let woke = Instant::now();
+        self.wait_time += woke - t;
+        if !by_engine {
+            self.late_max = self.late_max.max(woke.saturating_duration_since(wake));
+        }
     }
 
     pub fn create(&mut self, url: &str, size: (u32, u32)) -> PageId {
@@ -221,6 +239,9 @@ impl Headless {
         LoopStats {
             begin_frames: self.begin_frames,
             pump_ms: self.pump_time.as_millis() as u64,
+            frame_ms: self.frame_time.as_millis() as u64,
+            wait_ms: self.wait_time.as_millis() as u64,
+            late_max_ms: self.late_max.as_millis() as u64,
             elapsed_ms: self.started.elapsed().as_millis() as u64,
         }
     }
