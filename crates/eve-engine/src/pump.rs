@@ -92,9 +92,16 @@ impl PumpClock {
     }
 }
 
-/// 이것이 살아 있는 동안 OS 타이머를 1ms 단위로 (Windows). 기본은 15.6ms라, 16ms 간격(60fps)으로 깨야 하는
-/// 펌프의 대기가 한 틱씩 밀려 영상 프레임이 떨어진다. 크롬도 영상 재생 중에는 같은 일을 한다. 다른 OS는 할 일 없음
-pub struct HighResTimer(());
+/// 이것이 살아 있는 동안 OS가 타이머를 늦추지 않게 한다. 앱·측정 도구가 60fps로 화면을 부르려면 정확히 깨야 한다.
+/// - Windows: 타이머 1ms 단위 (기본 15.6ms면 펌프의 대기가 한 틱씩 밀려 영상 프레임이 떨어진다)
+/// - macOS: "지연에 민감한 사용자 작업" 선언 (NSActivityLatencyCritical). 앞에 있지 않은 앱은 App Nap·타이머 합치기로
+///   깨는 시각이 밀려, 측정 도구가 10초 동안 화면을 100~200장(10~19fps)밖에 부르지 못했다. 잠자기는 막지 않는다
+///
+/// 크롬도 영상 재생 중에는 같은 일을 한다. 다른 OS는 할 일 없음
+pub struct HighResTimer {
+    #[cfg(target_os = "macos")]
+    activity: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>,
+}
 
 impl HighResTimer {
     pub fn new() -> HighResTimer {
@@ -103,8 +110,20 @@ impl HighResTimer {
         unsafe {
             windows_sys::Win32::Media::timeBeginPeriod(1);
         }
-        HighResTimer(())
+        HighResTimer {
+            #[cfg(target_os = "macos")]
+            activity: latency_critical_activity(),
+        }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn latency_critical_activity()
+-> objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>> {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep | NSActivityOptions::LatencyCritical;
+    let reason = NSString::from_str("Eve: 화면을 주사율에 맞춰 그린다");
+    NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &reason)
 }
 
 impl Drop for HighResTimer {
@@ -113,6 +132,11 @@ impl Drop for HighResTimer {
         #[cfg(windows)]
         unsafe {
             windows_sys::Win32::Media::timeEndPeriod(1);
+        }
+        // SAFETY: new()가 beginActivityWithOptions로 받은 바로 그 활동이다
+        #[cfg(target_os = "macos")]
+        unsafe {
+            objc2_foundation::NSProcessInfo::processInfo().endActivity(&self.activity);
         }
     }
 }

@@ -30,10 +30,10 @@ required-features = ["cef"]
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Media"] }
 
-# macOS: 창 없는 도구가 CEF용 앱 객체(NSApplication)를 만든다 (cef_backend/mac_app.rs). winit과 같은 판
+# macOS: 창 없는 도구가 CEF용 앱 객체(NSApplication)를 만든다 (cef_backend/mac_app.rs), 타이머 지연 끄기(pump.rs). winit과 같은 판
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSProcessInfo", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
