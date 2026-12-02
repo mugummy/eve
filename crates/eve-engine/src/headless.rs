@@ -78,6 +78,18 @@ pub struct Headless {
     _timer: HighResTimer,
     pub events: Vec<(PageId, PageEvent)>,
     cache: PathBuf,
+    /// 진단: 부른 화면 수와 엔진 처리(펌프)에 쓴 시간, 시작 시각
+    begin_frames: u64,
+    pump_time: Duration,
+    started: Instant,
+}
+
+/// 진단: 반복 루프가 화면을 몇 번 불렀고 엔진 처리에 얼마를 썼는지
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoopStats {
+    pub begin_frames: u64,
+    pub pump_ms: u64,
+    pub elapsed_ms: u64,
 }
 
 impl Headless {
@@ -101,13 +113,18 @@ impl Headless {
             _timer: HighResTimer::new(),
             events: vec![],
             cache,
+            begin_frames: 0,
+            pump_time: Duration::ZERO,
+            started: Instant::now(),
         })
     }
 
     /// 앱의 이벤트 루프 한 번: 엔진을 돌리고, 때가 되면 보이는 페이지에 화면을 부르고,
     /// 엔진의 요청·다음 화면·`until` 중 가장 이른 때까지 잔다
     pub fn step(&mut self, until: Instant) {
+        let t = Instant::now();
         self.e.pump();
+        self.pump_time += t.elapsed();
         let new = self.e.drain_events();
         let now = Instant::now();
         if new.iter().any(|(id, _)| self.visible.contains(id)) {
@@ -117,6 +134,7 @@ impl Headless {
         if self.frames.due(now) {
             for p in self.visible.clone() {
                 self.e.begin_frame(p);
+                self.begin_frames += 1;
             }
         }
         let wake = self.frames.next_at().map_or(until, |t| t.min(until));
@@ -196,6 +214,14 @@ impl Headless {
                 let (device, queue) = self.gpu.as_ref()?;
                 crate::cef_backend::read_rgba(device, queue, &tex)
             }
+        }
+    }
+
+    pub fn loop_stats(&self) -> LoopStats {
+        LoopStats {
+            begin_frames: self.begin_frames,
+            pump_ms: self.pump_time.as_millis() as u64,
+            elapsed_ms: self.started.elapsed().as_millis() as u64,
         }
     }
 

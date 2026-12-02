@@ -155,7 +155,11 @@ fn memory(args: &[String]) {
         let st = pr.e.frame_stats(*p);
         frames = (frames.0 + st.gpu_frames, frames.1 + st.cpu_frames, frames.2 + st.import_failures);
     }
-    out["frames"] = serde_json::json!({ "gpu": frames.0, "cpu": frames.1, "import_failures": frames.2 });
+    let l = pr.loop_stats();
+    out["frames"] = serde_json::json!({
+        "gpu": frames.0, "cpu": frames.1, "import_failures": frames.2,
+        "begin_frames": l.begin_frames, "pump_ms": l.pump_ms, "elapsed_ms": l.elapsed_ms,
+    });
     println!("{out}");
     pr.finish();
 }
