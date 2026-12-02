@@ -122,7 +122,7 @@ jobs:
           # 진단 (판정에 넣지 않음): 같은 영상을 기본값으로 한 번 더, CPU로 화면을 읽는 경로(이전 측정 방식)
           diag=(--diag-video "" --diag-video "env:EVE_PROBE_CPU=1")
           if [ "${{ inputs.quick }}" = true ]; then diag+=(--quick); fi
-          diag+=(--app "$app")
+          diag+=(--app "$app" --diag-app "env:EVE_PRESENT_MODE=novsync")
           "${run[@]}" $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" "${diag[@]}" || rc=$?
           cat "$out" >> "$GITHUB_STEP_SUMMARY"
           exit $rc

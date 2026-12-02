@@ -85,6 +85,19 @@ pub enum Mode {
     Video,
 }
 
+/// 창 화면을 내보내는 방식. 기본은 수직 동기. 진단용 `EVE_PRESENT_MODE=novsync`는 기다리지 않는다
+/// (수직 동기가 주 스레드를 막아 엔진 처리·화면 부름이 늦어지는지 측정에서 가른다)
+fn present_mode() -> wgpu::PresentMode {
+    present_mode_from(std::env::var("EVE_PRESENT_MODE").ok().as_deref())
+}
+
+fn present_mode_from(v: Option<&str>) -> wgpu::PresentMode {
+    match v {
+        Some("novsync") => wgpu::PresentMode::AutoNoVsync,
+        _ => wgpu::PresentMode::AutoVsync,
+    }
+}
+
 /// 영상 측정 진단: 반복 루프가 화면을 부른 수, 창을 다시 그린 수·시간
 #[derive(Default)]
 struct LoopStats {
@@ -92,6 +105,8 @@ struct LoopStats {
     redraws: u64,
     redraw_total: Duration,
     redraw_max: Duration,
+    /// 그중 GPU에 그리고 화면에 내보내기 (paint_and_update_textures)
+    paint_total: Duration,
 }
 
 impl LoopStats {
@@ -103,11 +118,13 @@ impl LoopStats {
 
     fn summary(&self) -> String {
         let avg = self.redraw_total.as_secs_f64() * 1000.0 / self.redraws.max(1) as f64;
+        let paint = self.paint_total.as_secs_f64() * 1000.0 / self.redraws.max(1) as f64;
         format!(
-            "화면 부름 {}, 다시 그림 {} (평균 {:.1}ms, 최대 {:.1}ms)",
+            "화면 부름 {}, 다시 그림 {} (평균 {:.1}ms 중 GPU 그리기 {:.1}ms, 최대 {:.1}ms)",
             self.begin_frames,
             self.redraws,
             avg,
+            paint,
             self.redraw_max.as_secs_f64() * 1000.0
         )
     }
@@ -451,7 +468,11 @@ impl Browser {
         // wgpu: 창 표면을 만든다. 엔진의 GPU 화면도 같은 장치로 받는다 (복사 없이 그리려면 같은 장치여야 한다)
         let mut painter = pollster::block_on(egui_wgpu::winit::Painter::new(
             egui_ctx.clone(),
-            egui_wgpu::WgpuConfiguration::default(),
+            {
+                let mut c = egui_wgpu::WgpuConfiguration::default();
+                c.surface.present_mode = present_mode();
+                c
+            },
             crate::glass::available(),
             egui_wgpu::RendererOptions::default(),
         ));
@@ -2128,6 +2149,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let prims = self.egui_ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
         // 창 유리: 투명하게 지우고 그린다 (칠하지 않은 곳·반투명한 곳으로 바탕화면이 비친다)
         let clear = if see_through { [0.0, 0.0, 0.0, 0.0] } else { [0.0, 0.0, 0.0, 1.0] };
+        let paint_started = Instant::now();
         self.painter.paint_and_update_textures(
             egui::ViewportId::ROOT,
             out.pixels_per_point,
@@ -2137,6 +2159,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             Vec::new(),
             &self.window,
         );
+        self.loop_stats.paint_total += paint_started.elapsed();
         Flow::Continue
     }
 
@@ -2888,6 +2911,13 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vsync_is_the_default_and_novsync_is_only_for_diagnosis() {
+        assert_eq!(present_mode_from(None), wgpu::PresentMode::AutoVsync);
+        assert_eq!(present_mode_from(Some("vsync")), wgpu::PresentMode::AutoVsync);
+        assert_eq!(present_mode_from(Some("novsync")), wgpu::PresentMode::AutoNoVsync);
+    }
 
     #[test]
     fn engine_keeps_chrome_privacy_defaults() {

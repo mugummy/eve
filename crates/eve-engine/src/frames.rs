@@ -38,9 +38,15 @@ impl FrameDriver {
         }
         let active = self.last_activity.is_some_and(|a| now.saturating_duration_since(a) < ACTIVE_FOR);
         let step = if active { self.frame } else { IDLE_EVERY };
-        // 박자가 밀리지 않게 이전 예정 시각에서 더한다 (많이 늦었으면 지금부터)
-        let next = self.next.map_or(now, |n| n) + step;
-        self.next = Some(if next > now { next } else { now + step });
+        // 박자가 밀리지 않게 이전 예정 시각에서 더한다. 늦었으면 지난 박자는 건너뛰고 지금 뒤의 첫 박자에
+        // (늦은 시각부터 한 박자를 더 기다리면 그리기가 느린 GPU에서 화면을 부르는 수가 계속 줄었다)
+        let base = self.next.unwrap_or(now);
+        let mut next = base + step;
+        if next <= now {
+            let missed = (now - base).as_nanos() / step.as_nanos().max(1);
+            next = base + step * (missed as u32 + 1);
+        }
+        self.next = Some(next);
         true
     }
 
@@ -131,6 +137,23 @@ mod tests {
         assert_eq!(d.next_at(), None);
         let _ = d.set_paused(false);
         assert!(d.due(t0 + ms(501.0)), "다시 보이면 바로 그린다");
+    }
+
+    #[test]
+    fn a_late_tick_keeps_the_beat() {
+        // 그리기가 길어 25ms 늦게 왔어도 다음 화면은 원래 박자(33.3ms)에: 늦은 시각부터 한 박자를 더 기다리면
+        // 화면을 부르는 수가 계속 줄어든다 (느린 GPU에서 초당 15번까지 떨어졌다)
+        let t0 = Instant::now();
+        let mut d = FrameDriver::new(60.0);
+        d.activity(t0);
+        assert!(d.due(t0));
+        assert!(d.due(t0 + ms(25.0)), "늦게 와도 그 자리에서 한 번");
+        let next = d.next_at().unwrap().duration_since(t0).as_secs_f64() * 1000.0;
+        assert!((next - 33.33).abs() < 0.5, "다음은 원래 박자: {next}ms");
+        // 여러 박자를 놓치면 지난 박자는 건너뛰고 다음 박자에
+        assert!(d.due(t0 + ms(80.0)));
+        let next = d.next_at().unwrap().duration_since(t0).as_secs_f64() * 1000.0;
+        assert!((next - 83.33).abs() < 0.5, "건너뛴 뒤 다음 박자: {next}ms");
     }
 
     #[test]

@@ -207,7 +207,8 @@ def diag_env(switches, base=None):
 
 
 def probe_memory(probe, urls, settle_ms, size=VIEW, until_title=None, env=None):
-    out = subprocess.run(eve_memory_args(probe, urls, settle_ms, size, until_title), capture_output=True, text=True, timeout=900, env=env)
+    out = subprocess.run(eve_memory_args(probe, urls, settle_ms, size, until_title), capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=900, env=env)
     line = [l for l in out.stdout.splitlines() if l.startswith("{")]
     if not line:
         raise RuntimeError(f"probe memory 실패: {out.stderr[-8000:]}")
@@ -343,6 +344,8 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--quick", action="store_true", help="탭 3개, 영상 4초 (시험용)")
     ap.add_argument("--app", help="실제 Eve 앱(창 있음)으로도 영상을 잰다 (판정은 이것으로)")
+    ap.add_argument("--diag-app", action="append", default=[], metavar="SWITCHES",
+                    help="진단: 실제 앱의 영상을 이 설정으로 다시 잰다 (--diag-video와 같은 형식). 판정에는 넣지 않는다")
     ap.add_argument("--diag-decode", action="store_true", help="진단: H.264 소프트웨어 디코딩 속도 (WebCodecs, 두 브라우저)")
     ap.add_argument("--diag-video", action="append", default=[], metavar="SWITCHES",
                     help="진단: Eve 영상을 이 엔진 스위치로 다시 잰다 (여러 번, 빈 값은 기본값). 판정에는 넣지 않는다")
@@ -375,22 +378,30 @@ def main():
         for kind, exe, mb in m.get("list", []):
             print(f"  {kind:9} {exe:28} {mb:8.1f}", file=sys.stderr)
 
-    if a.app:
-        results["Eve 앱 (창)"] = {"memory": {}, "video": {}}
-        for name, url in video_urls(base, "app", seconds).items():
-            k = f"app-{name}"
+    def app_videos(key, env, label):
+        got_all = {}
+        for name, url in video_urls(base, key, seconds).items():
+            k = f"{key}-{name}"
+            _Handler.results.pop(k, None)
             prof = tempfile.mkdtemp(prefix="eve-bench-app-")
             try:
-                out = subprocess.run(app_video_args(a.app, prof, url), capture_output=True, text=True, timeout=180)
+                out = subprocess.run(app_video_args(a.app, prof, url), capture_output=True, text=True,
+                                     encoding="utf-8", errors="replace", timeout=180, env=env)
                 loop_line = [l for l in out.stderr.splitlines() if "영상 측정 루프" in l]
-                print(f"Eve 앱 영상 {name}: {loop_line[-1] if loop_line else '루프 통계 없음'}", file=sys.stderr)
+                print(f"{label} 영상 {name}: {loop_line[-1] if loop_line else '루프 통계 없음'}", file=sys.stderr)
                 if out.returncode != 0:
-                    print(f"Eve 앱 영상 {name}: 종료 코드 {out.returncode}\n{out.stderr[-3000:]}", file=sys.stderr)
+                    print(f"{label} 영상 {name}: 종료 코드 {out.returncode}\n{out.stderr[-3000:]}", file=sys.stderr)
             finally:
                 shutil.rmtree(prof, ignore_errors=True)
             got = wait_results([k], 10)[k]
-            results["Eve 앱 (창)"]["video"][name] = got or {"error": "결과가 오지 않음", "total": 0}
-            print(f"Eve 앱 (창) 영상 {name} 프레임: {(got or {}).get('frames')}", file=sys.stderr)
+            got_all[name] = got or {"error": "결과가 오지 않음", "total": 0}
+            print(f"{label} 영상 {name}: {_video_cell(got)}, 프레임 {(got or {}).get('frames')}", file=sys.stderr)
+        return got_all
+
+    if a.app:
+        results["Eve 앱 (창)"] = {"memory": {}, "video": app_videos("app", None, "Eve 앱 (창)")}
+        for switches in a.diag_app:
+            app_videos("appdiag", diag_env(switches), f"진단 앱 [{switches or '기본'}]")
 
     for target, key in [("Eve (CEF)", "eve"), ("Chrome", "chrome")]:
         urls = video_urls(base, key, seconds)
