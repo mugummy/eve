@@ -1772,7 +1772,16 @@ impl Browser {
                     eprintln!("영상 측정: {}초 안에 페이지가 끝나지 않음", VIDEO_TIMEOUT.as_secs());
                 }
                 self.video_code = Some(if done { 0 } else { 1 });
-                eprintln!("영상 측정 루프: {}", self.loop_stats.summary());
+                let fs: Vec<_> = self.shown.iter().map(|p| self.pages.engine.frame_stats(*p)).collect();
+                eprintln!(
+                    "영상 측정 루프: {}, 받은 화면 {} (GPU {}, CPU {}, 가져오기 실패 {}, 마지막 가져오기 {}us)",
+                    self.loop_stats.summary(),
+                    self.frames_seen,
+                    fs.iter().map(|s| s.gpu_frames).sum::<u64>(),
+                    fs.iter().map(|s| s.cpu_frames).sum::<u64>(),
+                    fs.iter().map(|s| s.import_failures).sum::<u64>(),
+                    fs.iter().map(|s| s.last_import_us).max().unwrap_or(0)
+                );
                 return Flow::Exit;
             }
         }
