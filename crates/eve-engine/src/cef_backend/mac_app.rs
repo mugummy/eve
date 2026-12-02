@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol};
-use objc2::{define_class, msg_send, ClassType, MainThreadMarker, MainThreadOnly};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSApplication, NSEvent, NSResponder};
 use objc2_foundation::NSObject;
 
