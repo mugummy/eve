@@ -103,6 +103,19 @@ jobs:
             sh packaging/macos/bundle.sh target/release/examples/probe "$RUNNER_TEMP/probe.app" 0.0.0
             sh packaging/macos/bundle.sh target/release/eve "$RUNNER_TEMP/Eve.app" 0.0.0
           fi
+      # 진단: 엔진(측정 도구)의 GPU 상태 (chrome://gpu의 기능 상태). 하드웨어 가속을 쓰는지 본다
+      - name: 엔진 GPU 상태
+        continue-on-error: true
+        env:
+          EVE_NO_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: |
+          probe=target/release/examples/probe
+          if [ "$RUNNER_OS" = Windows ]; then probe="$probe.exe"; fi
+          if [ "$RUNNER_OS" = macOS ]; then probe="$RUNNER_TEMP/probe.app/Contents/MacOS/probe"; unset CEF_PATH; fi
+          run=(); if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a); fi
+          js="(() => { const r = document.querySelector('info-view').shadowRoot; const t = Array.from(r.querySelectorAll('ul, table')).map(e => e.innerText).join('\\n'); return t.slice(0, 1800); })()"
+          py=python3; command -v python3 > /dev/null || py=python
+          "${run[@]}" "$probe" eval chrome://gpu "$js" --seconds 3 2>/dev/null | grep '^"' | $py -c "import json,sys; sys.stdout.reconfigure(encoding='utf-8'); print(json.loads(sys.stdin.read()))" | head -40 || true
       - name: 측정
         env:
           # Ubuntu 24.04 러너는 크로미움 샌드박스(사용자 네임스페이스)를 막아 Eve·크롬 모두 샌드박스 없이 잰다
