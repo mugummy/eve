@@ -382,6 +382,8 @@ def main():
             prof = tempfile.mkdtemp(prefix="eve-bench-app-")
             try:
                 out = subprocess.run(app_video_args(a.app, prof, url), capture_output=True, text=True, timeout=180)
+                loop_line = [l for l in out.stderr.splitlines() if "영상 측정 루프" in l]
+                print(f"Eve 앱 영상 {name}: {loop_line[-1] if loop_line else '루프 통계 없음'}", file=sys.stderr)
                 if out.returncode != 0:
                     print(f"Eve 앱 영상 {name}: 종료 코드 {out.returncode}\n{out.stderr[-3000:]}", file=sys.stderr)
             finally:

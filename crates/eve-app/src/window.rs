@@ -85,6 +85,34 @@ pub enum Mode {
     Video,
 }
 
+/// 영상 측정 진단: 반복 루프가 화면을 부른 수, 창을 다시 그린 수·시간
+#[derive(Default)]
+struct LoopStats {
+    begin_frames: u64,
+    redraws: u64,
+    redraw_total: Duration,
+    redraw_max: Duration,
+}
+
+impl LoopStats {
+    fn redraw(&mut self, took: Duration) {
+        self.redraws += 1;
+        self.redraw_total += took;
+        self.redraw_max = self.redraw_max.max(took);
+    }
+
+    fn summary(&self) -> String {
+        let avg = self.redraw_total.as_secs_f64() * 1000.0 / self.redraws.max(1) as f64;
+        format!(
+            "화면 부름 {}, 다시 그림 {} (평균 {:.1}ms, 최대 {:.1}ms)",
+            self.begin_frames,
+            self.redraws,
+            avg,
+            self.redraw_max.as_secs_f64() * 1000.0
+        )
+    }
+}
+
 /// 측정 페이지(tests/pages/video.html)가 결과를 보낸 뒤 다는 제목
 pub const VIDEO_DONE_TITLE: &str = "eve-bench:done";
 /// 영상 측정을 기다리는 최대 시간
@@ -268,6 +296,8 @@ struct Browser {
     video_until: Option<Instant>,
     /// 영상 측정의 결과 (0: 페이지가 끝남, 1: 시간 초과)
     video_code: Option<i32>,
+    /// 영상 측정 때 보이는 반복 루프 통계 (화면을 부른 수, 창을 다시 그린 수와 시간)
+    loop_stats: LoopStats,
     palette: Palette,
     chrome: ChromeState,
     /// 지금 공간의 탭. 다른 공간의 탭은 `spaces[i].tabs`에 둔다
@@ -580,6 +610,7 @@ impl Browser {
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
             video_code: None,
+            loop_stats: LoopStats::default(),
             palette,
             chrome,
             tabs: Vec::new(),
@@ -1353,7 +1384,12 @@ impl Browser {
         let mods = input::mods_of(self.modifiers);
         match event {
             WindowEvent::CloseRequested => return Flow::Exit,
-            WindowEvent::RedrawRequested => return self.redraw(),
+            WindowEvent::RedrawRequested => {
+                let t = Instant::now();
+                let flow = self.redraw();
+                self.loop_stats.redraw(t.elapsed());
+                return flow;
+            }
             // 창 유리: 창을 옮기면 카드 안에 비치는 바탕화면 자리도 바뀐다
             WindowEvent::Moved(_) if self.chrome.glass && self.desk.is_some() => self.window.request_redraw(),
             WindowEvent::Moved(_) => {
@@ -1676,6 +1712,7 @@ impl Browser {
             self.frames.activity(now);
         }
         if self.frames.due(now) {
+            self.loop_stats.begin_frames += 1;
             for &p in &shown {
                 self.pages.engine.begin_frame(p);
             }
@@ -1690,6 +1727,7 @@ impl Browser {
                     eprintln!("영상 측정: {}초 안에 페이지가 끝나지 않음", VIDEO_TIMEOUT.as_secs());
                 }
                 self.video_code = Some(if done { 0 } else { 1 });
+                eprintln!("영상 측정 루프: {}", self.loop_stats.summary());
                 return Flow::Exit;
             }
         }
