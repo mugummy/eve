@@ -1,4 +1,5 @@
 """tools/bench/compare.py 의 판정·표 만들기 시험: python3 -m unittest tools/bench/test_compare.py"""
+import json
 import os
 import sys
 import unittest
@@ -6,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import compare  # noqa: E402
+import crash_report  # noqa: E402
 
 
 class Verdict(unittest.TestCase):
@@ -136,6 +138,19 @@ class Rounds(unittest.TestCase):
         m = compare.median_run([{"total_private_mb": 5.0}])
         self.assertEqual(m["total_private_mb"], 5.0)
         self.assertEqual(m["rounds"], [5.0])
+
+
+class CrashReport(unittest.TestCase):
+    def test_shows_reason_message_and_stack(self):
+        body = {"procName": "probe Helper (GPU)", "termination": {"indicator": "Trace/BPT trap: 5"},
+                "exception": {"type": "EXC_BREAKPOINT"}, "asi": {"Chromium Embedded Framework": ["Check failed: x"]},
+                "usedImages": [{"name": "Chromium Embedded Framework"}], "faultingThread": 0,
+                "threads": [{"frames": [{"imageIndex": 0, "imageOffset": 4096, "symbol": "f", "symbolLocation": 8}]}]}
+        text = json.dumps({"app_name": "probe Helper (GPU)"}) + "\n" + json.dumps(body)
+        out = crash_report.summary(text)
+        self.assertIn("Check failed: x", out)
+        self.assertIn("Chromium Embedded Framework", out)
+        self.assertIn("+0x1000 f + 8", out)
 
 
 class Waiting(unittest.TestCase):

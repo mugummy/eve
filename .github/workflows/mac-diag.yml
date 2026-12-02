@@ -1,0 +1,59 @@
+name: macOS 엔진 진단
+# macOS에서 크롬 엔진 하위 프로세스(GPU·네트워크·렌더러)가 시작하자마자 끝나는 원인 찾기.
+# 코덱 빌드와 공식 빌드를 나란히, 샌드박스를 켜고 끄며 화면을 찍어 보고, 충돌 보고서의 스택을 보인다. 수동 실행만.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  diag:
+    name: 진단 (${{ matrix.kind }})
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [codecs, official]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: mac-diag-${{ matrix.kind }}
+      - name: CEF 받기
+        run: |
+          off=0; if [ "${{ matrix.kind }}" = official ]; then off=1; fi
+          EVE_CEF_OFFICIAL=$off bash tools/cef/fetch.sh macosarm64 "$RUNNER_TEMP/cef" | tee cef.txt
+          echo "CEF_PATH=$(tail -1 cef.txt | cut -d= -f2-)" >> "$GITHUB_ENV"
+      - name: 측정 도구 빌드
+        run: |
+          cargo build --release -p eve-engine --no-default-features --features cef --example probe
+          sh packaging/macos/bundle.sh target/release/examples/probe "$RUNNER_TEMP/probe.app" 0.0.0 > /dev/null
+      - name: 진단
+        run: |
+          unset CEF_PATH
+          rm -f ~/Library/Logs/DiagnosticReports/probe* 2>/dev/null || true
+          shot() { "$RUNNER_TEMP/probe.app/Contents/MacOS/probe" screenshot https://example.com "$RUNNER_TEMP/p.png" > "$RUNNER_TEMP/out.txt" 2>&1 && echo 성공 || echo "실패 ($?)"; }
+          for sw in "" "no-sandbox" "disable-gpu-sandbox" "enable-logging=stderr v=1"; do
+            echo "== 화면 찍기 [${sw:-기본}]: $(EVE_EXTRA_SWITCHES="$sw" shot)"
+            grep -vE "network_service|^\s*$" "$RUNNER_TEMP/out.txt" | head -25
+          done
+          echo "== 충돌 보고서"
+          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i probe | head -8
+          for r in $(ls -t ~/Library/Logs/DiagnosticReports/probe* 2>/dev/null | head -2); do
+            echo "--- $r"
+            python3 tools/bench/crash_report.py "$r"
+          done

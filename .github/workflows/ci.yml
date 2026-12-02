@@ -32,6 +32,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # 기본 셸(bash -e)은 pipefail이 없어 `앱 | tee`의 실패가 묻혔다 (macOS 연기 시험이 죽어도 통과로 표시됨)
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -97,6 +101,10 @@ jobs:
   public-safety:
     name: 공개 안전 검사
     runs-on: ubuntu-latest
+    # 기본 셸(bash -e)은 pipefail이 없어 `앱 | tee`의 실패가 묻혔다 (macOS 연기 시험이 죽어도 통과로 표시됨)
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -122,6 +130,10 @@ jobs:
   audit:
     name: 의존성 취약점 검사
     runs-on: ubuntu-latest
+    # 기본 셸(bash -e)은 pipefail이 없어 `앱 | tee`의 실패가 묻혔다 (macOS 연기 시험이 죽어도 통과로 표시됨)
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -149,6 +161,10 @@ jobs:
           - os: macos-latest
             cef: macosarm64
     runs-on: ${{ matrix.os }}
+    # 기본 셸(bash -e)은 pipefail이 없어 `앱 | tee`의 실패가 묻혔다 (macOS 연기 시험이 죽어도 통과로 표시됨)
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -285,6 +301,10 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build, audit, public-safety]
     runs-on: ubuntu-latest
+    # 기본 셸(bash -e)은 pipefail이 없어 `앱 | tee`의 실패가 묻혔다 (macOS 연기 시험이 죽어도 통과로 표시됨)
+    defaults:
+      run:
+        shell: bash
     # 서명 키는 이 환경(release)의 비밀값으로 둔다. Settings → Environments에서 승인자·태그 제한을 걸 수 있다
     environment: release
     permissions:
