@@ -72,6 +72,8 @@ pub(crate) enum Reply {
     Probe(TabId),
     /// AI 에이전트가 기다리는 결과
     Slot(agent::Slot),
+    /// 영상 조작 결과 (상태 줄에 띄울 글)
+    Media,
 }
 
 /// `smoke`: 창을 열어 그 주소의 화면이 그려지는지 보고 끝낸다 (CI용, `--smoke`)
@@ -860,6 +862,18 @@ impl Browser {
     }
 
     /// 페이지에서 스크립트를 실행한다 (결과는 쓰지 않는다)
+    /// 영상 조작: 활성 탭의 영상에 스크립트를 보내고 결과 글을 상태 줄에 (`Reply::Media`)
+    fn run_media(&mut self, cmd: crate::media::MediaCommand) {
+        match crate::media::script(&cmd) {
+            Some(js) => {
+                let tab = self.tabs[self.active].id;
+                self.pages.eval(tab, &js, Reply::Media);
+            }
+            // 화면 속 화면은 다음 작업에서 (계획 3 Task 7)
+            None => self.note = Some(("화면 속 화면은 준비 중입니다".into(), Instant::now())),
+        }
+    }
+
     fn run_js(&mut self, page: Option<PageId>, js: &str) {
         if let Some(p) = page {
             self.pages.engine.eval(p, js);
@@ -1576,6 +1590,10 @@ impl Browser {
         let cmd = if cfg!(target_os = "macos") { m.super_key() } else { m.control_key() };
         let back_fwd_mod = if cfg!(target_os = "macos") { m.super_key() } else { m.alt_key() };
         let page = self.active_page();
+        if let Some(cmd) = input::media_key(code, cmd, m.alt_key(), m.shift_key()) {
+            self.run_media(cmd);
+            return Some(Flow::Continue);
+        }
         match code {
             KeyCode::Escape if self.peek.is_some() && !self.chrome.address_open() => self.close_peek(),
             KeyCode::KeyD if cmd && !m.shift_key() => {
@@ -1714,6 +1732,14 @@ impl Browser {
                 Reply::Slot(slot) => {
                     agent::fill_slot(&slot, value);
                     redraw = true;
+                }
+                Reply::Media => {
+                    if let Ok(serde_json::Value::String(text)) = value
+                        && !text.is_empty()
+                    {
+                        self.note = Some((text, Instant::now()));
+                        redraw = true;
+                    }
                 }
             }
         }

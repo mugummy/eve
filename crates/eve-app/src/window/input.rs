@@ -237,9 +237,51 @@ pub fn ime(e: &Ime) -> Option<InputEvent> {
     }
 }
 
+/// 영상 단축키: Ctrl(macOS는 Cmd)+Alt와 함께 Space 재생·멈춤, ←/→ 10초, `,`/`.` 속도 0.25배, ↑/↓ 음량 10%,
+/// P 화면 속 화면. 두 수식키가 다 있어야 해서 페이지의 글 쓰기·단축키와 겹치지 않는다
+pub fn media_key(code: KeyCode, cmd: bool, alt: bool, _shift: bool) -> Option<crate::media::MediaCommand> {
+    use crate::media::MediaCommand as M;
+    if !(cmd && alt) {
+        return None;
+    }
+    Some(match code {
+        KeyCode::Space => M::TogglePlay,
+        KeyCode::ArrowRight => M::Seek(10.0),
+        KeyCode::ArrowLeft => M::Seek(-10.0),
+        KeyCode::Period => M::RateStep(0.25),
+        KeyCode::Comma => M::RateStep(-0.25),
+        KeyCode::ArrowUp => M::VolumeStep(0.1),
+        KeyCode::ArrowDown => M::VolumeStep(-0.1),
+        KeyCode::KeyP => M::TogglePip,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::MediaCommand;
+
+    #[test]
+    fn media_keys_need_cmd_and_alt() {
+        assert!(matches!(media_key(KeyCode::Space, true, true, false), Some(MediaCommand::TogglePlay)));
+        assert!(matches!(media_key(KeyCode::ArrowRight, true, true, false), Some(MediaCommand::Seek(s)) if s == 10.0));
+        assert!(matches!(media_key(KeyCode::ArrowLeft, true, true, false), Some(MediaCommand::Seek(s)) if s == -10.0));
+        assert!(matches!(media_key(KeyCode::Period, true, true, false), Some(MediaCommand::RateStep(s)) if s == 0.25));
+        assert!(matches!(media_key(KeyCode::Comma, true, true, false), Some(MediaCommand::RateStep(s)) if s == -0.25));
+        assert!(
+            matches!(media_key(KeyCode::ArrowUp, true, true, false), Some(MediaCommand::VolumeStep(s)) if s == 0.1)
+        );
+        assert!(
+            matches!(media_key(KeyCode::ArrowDown, true, true, false), Some(MediaCommand::VolumeStep(s)) if s == -0.1)
+        );
+        assert!(matches!(media_key(KeyCode::KeyP, true, true, false), Some(MediaCommand::TogglePip)));
+        // 수식키가 모자라면 페이지로 (글 쓰기를 막지 않는다)
+        assert!(media_key(KeyCode::Space, false, false, false).is_none());
+        assert!(media_key(KeyCode::Space, true, false, false).is_none());
+        assert!(media_key(KeyCode::Space, false, true, false).is_none());
+        assert!(media_key(KeyCode::KeyA, true, true, false).is_none());
+    }
 
     #[test]
     fn mouse_position_is_css_pixels() {
