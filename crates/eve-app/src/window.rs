@@ -330,6 +330,8 @@ struct Browser {
     video_until: Option<Instant>,
     /// 영상 측정의 결과 (0: 페이지가 끝남, 1: 시간 초과)
     video_code: Option<i32>,
+    /// 창이 최대화됐는가 (크기가 바뀔 때만 OS에 묻는다)
+    maximized: bool,
     /// 영상 측정 때 보이는 반복 루프 통계 (화면을 부른 수, 창을 다시 그린 수와 시간)
     loop_stats: LoopStats,
     palette: Palette,
@@ -627,6 +629,7 @@ impl Browser {
             })
             .collect();
         let now = Instant::now();
+        let maximized = window.is_maximized();
         let mut b = Browser {
             repaint_at,
             window,
@@ -648,6 +651,7 @@ impl Browser {
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
             video_code: None,
+            maximized,
             loop_stats: LoopStats::default(),
             palette,
             chrome,
@@ -1437,6 +1441,9 @@ impl Browser {
                 }
             }
             WindowEvent::Resized(size) => {
+                // 최대화는 크기가 바뀔 때만 바뀐다. macOS는 이 확인 한 번에 17~34ms가 걸려 매 화면·커서 이동마다 부르면
+                // 앱이 멈칫했다 (영상 측정: 창 그리기 시간의 대부분)
+                self.maximized = self.window.is_maximized();
                 if let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) {
                     self.painter.on_window_resized(egui::ViewportId::ROOT, w, h);
                 }
@@ -1637,7 +1644,7 @@ impl Browser {
         let size = self.window.inner_size();
         let (x, y, w, h) = (self.cursor_pos.x, self.cursor_pos.y, size.width as f64, size.height as f64);
         let e = 6.0 * self.window.scale_factor();
-        let dir = if self.window.is_maximized() {
+        let dir = if self.maximized {
             None
         } else {
             match (x < e, x > w - e, y < e, y > h - e) {
@@ -1963,9 +1970,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             self.window.set_title(&title);
             self.title = title;
         }
-        let t = Instant::now();
-        self.chrome.maximized = self.window.is_maximized();
-        self.loop_stats.span("maximized", t.elapsed());
+        self.chrome.maximized = self.maximized;
 
         let space_names: Vec<String> = self.spaces.iter().map(|s| s.name.clone()).collect();
         let active_id = self.tabs[self.active].id;
@@ -2239,7 +2244,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             Action::AddressClosed => self.focus_page(page, true),
             Action::Window(WindowAction::Close) => return Flow::Exit,
             Action::Window(WindowAction::Minimize) => self.window.set_minimized(true),
-            Action::Window(WindowAction::ToggleMaximize) => self.window.set_maximized(!self.window.is_maximized()),
+            Action::Window(WindowAction::ToggleMaximize) => self.window.set_maximized(!self.maximized),
             Action::DragWindow => {
                 let _ = self.window.drag_window();
             }
