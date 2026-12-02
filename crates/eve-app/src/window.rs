@@ -107,6 +107,11 @@ struct LoopStats {
     redraw_max: Duration,
     /// 그중 GPU에 그리고 화면에 내보내기 (paint_and_update_textures)
     paint_total: Duration,
+    /// 그중 egui 화면 계산(입력·UI 코드·동작 처리)과 도형 만들기
+    ui_total: Duration,
+    tess_total: Duration,
+    /// egui가 GPU로 올린 텍스처 크기 (바이트)
+    upload_bytes: u64,
 }
 
 impl LoopStats {
@@ -118,14 +123,17 @@ impl LoopStats {
 
     fn summary(&self) -> String {
         let avg = self.redraw_total.as_secs_f64() * 1000.0 / self.redraws.max(1) as f64;
-        let paint = self.paint_total.as_secs_f64() * 1000.0 / self.redraws.max(1) as f64;
+        let per = |d: Duration| d.as_secs_f64() * 1000.0 / self.redraws.max(1) as f64;
         format!(
-            "화면 부름 {}, 다시 그림 {} (평균 {:.1}ms 중 GPU 그리기 {:.1}ms, 최대 {:.1}ms)",
+            "화면 부름 {}, 다시 그림 {} (평균 {:.1}ms: UI {:.1}ms, 도형 {:.1}ms, GPU 그리기 {:.1}ms / 최대 {:.1}ms), 텍스처 올림 {} KB",
             self.begin_frames,
             self.redraws,
             avg,
-            paint,
-            self.redraw_max.as_secs_f64() * 1000.0
+            per(self.ui_total),
+            per(self.tess_total),
+            per(self.paint_total),
+            self.redraw_max.as_secs_f64() * 1000.0,
+            self.upload_bytes / 1024
         )
     }
 }
@@ -2043,6 +2051,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let mut pane_actions = Vec::new();
         let mut peek_out = None;
         let mut hidden_hits: Vec<(egui::Rect, PageId)> = Vec::new();
+        let ui_started = Instant::now();
         let raw = self.egui_state.take_egui_input(&self.window);
         let ctx = self.egui_ctx.clone();
         let mut out = ctx.run_ui(raw, |ui| {
@@ -2146,10 +2155,20 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         self.save();
 
         self.egui_state.handle_platform_output(&self.window, std::mem::take(&mut out.platform_output));
+        self.loop_stats.ui_total += ui_started.elapsed();
+        let tess_started = Instant::now();
         let prims = self.egui_ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+        self.loop_stats.tess_total += tess_started.elapsed();
         // 창 유리: 투명하게 지우고 그린다 (칠하지 않은 곳·반투명한 곳으로 바탕화면이 비친다)
         let clear = if see_through { [0.0, 0.0, 0.0, 0.0] } else { [0.0, 0.0, 0.0, 1.0] };
         let paint_started = Instant::now();
+        self.loop_stats.upload_bytes += out
+            .textures_delta
+            .set
+            .values()
+            .flat_map(|ds| ds.iter())
+            .map(|d| d.image.width() as u64 * d.image.height() as u64 * 4)
+            .sum::<u64>();
         self.painter.paint_and_update_textures(
             egui::ViewportId::ROOT,
             out.pixels_per_point,
