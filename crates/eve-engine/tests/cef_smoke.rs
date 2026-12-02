@@ -113,6 +113,11 @@ fn start_server() -> String {
             let mut extra = "";
             let (ctype, body): (&str, Vec<u8>) = if path.ends_with(".png") {
                 ("image/png", png.to_vec())
+            } else if path == "/icon.html" {
+                (
+                    "text/html; charset=utf-8",
+                    b"<!doctype html><title>icon</title><link rel=icon href=fav.png><p>x".to_vec(),
+                )
             } else if path == "/links.html" {
                 ("text/html; charset=utf-8", LINKS_HTML.as_bytes().to_vec())
             } else if path == "/auto.html" {
@@ -474,6 +479,23 @@ fn set_dark_changes_prefers_color_scheme(h: &mut H) {
     h.e.close_page(p);
 }
 
+/// 사이트 아이콘: 페이지가 알린 아이콘을 받아 RGBA로 알린다 (탭에 그린다)
+fn favicon_arrives_as_rgba(h: &mut H) {
+    let p = h.open_loaded(&format!("{}/icon.html", h.server));
+    let mut got = None;
+    h.pump_until("favicon", |h| {
+        got = h.events.iter().find_map(|(id, ev)| match ev {
+            PageEvent::Favicon { rgba, width, height } if *id == p => Some((rgba.len(), *width, *height)),
+            _ => None,
+        });
+        got.is_some()
+    });
+    let (len, w, hh) = got.unwrap();
+    assert!(w >= 1 && hh >= 1);
+    assert_eq!(len, (w * hh * 4) as usize);
+    h.e.close_page(p);
+}
+
 /// 크롬처럼: 다크를 켜면 다크 테마가 없는 흰 페이지도 엔진이 어둡게 그린다 (자동 다크 모드)
 fn set_dark_darkens_light_pages_like_chrome(h: &mut H) {
     let p = h.open_loaded("data:text/html,<body style='margin:0;background:white'><p>x</p></body>");
@@ -546,6 +568,7 @@ fn cases() -> Vec<Case> {
         ("download_link_saves_to_download_dir", download_link_saves_to_download_dir),
         ("set_dark_changes_prefers_color_scheme", set_dark_changes_prefers_color_scheme),
         ("set_dark_darkens_light_pages_like_chrome", set_dark_darkens_light_pages_like_chrome),
+        ("favicon_arrives_as_rgba", favicon_arrives_as_rgba),
         ("external_begin_frame_drives_frames", external_begin_frame_drives_frames),
     ]
 }

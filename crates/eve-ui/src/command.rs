@@ -1015,6 +1015,7 @@ mod tests {
                 loading: false,
                 lamp: Lamp::Active,
                 memory: None,
+                icon: None,
             },
             TabView {
                 title: "러스트".into(),
@@ -1022,6 +1023,7 @@ mod tests {
                 loading: false,
                 lamp: Lamp::Background,
                 memory: None,
+                icon: None,
             },
         ];
         let hist = [HistoryView { title: "Servo".into(), url: "https://servo.org/".into() }];

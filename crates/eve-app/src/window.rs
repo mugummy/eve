@@ -332,6 +332,8 @@ struct Browser {
     video_code: Option<i32>,
     /// 창이 최대화됐는가 (크기가 바뀔 때만 OS에 묻는다)
     maximized: bool,
+    /// 탭별 사이트 아이콘 텍스처 (잠든 탭도 마지막 아이콘을 쓴다)
+    favicons: HashMap<TabId, (Arc<pages::Favicon>, egui::TextureHandle)>,
     /// 영상 측정 때 보이는 반복 루프 통계 (화면을 부른 수, 창을 다시 그린 수와 시간)
     loop_stats: LoopStats,
     palette: Palette,
@@ -652,6 +654,7 @@ impl Browser {
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
             video_code: None,
             maximized,
+            favicons: HashMap::new(),
             loop_stats: LoopStats::default(),
             palette,
             chrome,
@@ -1952,10 +1955,12 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             self.note = None;
         }
 
+        self.sync_favicons();
         let tabs: Vec<TabView> = (0..self.tabs.len())
             .map(|i| {
                 let t = &self.tabs[i];
                 TabView {
+                    icon: self.favicons.get(&t.id).map(|(_, tex)| tex.id()),
                     title: t.title.clone(),
                     url: t.url.clone(),
                     loading: self.pages.state(t.id).is_some_and(|s| s.loading),
@@ -2578,6 +2583,28 @@ impl Browser {
         let Some(url) = self.page_url(p) else { return };
         let Some(dark) = hooks::dark_for_url(&url, self.web_dark, &self.sites) else { return };
         self.pages.engine.set_dark(p, dark);
+    }
+
+    /// 사이트 아이콘을 탭 텍스처로 맞춘다: 새 아이콘은 올리고, 다른 사이트로 간 탭·닫힌 탭의 것은 지운다
+    fn sync_favicons(&mut self) {
+        let ids: Vec<TabId> =
+            self.tabs.iter().chain(self.spaces.iter().flat_map(|s| s.tabs.iter())).map(|t| t.id).collect();
+        self.favicons.retain(|id, _| ids.contains(id));
+        for id in ids {
+            let Some(state) = self.pages.state(id) else { continue };
+            match state.favicon.clone() {
+                Some(f) if !self.favicons.get(&id).is_some_and(|(old, _)| Arc::ptr_eq(old, &f)) => {
+                    let img = egui::ColorImage::from_rgba_unmultiplied(f.size, &f.rgba);
+                    let tex =
+                        self.egui_ctx.load_texture(format!("eve-favicon-{id}"), img, egui::TextureOptions::LINEAR);
+                    self.favicons.insert(id, (f, tex));
+                }
+                Some(_) => {}
+                None => {
+                    self.favicons.remove(&id);
+                }
+            }
+        }
     }
 
     fn active_host(&self) -> String {

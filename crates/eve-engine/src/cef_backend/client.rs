@@ -178,6 +178,14 @@ wrap_display_handler! {
             self.shared.lock().unwrap().events.push((self.page, PageEvent::TitleChanged(text(title))));
         }
 
+        /// 페이지가 알린 사이트 아이콘의 첫 주소를 받아 온다 (탭 크기에 맞게 최대 32px)
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let Some(first) = icon_urls.and_then(first_string) else { return };
+            let Some(host) = browser.and_then(|b| b.host()) else { return };
+            let mut done = FaviconDone::new(self.page, self.shared.clone());
+            host.download_image(Some(&CefString::from(first.as_str())), 1, 32, 0, Some(&mut done));
+        }
+
         fn on_console_message(
             &self,
             _browser: Option<&mut Browser>,
@@ -443,6 +451,49 @@ pub(crate) fn unique_path(dir: &Path, suggested: &str, taken: &HashSet<PathBuf>)
         _ => (name.as_str(), ""),
     };
     (1..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(free).expect("끝없는 번호 중 빈 것이 있다")
+}
+
+wrap_download_image_callback! {
+    struct FaviconDone {
+        page: PageId,
+        shared: Arc<Mutex<Shared>>,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _url: Option<&CefString>, _status: ::std::os::raw::c_int, image: Option<&mut Image>) {
+            let Some(image) = image else { return };
+            // 화면 배율 1·2 중 있는 것 (아이콘 파일에 든 크기에 따라)
+            let bitmap = [1.0f32, 2.0].into_iter().find_map(|scale| {
+                let (mut w, mut h) = (0, 0);
+                let bin = image.as_bitmap(scale, ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h))?;
+                let mut rgba = vec![0u8; bin.size()];
+                bin.data(Some(&mut rgba), 0);
+                (w > 0 && h > 0 && rgba.len() == (w * h * 4) as usize).then_some((rgba, w as u32, h as u32))
+            });
+            if let Some((rgba, width, height)) = bitmap {
+                self.shared.lock().unwrap().events.push((self.page, PageEvent::Favicon { rgba, width, height }));
+            }
+        }
+    }
+}
+
+/// 문자열 목록의 첫 값 (CEF가 빌려 준 목록이라 직접 읽는다)
+fn first_string(list: &mut CefStringList) -> Option<String> {
+    let raw: *mut sys::_cef_string_list_t = list.into();
+    // SAFETY: CEF가 이 콜백 동안 빌려 준 목록. 크기와 첫 값만 읽고 소유하지 않는다
+    unsafe {
+        if raw.is_null() || sys::cef_string_list_size(raw) == 0 {
+            return None;
+        }
+        let mut value = std::mem::zeroed();
+        if sys::cef_string_list_value(raw, 0, &mut value) == 0 {
+            return None;
+        }
+        let s = CefString::from(std::ptr::from_ref(&value)).to_string();
+        // 목록이 복사해 준 값은 우리가 지운다
+        sys::cef_string_utf16_clear(&mut value);
+        Some(s)
+    }
 }
 
 wrap_download_handler! {

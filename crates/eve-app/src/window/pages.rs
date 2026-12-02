@@ -5,6 +5,7 @@
 //! - 엔진이 만든 새 페이지(`NewPage`)는 앱이 탭으로 받을 때(`adopt`)까지 이벤트를 모아 둔다
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use eve_engine::{CursorKind, Engine, EvalTicket, PageEvent, PageId};
 
@@ -24,6 +25,16 @@ pub struct PageState {
     pub audio: bool,
     pub fullscreen: bool,
     pub crashed: bool,
+    /// 사이트 아이콘 (그 사이트에 있는 동안만)
+    pub favicon: Option<Arc<Favicon>>,
+}
+
+/// 사이트 아이콘: RGBA 그림과 그 아이콘을 알린 사이트
+#[derive(Debug, PartialEq)]
+pub struct Favicon {
+    pub rgba: Vec<u8>,
+    pub size: [usize; 2],
+    pub host: String,
 }
 
 impl Default for PageState {
@@ -45,12 +56,28 @@ impl PageState {
             audio: false,
             fullscreen: false,
             crashed: false,
+            favicon: None,
         }
     }
 
     fn apply(&mut self, ev: &PageEvent) {
         match ev {
-            PageEvent::UrlChanged(u) => self.url = u.clone(),
+            PageEvent::UrlChanged(u) => {
+                self.url = u.clone();
+                if self.favicon.as_ref().is_some_and(|f| f.host != eve_shield::host_of(u)) {
+                    self.favicon = None;
+                }
+            }
+            PageEvent::Favicon { rgba, width, height } => {
+                let ok = rgba.len() == *width as usize * *height as usize * 4 && *width > 0 && *height > 0;
+                self.favicon = ok.then(|| {
+                    Arc::new(Favicon {
+                        rgba: rgba.clone(),
+                        size: [*width as usize, *height as usize],
+                        host: eve_shield::host_of(&self.url),
+                    })
+                });
+            }
             PageEvent::TitleChanged(t) => self.title = t.clone(),
             PageEvent::LoadState { loading, can_back, can_forward } => {
                 self.loading = *loading;
@@ -232,6 +259,27 @@ mod tests {
         let mut p = P::new(FakeEngine::default());
         let id = p.open(1, "https://a.example/", (800, 600), 1.0);
         (p, id)
+    }
+
+    #[test]
+    fn favicon_belongs_to_its_site() {
+        let (mut p, id) = opened();
+        p.engine.push_event(id, PageEvent::UrlChanged("https://a.example/x".into()));
+        p.engine.push_event(id, PageEvent::Favicon { rgba: vec![255; 4 * 4], width: 2, height: 2 });
+        p.update();
+        let f = p.state(1).unwrap().favicon.clone().expect("아이콘");
+        assert_eq!((f.size, f.host.as_str()), ([2, 2], "a.example"));
+        // 같은 사이트 안에서 옮겨 가면 그대로, 다른 사이트로 가면 지운다 (새 사이트가 알릴 때까지)
+        p.engine.push_event(id, PageEvent::UrlChanged("https://a.example/y".into()));
+        p.update();
+        assert!(p.state(1).unwrap().favicon.is_some());
+        p.engine.push_event(id, PageEvent::UrlChanged("https://b.example/".into()));
+        p.update();
+        assert!(p.state(1).unwrap().favicon.is_none());
+        // 크기가 맞지 않는 아이콘은 버린다
+        p.engine.push_event(id, PageEvent::Favicon { rgba: vec![0; 3], width: 2, height: 2 });
+        p.update();
+        assert!(p.state(1).unwrap().favicon.is_none());
     }
 
     #[test]

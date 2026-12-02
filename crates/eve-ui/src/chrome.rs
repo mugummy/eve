@@ -58,6 +58,8 @@ pub struct TabView {
     pub lamp: Lamp,
     /// 페이지가 쓰는 메모리 (메모리 표시를 켰을 때만)
     pub memory: Option<u64>,
+    /// 사이트 아이콘 (없으면 글자 하나로)
+    pub icon: Option<egui::TextureId>,
 }
 
 impl TabView {
@@ -753,7 +755,17 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
             p.rect_stroke(r, 10.0_f32, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
         }
         let color = if i == f.active { pal.text } else { lerp(pal.text_dim, pal.text, h) };
-        p.text(r.center(), Align2::CENTER_CENTER, t.initial(), FontId::proportional(13.0), color);
+        match t.icon {
+            // 사이트 아이콘: 활성 탭은 그대로, 나머지는 살짝 흐리게 (올리면 또렷하게)
+            Some(tex) => {
+                let tint = if i == f.active { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.7 + 0.3 * h) };
+                let ir = Rect::from_center_size(r.center(), vec2(18.0, 18.0));
+                p.image(tex, ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+            }
+            None => {
+                p.text(r.center(), Align2::CENTER_CENTER, t.initial(), FontId::proportional(13.0), color);
+            }
+        }
         lamp(ui, pal, pos2(r.min.x - 7.0, r.center().y), t.lamp, t.loading && i == f.active, 3.0);
         let resp = resp.on_hover_text(t.label());
         if resp.clicked() {
@@ -1036,7 +1048,17 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
     let h = ui.ctx().animate_bool_with_time(id.with("h"), hovered && !active, motion::COLOR);
     let p = ui.painter();
     p.rect_filled(r, radius::CONTROL, lerp(Color32::TRANSPARENT, pal.hover, h));
-    lamp(ui, pal, pos2(r.min.x + 12.0, r.center().y), t.lamp, t.loading, 4.0);
+    // 상태 점, 그 옆에 사이트 아이콘 (있을 때)
+    let text_left = if let Some(tex) = t.icon {
+        lamp(ui, pal, pos2(r.min.x + 8.0, r.center().y), t.lamp, t.loading, 3.0);
+        let ir = Rect::from_center_size(pos2(r.min.x + 24.0, r.center().y), vec2(16.0, 16.0));
+        let tint = if t.lamp == Lamp::Asleep { Color32::WHITE.gamma_multiply(0.5) } else { Color32::WHITE };
+        ui.painter().image(tex, ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+        r.min.x + 38.0
+    } else {
+        lamp(ui, pal, pos2(r.min.x + 12.0, r.center().y), t.lamp, t.loading, 4.0);
+        r.min.x + 24.0
+    };
     let close = Rect::from_center_size(pos2(r.max.x - 14.0, r.center().y), vec2(22.0, 22.0));
     let mut text_max = if hovered { close.min.x - 4.0 } else { r.max.x - 8.0 };
     // 탭별 메모리는 마우스를 올렸을 때만
@@ -1062,7 +1084,7 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
         lerp(pal.text_dim, pal.text, h)
     };
     let font = FontId::proportional(13.0);
-    let tr = Rect::from_min_max(pos2(r.min.x + 24.0, r.min.y), pos2(text_max, r.max.y));
+    let tr = Rect::from_min_max(pos2(text_left, r.min.y), pos2(text_max, r.max.y));
     p.with_clip_rect(tr).text(pos2(tr.min.x, r.center().y), Align2::LEFT_CENTER, t.label(), font, color);
     if hovered {
         let cr = ui.interact(close, id.with("x"), Sense::click());
@@ -1261,7 +1283,14 @@ mod tests {
     use super::*;
 
     fn tab(title: &str, url: &str) -> TabView {
-        TabView { title: title.into(), url: url.into(), loading: false, lamp: Lamp::Background, memory: None }
+        TabView {
+            title: title.into(),
+            url: url.into(),
+            loading: false,
+            lamp: Lamp::Background,
+            memory: None,
+            icon: None,
+        }
     }
 
     /// 화면 없이 크롬(탭·주소·사이드바)을 한 번 그려 웹 페이지 자리와 그린 글을 본다.

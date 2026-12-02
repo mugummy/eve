@@ -80,6 +80,12 @@ pub enum ConsoleLevel {
 pub enum PageEvent {
     UrlChanged(String),
     TitleChanged(String),
+    /// 사이트 아이콘 (RGBA 8비트, 알파는 곱하지 않은 값). 탭에 그린다
+    Favicon {
+        rgba: Vec<u8>,
+        width: u32,
+        height: u32,
+    },
     LoadState {
         loading: bool,
         can_back: bool,
