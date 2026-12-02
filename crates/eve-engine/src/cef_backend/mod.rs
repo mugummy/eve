@@ -142,28 +142,56 @@ fn engine_cache_dir(dir: &Path) -> std::io::Result<PathBuf> {
     if cfg!(unix) { dir.canonicalize() } else { Ok(dir.to_path_buf()) }
 }
 
+/// macOS는 CEF 프레임워크를 직접 불러야 한다 (앱 번들 안의 위치). 도우미 앱(eve Helper*.app)은
+/// Contents/Frameworks 안에 있어 프레임워크가 세 단계 위에 있다. 번들 밖에서 실행하면 불러올 수 없다.
+///
+/// 도우미는 프레임워크를 불러오기 **전에** 샌드박스에 들어간다 (CEF cefsimple의 process_helper_mac.cc와 같은 순서).
+/// 이것이 없으면 샌드박스를 켠 채로 모든 도우미(GPU·네트워크·렌더러)가 cef_execute_process 안에서 바로 끝났다
+#[cfg(target_os = "macos")]
+fn mac_load_framework(args: &Args) -> Result<Option<cef::sandbox::Sandbox>, i32> {
+    let exe = std::env::current_exe().map_err(|_| 1)?;
+    let helper = exe.to_string_lossy().contains(".app/Contents/Frameworks/");
+    let base = exe.parent().ok_or(1)?.join(if helper { "../../.." } else { "../Frameworks" });
+    let framework = base.join("Chromium Embedded Framework.framework");
+    if !framework.exists() {
+        eprintln!("CEF 프레임워크를 찾지 못했습니다 (Eve.app 안에서 실행해야 합니다): {}", base.display());
+        return Err(1);
+    }
+    let mut sandbox = None;
+    if helper && mac_helper_sandboxed(std::env::args()) {
+        if !framework.join("Libraries/libcef_sandbox.dylib").exists() {
+            eprintln!("CEF 샌드박스 라이브러리가 없습니다: {}", framework.display());
+            return Err(1);
+        }
+        let mut s = cef::sandbox::Sandbox::new();
+        s.initialize(args.as_main_args());
+        sandbox = Some(s);
+    }
+    let loader = library_loader::LibraryLoader::new(&exe, helper);
+    if !loader.load() {
+        return Err(1);
+    }
+    std::mem::forget(loader);
+    Ok(sandbox)
+}
+
+/// 도우미가 샌드박스에 들어가야 하는가: 브라우저가 샌드박스를 끄면 하위 프로세스에 --no-sandbox를 넘긴다
+#[cfg(any(target_os = "macos", test))]
+fn mac_helper_sandboxed(mut args: impl Iterator<Item = String>) -> bool {
+    !args.any(|a| a == "--no-sandbox")
+}
+
 /// CEF 하위 프로세스면 그 일을 하고 종료 코드를 돌려준다. 브라우저(앱) 프로세스면 `None`
 pub fn subprocess_dispatch() -> Option<i32> {
     tune_allocator();
-    #[cfg(target_os = "macos")]
-    {
-        // macOS는 CEF 프레임워크를 직접 불러야 한다 (앱 번들 안의 위치). 도우미 앱(eve Helper*.app)은
-        // Contents/Frameworks 안에 있어 프레임워크가 세 단계 위에 있다. 번들 밖에서 실행하면 불러올 수 없다
-        let exe = std::env::current_exe().ok()?;
-        let helper = exe.to_string_lossy().contains(".app/Contents/Frameworks/");
-        let base = exe.parent()?.join(if helper { "../../.." } else { "../Frameworks" });
-        if !base.join("Chromium Embedded Framework.framework").exists() {
-            eprintln!("CEF 프레임워크를 찾지 못했습니다 (Eve.app 안에서 실행해야 합니다): {}", base.display());
-            return Some(1);
-        }
-        let loader = library_loader::LibraryLoader::new(&exe, helper);
-        if !loader.load() {
-            return Some(1);
-        }
-        std::mem::forget(loader);
-    }
-    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = Args::new();
+    // macOS 도우미의 샌드박스: 프로세스가 끝날 때까지 쥐고 있어야 한다
+    #[cfg(target_os = "macos")]
+    let _sandbox = match mac_load_framework(&args) {
+        Ok(sandbox) => sandbox,
+        Err(code) => return Some(code),
+    };
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let cmd = args.as_cmd_line()?;
     let is_browser = cmd.has_switch(Some(&CefString::from("type"))) != 1;
     if is_browser {
@@ -473,6 +501,13 @@ mod tests {
         assert_eq!(xdg_download_dir("XDG_DOWNLOAD_DIR=\"$HOME/\"", home), None);
         assert_eq!(xdg_download_dir("XDG_DOWNLOAD_DIR=\"dl\"", home), None);
         assert_eq!(xdg_download_dir("", home), None);
+    }
+
+    #[test]
+    fn helpers_enter_the_sandbox_unless_the_browser_turned_it_off() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
+        assert!(mac_helper_sandboxed(args(&["eve Helper (GPU)", "--type=gpu-process"])));
+        assert!(!mac_helper_sandboxed(args(&["eve Helper (GPU)", "--type=gpu-process", "--no-sandbox"])));
     }
 
     /// macOS 임시 폴더(/var/folders/..)는 /private/var의 심볼릭 링크다. 크로미움 하위 프로세스의 샌드박스 규칙은
