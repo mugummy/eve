@@ -80,6 +80,8 @@ impl Tab {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Probe {
     pub audio: bool,
+    /// 영상 재생 중 (소리를 꺼도)
+    pub video: bool,
     pub form: bool,
     pub scroll: (i32, i32),
     /// JS 메모리 (바이트, `performance.memory.usedJSHeapSize`, 크롬이 개인정보 보호로 뭉갠 값). 메모리 창의 탭별 값
@@ -88,7 +90,18 @@ pub struct Probe {
 
 /// 재우면 안 되는 이유: 소리·전체 화면 중(엔진이 알림), 입력을 고침·소리(페이지가 알려 줌), 고정
 pub fn guards_of(s: &PageState, p: &Probe, pinned: bool) -> Guards {
-    Guards { playing_audio: s.audio || p.audio, sharing_screen: s.fullscreen, form_dirty: p.form, pinned_awake: pinned }
+    Guards {
+        playing_audio: s.audio || p.audio,
+        playing_video: p.video,
+        sharing_screen: s.fullscreen,
+        form_dirty: p.form,
+        pinned_awake: pinned,
+    }
+}
+
+/// 소리가 나는 탭 (탭에 소리 아이콘): 엔진이 알린 소리, 또는 페이지 물음의 소리
+pub fn audible(s: &PageState, p: Option<&Probe>) -> bool {
+    s.audio || p.is_some_and(|p| p.audio)
 }
 
 /// 소리 재생 중인지, 입력을 고쳤는지, 스크롤 위치, JS 메모리. 결과는 "1,0,0,1200,52428800" 같은 글자
@@ -97,19 +110,22 @@ var a=[].slice.call(document.querySelectorAll('audio,video')).some(function(m){r
 var f=[].slice.call(document.querySelectorAll('input,textarea')).some(function(e){\
 return e.type!=='hidden'&&e.type!=='submit'&&e.type!=='button'&&e.type!=='checkbox'&&e.type!=='radio'&&e.value!==e.defaultValue});\
 var m=(performance.memory&&performance.memory.usedJSHeapSize)||0;\
-return [a?1:0,f?1:0,Math.round(window.scrollX),Math.round(window.scrollY),m].join(',');\
-}catch(e){return '0,0,0,0,0'}})()";
+var v=[].slice.call(document.querySelectorAll('video')).some(function(x){return !x.paused&&x.currentTime>0});\
+return [a?1:0,f?1:0,Math.round(window.scrollX),Math.round(window.scrollY),m,v?1:0].join(',');\
+}catch(e){return '0,0,0,0,0,0'}})()";
 
 pub fn parse_probe(s: &str) -> Option<Probe> {
     let v: Vec<i64> = s.trim().trim_matches('"').split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
-    // 4개(예전 형식)면 JS 메모리는 0
-    let (a, f, x, y, m) = match v[..] {
-        [a, f, x, y] => (a, f, x, y, 0),
-        [a, f, x, y, m] => (a, f, x, y, m),
+    // 예전 형식(4·5개)이면 JS 메모리·영상은 0
+    let (a, f, x, y, m, vid) = match v[..] {
+        [a, f, x, y] => (a, f, x, y, 0, 0),
+        [a, f, x, y, m] => (a, f, x, y, m, 0),
+        [a, f, x, y, m, vid] => (a, f, x, y, m, vid),
         _ => return None,
     };
     Some(Probe {
         audio: a == 1,
+        video: vid == 1,
         form: f == 1,
         scroll: (x.clamp(0, 1 << 24) as i32, y.clamp(0, 1 << 24) as i32),
         heap: m.max(0) as u64,
@@ -152,15 +168,39 @@ pub fn decode_thumb(bytes: &[u8]) -> Option<egui::ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_reads_muted_video_playback() {
+        let p = parse_probe("0,0,0,0,0,1").unwrap();
+        assert!(p.video && !p.audio);
+        assert!(!parse_probe("0,0,0,0,0").unwrap().video, "예전 형식은 영상 없음");
+        assert!(guards_of(&PageState::default(), &p, false).playing_video);
+        assert!(PROBE_JS.contains("querySelectorAll('video')"));
+    }
+
+    #[test]
+    fn background_sound_shows_on_the_tab() {
+        let s = PageState { audio: true, ..Default::default() };
+        assert!(audible(&s, None));
+        assert!(!audible(&PageState::default(), None));
+        let p = parse_probe("1,0,0,0,0,0").unwrap();
+        assert!(audible(&PageState::default(), Some(&p)));
+    }
     use crate::window::PageState;
 
     #[test]
     fn probe_parsing() {
-        assert_eq!(parse_probe("1,0,0,1200"), Some(Probe { audio: true, form: false, scroll: (0, 1200), heap: 0 }));
-        assert_eq!(parse_probe("\"0,1,5,6\""), Some(Probe { audio: false, form: true, scroll: (5, 6), heap: 0 }));
+        assert_eq!(
+            parse_probe("1,0,0,1200"),
+            Some(Probe { audio: true, form: false, scroll: (0, 1200), heap: 0, video: false })
+        );
+        assert_eq!(
+            parse_probe("\"0,1,5,6\""),
+            Some(Probe { audio: false, form: true, scroll: (5, 6), heap: 0, video: false })
+        );
         assert_eq!(
             parse_probe("0,0,-3,99999999999"),
-            Some(Probe { audio: false, form: false, scroll: (0, 1 << 24), heap: 0 })
+            Some(Probe { audio: false, form: false, scroll: (0, 1 << 24), heap: 0, video: false })
         );
         assert_eq!(parse_probe("oops"), None);
         assert_eq!(parse_probe("1,2,3"), None);

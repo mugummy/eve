@@ -60,6 +60,9 @@ pub struct TabView {
     pub memory: Option<u64>,
     /// 사이트 아이콘 (없으면 글자 하나로)
     pub icon: Option<egui::TextureId>,
+    /// 소리가 나는 탭 / 소리를 끈 탭 (탭에 스피커, 누르면 끄고 켠다)
+    pub audible: bool,
+    pub muted: bool,
 }
 
 impl TabView {
@@ -143,6 +146,8 @@ pub enum WindowAction {
 pub enum Action {
     Activate(usize),
     Close(usize),
+    /// 탭 소리 끄기·켜기
+    ToggleMute(usize),
     NewTab,
     Back,
     Forward,
@@ -1075,6 +1080,18 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
             text_max = gx - 6.0;
         }
     }
+    // 소리: 스피커 (누르면 끄고 켠다). 제목 오른쪽 끝, 닫기 단추 앞
+    if t.audible || t.muted {
+        let sr = Rect::from_center_size(pos2(text_max - 10.0, r.center().y), vec2(18.0, 18.0));
+        let sp = ui.interact(sr, id.with("snd"), Sense::click());
+        let icon = if t.muted { Icon::Muted } else { Icon::Speaker };
+        let c = if sp.hovered() { pal.text } else { pal.text_dim };
+        icons::paint(ui.painter(), sr.shrink(2.0), icon, c);
+        if sp.on_hover_text(if t.muted { "소리 켜기" } else { "소리 끄기" }).clicked() {
+            out.push(Action::ToggleMute(i));
+        }
+        text_max = sr.min.x - 4.0;
+    }
     let p = ui.painter();
     let color = if active {
         pal.text
@@ -1290,6 +1307,8 @@ mod tests {
             lamp: Lamp::Background,
             memory: None,
             icon: None,
+            audible: false,
+            muted: false,
         }
     }
 

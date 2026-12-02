@@ -43,6 +43,10 @@ pub enum Icon {
     Trash,
     /// 확장: 퍼즐 조각
     Puzzle,
+    /// 소리 나는 탭: 스피커와 물결
+    Speaker,
+    /// 소리 끈 탭: 스피커와 X
+    Muted,
 }
 
 /// 24×24 좌표를 `rect` 안으로 옮긴다.
@@ -80,6 +84,21 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 .collect();
             p.add(Shape::line(arc, stroke));
             poly(p, rect, &[(19.0, 4.5), (18.6, 8.6), (14.5, 8.2)], stroke);
+        }
+        Icon::Speaker | Icon::Muted => {
+            poly(
+                p,
+                rect,
+                &[(4.0, 9.5), (7.5, 9.5), (12.0, 5.5), (12.0, 18.5), (7.5, 14.5), (4.0, 14.5), (4.0, 9.5)],
+                stroke,
+            );
+            if icon == Icon::Speaker {
+                poly(p, rect, &[(15.0, 9.5), (16.2, 12.0), (15.0, 14.5)], stroke);
+                poly(p, rect, &[(17.8, 7.0), (20.0, 12.0), (17.8, 17.0)], stroke);
+            } else {
+                poly(p, rect, &[(15.5, 9.5), (20.5, 14.5)], stroke);
+                poly(p, rect, &[(20.5, 9.5), (15.5, 14.5)], stroke);
+            }
         }
         Icon::Close => {
             poly(p, rect, &[(6.0, 6.0), (18.0, 18.0)], stroke);

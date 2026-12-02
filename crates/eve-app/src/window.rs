@@ -334,6 +334,8 @@ struct Browser {
     video_code: Option<i32>,
     /// 창이 최대화됐는가 (크기가 바뀔 때만 OS에 묻는다)
     maximized: bool,
+    /// 소리를 끈 탭
+    muted: HashSet<TabId>,
     /// 탭별 사이트 아이콘 텍스처 (잠든 탭도 마지막 아이콘을 쓴다)
     favicons: HashMap<TabId, (Arc<pages::Favicon>, egui::TextureHandle)>,
     /// 영상 측정 때 보이는 반복 루프 통계 (화면을 부른 수, 창을 다시 그린 수와 시간)
@@ -657,6 +659,7 @@ impl Browser {
             video_code: None,
             maximized,
             favicons: HashMap::new(),
+            muted: HashSet::new(),
             loop_stats: LoopStats::default(),
             palette,
             chrome,
@@ -1987,6 +1990,8 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                 let t = &self.tabs[i];
                 TabView {
                     icon: self.favicons.get(&t.id).map(|(_, tex)| tex.id()),
+                    audible: self.pages.state(t.id).is_some_and(|s| tabs::audible(s, self.probes.get(&t.id))),
+                    muted: self.muted.contains(&t.id),
                     title: t.title.clone(),
                     url: t.url.clone(),
                     loading: self.pages.state(t.id).is_some_and(|s| s.loading),
@@ -2248,6 +2253,17 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         match action {
             Action::Activate(i) => self.activate(i),
             Action::Close(i) => return self.close_tab(i),
+            Action::ToggleMute(i) => {
+                if let Some(t) = self.tabs.get(i).map(|t| t.id) {
+                    let on = !self.muted.remove(&t);
+                    if on {
+                        self.muted.insert(t);
+                    }
+                    if let Some(p) = self.pages.page(t) {
+                        self.pages.engine.set_muted(p, on);
+                    }
+                }
+            }
             Action::NewTab => {
                 self.new_tab(Url::parse("about:blank").expect("고정 주소"));
                 self.open_address();

@@ -42,6 +42,8 @@ impl TabState {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Guards {
     pub playing_audio: bool,
+    /// 영상 재생 중 (소리를 꺼도). 영상 탭은 절대 재우지 않는다
+    pub playing_video: bool,
     pub sharing_screen: bool,
     pub form_dirty: bool,
     pub pinned_awake: bool,
@@ -49,7 +51,7 @@ pub struct Guards {
 
 impl Guards {
     pub fn any(&self) -> bool {
-        self.playing_audio || self.sharing_screen || self.form_dirty || self.pinned_awake
+        self.playing_audio || self.playing_video || self.sharing_screen || self.form_dirty || self.pinned_awake
     }
 }
 
@@ -189,7 +191,10 @@ impl Lifecycle {
             let idle = now.saturating_sub(t.last_seen);
             let next = match t.state {
                 TabState::Background
-                    if idle >= p.freeze_after && !t.guards.playing_audio && !t.guards.sharing_screen =>
+                    if idle >= p.freeze_after
+                        && !t.guards.playing_audio
+                        && !t.guards.playing_video
+                        && !t.guards.sharing_screen =>
                 {
                     TabState::Frozen
                 }
@@ -224,7 +229,11 @@ impl Lifecycle {
                     continue;
                 }
                 let to = match step {
-                    TabState::Background if !t.guards.playing_audio && !t.guards.sharing_screen => TabState::Frozen,
+                    TabState::Background
+                        if !t.guards.playing_audio && !t.guards.playing_video && !t.guards.sharing_screen =>
+                    {
+                        TabState::Frozen
+                    }
                     TabState::Frozen if !t.guards.any() => TabState::Asleep,
                     _ => continue,
                 };
@@ -309,6 +318,16 @@ mod tests {
         l.tick(mins(40));
         assert_eq!(l.get(2).unwrap().state, TabState::Background, "소리 나는 탭은 동결도 안 함");
         assert_eq!(l.get(3).unwrap().state, TabState::Frozen, "작성 중인 탭은 동결까지만");
+    }
+
+    #[test]
+    fn muted_video_keeps_the_tab_awake() {
+        let mut l = setup();
+        l.set_guards(2, Guards { playing_video: true, ..Guards::default() });
+        assert!(Guards { playing_video: true, ..Guards::default() }.any());
+        l.tick(mins(6));
+        l.tick(mins(40));
+        assert_eq!(l.get(2).unwrap().state, TabState::Background, "영상 탭은 소리를 꺼도 동결·재우기 안 함");
     }
 
     #[test]
