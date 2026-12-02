@@ -119,8 +119,10 @@ jobs:
           py=python3; command -v python3 > /dev/null || py=python
           # 크롬은 창을 띄운다: Linux는 가상 화면(Xvfb)
           run=(); if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
-          # 진단 (판정에 넣지 않음): 같은 영상을 기본값으로 한 번 더, CPU로 화면을 읽는 경로(이전 측정 방식)
-          diag=(--diag-video "" --diag-video "env:EVE_PROBE_CPU=1")
+          # 진단 (판정에 넣지 않음): 같은 영상을 기본값으로 한 번 더
+          # Windows: 크롬이 H.264를 미디어 파운데이션 렌더러(오버레이)로 재생하는 기능을 끄고도 잰다 (창 없는 화면에서 느린지)
+          diag=(--diag-video "")
+          if [ "$RUNNER_OS" = Windows ]; then diag+=(--diag-video "disable-features=MediaFoundationClearPlayback,OptimizationHints,Translate,MediaRouter,SpareRendererForSitePerProcess,Prerender2,SpeculationRulesPrefetchFuture"); fi
           if [ "${{ inputs.quick }}" = true ]; then diag+=(--quick); fi
           diag+=(--app "$app" --diag-app "env:EVE_PRESENT_MODE=novsync")
           "${run[@]}" $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" "${diag[@]}" || rc=$?
