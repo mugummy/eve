@@ -217,6 +217,8 @@ pub trait Engine {
     fn set_dark(&mut self, id: PageId, dark: bool);
     /// 이 페이지의 다음 화면을 지금 만들게 한다 (외부 화면 박자, `frames::FrameDriver`)
     fn begin_frame(&mut self, id: PageId);
+    /// 바뀐 것이 없어도 화면 전체를 다시 그리게 한다 (창을 되돌렸을 때 새 화면 한 장)
+    fn invalidate(&mut self, id: PageId);
     /// 엔진이 할 일을 처리한다 (엔진이 깨워 달라고 할 때와 매 프레임)
     fn pump(&mut self);
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)>;

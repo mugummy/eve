@@ -469,6 +469,12 @@ impl Engine for CefEngine {
         }
     }
 
+    fn invalidate(&mut self, id: PageId) {
+        if let Some(h) = self.host(id) {
+            h.invalidate(PaintElementType::VIEW);
+        }
+    }
+
     fn pump(&mut self) {
         do_message_loop_work();
         self.adopt_popups();

@@ -1578,7 +1578,13 @@ impl Browser {
             || size.width == 0
             || size.height == 0
             || self.window.is_minimized() == Some(true);
-        self.frames.set_paused(hidden);
+        if self.frames.set_paused(hidden) {
+            // 다시 보이면 보이는 페이지를 한 번 다시 그리게 한다: 움직임 없는 페이지는 새 화면을 보내지 않는다
+            for p in self.shown.clone() {
+                self.pages.engine.invalidate(p);
+            }
+            self.frames.activity(Instant::now());
+        }
         let events = self.pages.update();
         let mut redraw = false;
         let mut logins = Vec::new();

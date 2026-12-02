@@ -89,6 +89,9 @@ impl Engine for FakeEngine {
     fn begin_frame(&mut self, _id: PageId) {
         self.calls.push("begin_frame".into());
     }
+    fn invalidate(&mut self, _id: PageId) {
+        self.calls.push("invalidate".into());
+    }
     fn pump(&mut self) {}
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)> {
         std::mem::take(&mut self.events)
@@ -117,6 +120,14 @@ mod tests {
     fn resize_clamps_zero_to_one() {
         assert_eq!(clamp_size(0, 0), (1, 1));
         assert_eq!(clamp_size(1280, 0), (1280, 1));
+    }
+
+    #[test]
+    fn invalidate_is_recorded() {
+        let mut e = FakeEngine::default();
+        let p = e.create_page("x", (1, 1), 1.0);
+        e.invalidate(p);
+        assert!(e.calls.iter().any(|c| c == "invalidate"));
     }
 
     #[test]

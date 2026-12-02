@@ -49,12 +49,14 @@ impl FrameDriver {
         if self.paused { None } else { self.next }
     }
 
-    /// 창이 최소화·가려지면 멈춘다. 다시 보이면 바로 한 번
-    pub fn set_paused(&mut self, paused: bool) {
-        if self.paused && !paused {
+    /// 창이 최소화·가려지면 멈춘다. 다시 보이면 바로 한 번. 다시 보이게 된 순간이면 참
+    pub fn set_paused(&mut self, paused: bool) -> bool {
+        let resumed = self.paused && !paused;
+        if resumed {
             self.next = None;
         }
         self.paused = paused;
+        resumed
     }
 
     /// 모니터가 바뀌면 (이미 잡힌 다음 시각 뒤부터)
@@ -124,11 +126,22 @@ mod tests {
         let t0 = Instant::now();
         let mut d = FrameDriver::new(60.0);
         d.activity(t0);
-        d.set_paused(true);
+        let _ = d.set_paused(true);
         assert!(ticks(&mut d, t0, 0, 500).is_empty());
         assert_eq!(d.next_at(), None);
-        d.set_paused(false);
+        let _ = d.set_paused(false);
         assert!(d.due(t0 + ms(501.0)), "다시 보이면 바로 그린다");
+    }
+
+    #[test]
+    fn resuming_is_reported_once() {
+        // 다시 보이게 된 순간에만 참: 앱이 그때 바뀐 것이 없는 페이지도 한 번 다시 그리게 한다
+        let mut d = FrameDriver::new(60.0);
+        assert!(!d.set_paused(false));
+        assert!(!d.set_paused(true));
+        assert!(!d.set_paused(true));
+        assert!(d.set_paused(false));
+        assert!(!d.set_paused(false));
     }
 
     #[test]
