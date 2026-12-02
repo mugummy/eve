@@ -17,12 +17,12 @@ pub const PUMP_MAX_IDLE: Duration = Duration::from_millis(33);
 /// 측정 화면 주사율 (CI 가상 머신의 화면과 같게)
 pub const REFRESH_HZ: f64 = 60.0;
 
-/// 화면 없는 도구용 설정: GPU 화면 끔(CPU 그림), 루트·`EVE_NO_SANDBOX`면 샌드박스 끔, 화면이 없으면 headless.
+/// 화면 없는 도구용 설정: 앱과 같은 GPU 공유 텍스처 (`EVE_PROBE_CPU`면 CPU 그림), 루트·`EVE_NO_SANDBOX`면 샌드박스 끔, 화면이 없으면 headless.
 /// 환경 변수: `CEF_PATH`(CEF 파일), `EVE_AUTOPLAY`(영상 자동 재생), `EVE_EXTRA_SWITCHES`, `EVE_NO_DEFAULT_SWITCHES`
 pub fn config() -> CefConfig {
     let cache = std::env::temp_dir().join(format!("eve-probe-{}", std::process::id()));
     let mut c = CefConfig::new(cache);
-    c.gpu = false;
+    c.gpu = wants_gpu(std::env::var("EVE_PROBE_CPU").ok());
     c.cef_dir = std::env::var_os("CEF_PATH").map(PathBuf::from);
     #[cfg(target_os = "linux")]
     {
@@ -53,8 +53,22 @@ pub fn config() -> CefConfig {
     c
 }
 
+/// 측정은 앱과 같은 화면 경로로 한다 (GPU 공유 텍스처). `EVE_PROBE_CPU`가 있으면 CPU로 화면을 읽는다
+fn wants_gpu(probe_cpu: Option<String>) -> bool {
+    probe_cpu.is_none()
+}
+
+/// 앱처럼 wgpu 장치를 만든다 (CEF 화면을 GPU 텍스처로 받는다). 어댑터가 없으면 `None` (CPU 그림)
+fn gpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+}
+
 pub struct Headless {
     pub e: CefEngine,
+    /// GPU 공유 텍스처를 받는 장치 (화면 읽기에도 쓴다)
+    gpu: Option<(wgpu::Device, wgpu::Queue)>,
     /// 엔진이 원할 때 정확히 돌린다 (앱과 같은 방식: 일정 간격 폴링은 화면 갱신을 흔든다)
     clock: PumpClock,
     /// 보이는 페이지의 다음 화면을 부를 때 (앱과 같은 외부 화면 박자)
@@ -72,9 +86,15 @@ impl Headless {
         let cache = cfg.cache_dir.clone();
         let clock = PumpClock::new(PUMP_MAX_IDLE);
         let c = clock.clone();
-        let e = CefEngine::start(cfg, Box::new(move |d| c.request(d)))?;
+        let want_gpu = cfg.gpu;
+        let mut e = CefEngine::start(cfg, Box::new(move |d| c.request(d)))?;
+        let gpu = if want_gpu { gpu_device() } else { None };
+        if let Some((device, queue)) = &gpu {
+            e.set_gpu(device.clone(), queue.clone());
+        }
         Ok(Headless {
             e,
+            gpu,
             clock,
             frames: FrameDriver::new(REFRESH_HZ),
             visible: vec![],
@@ -172,8 +192,10 @@ impl Headless {
         }
         match frame? {
             Frame::Cpu { rgba, width, height } => Some((rgba, width, height)),
-            #[allow(unreachable_patterns)]
-            _ => None,
+            Frame::Gpu(tex) => {
+                let (device, queue) = self.gpu.as_ref()?;
+                crate::cef_backend::read_rgba(device, queue, &tex)
+            }
         }
     }
 
@@ -182,5 +204,17 @@ impl Headless {
         let cache = self.cache.clone();
         self.e.shutdown();
         let _ = std::fs::remove_dir_all(cache);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 측정은 앱과 같은 화면 경로(GPU 공유 텍스처)로: CPU로 화면을 읽어 오는 경로는 macOS에서 영상이 60~70% 끊겼다
+    #[test]
+    fn measuring_uses_the_apps_gpu_path_unless_asked_for_cpu() {
+        assert!(wants_gpu(None));
+        assert!(!wants_gpu(Some("1".into())));
     }
 }

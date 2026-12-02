@@ -148,7 +148,15 @@ fn memory(args: &[String]) {
         Some(t) => pr.pump_until_title(t, settle),
         None => pr.pump_for(settle),
     }
-    println!("{}", memory_json(std::process::id(), urls.len()));
+    let mut out = memory_json(std::process::id(), urls.len());
+    // 화면이 어느 경로로 왔는지 (GPU 공유 텍스처 / CPU): 측정이 앱과 같은 경로인지 확인한다
+    let mut frames = (0, 0, 0);
+    for p in &pages {
+        let st = pr.e.frame_stats(*p);
+        frames = (frames.0 + st.gpu_frames, frames.1 + st.cpu_frames, frames.2 + st.import_failures);
+    }
+    out["frames"] = serde_json::json!({ "gpu": frames.0, "cpu": frames.1, "import_failures": frames.2 });
+    println!("{out}");
     pr.finish();
 }
 

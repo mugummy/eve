@@ -183,10 +183,13 @@ def median_run(runs):
 
 
 def diag_env(switches, base=None):
-    """진단용: Eve 측정 도구를 이 엔진 스위치로 (빈 문자열이면 기본값)"""
+    """진단용: Eve 측정 도구를 이 엔진 스위치로 (빈 문자열이면 기본값). "env:이름=값"이면 환경 변수 하나를 둔다"""
     env = dict(os.environ if base is None else base)
     env.pop("EVE_EXTRA_SWITCHES", None)
-    if switches:
+    if switches.startswith("env:"):
+        name, _, value = switches[4:].partition("=")
+        env[name] = value
+    elif switches:
         env["EVE_EXTRA_SWITCHES"] = switches
     return env
 
@@ -365,7 +368,8 @@ def main():
             k = f"{key}-{name}"
             if target == "Eve (CEF)":
                 # 크롬처럼 결과가 올 때까지 (최대 90초) 기다린다: Windows는 첫 시작이 느려 정해진 시간으로는 모자랐다
-                probe_memory(a.probe, [url], 90_000, until_title=DONE_TITLE)
+                run = probe_memory(a.probe, [url], 90_000, until_title=DONE_TITLE)
+                print(f"Eve 영상 {name} 화면 경로: {run.get('frames')}", file=sys.stderr)
             else:
                 chrome_run(a.chrome, [url], seconds, a.probe, wait_keys=[k])
             got = wait_results([k], 10)[k]
@@ -375,9 +379,9 @@ def main():
         for name, url in video_urls(base, "diag", seconds).items():
             k = f"diag-{name}"
             _Handler.results.pop(k, None)
-            probe_memory(a.probe, [url], 90_000, until_title=DONE_TITLE, env=diag_env(switches))
+            run = probe_memory(a.probe, [url], 90_000, until_title=DONE_TITLE, env=diag_env(switches))
             got = wait_results([k], 10)[k]
-            print(f"진단 영상 {name} [{switches or '기본'}]: {_video_cell(got)}", file=sys.stderr)
+            print(f"진단 영상 {name} [{switches or '기본'}]: {_video_cell(got)}, 화면 경로 {run.get('frames')}", file=sys.stderr)
 
     if a.diag_decode:
         for target, key in [("Eve (CEF)", "eve"), ("Chrome", "chrome")]:

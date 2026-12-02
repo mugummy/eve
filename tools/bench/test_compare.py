@@ -75,6 +75,11 @@ class DiagVideo(unittest.TestCase):
         self.assertEqual(env["EVE_EXTRA_SWITCHES"], "disable-accelerated-video-decode")
         self.assertEqual(env["PATH"], "/bin")
 
+    def test_diag_can_set_an_environment_variable(self):
+        env = compare.diag_env("env:EVE_PROBE_CPU=1", {"PATH": "/bin"})
+        self.assertEqual(env["EVE_PROBE_CPU"], "1")
+        self.assertNotIn("EVE_EXTRA_SWITCHES", env)
+
     def test_empty_diag_switches_mean_defaults(self):
         self.assertNotIn("EVE_EXTRA_SWITCHES", compare.diag_env("", {"EVE_EXTRA_SWITCHES": "old"}))
 
