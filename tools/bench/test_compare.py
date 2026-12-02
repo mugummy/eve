@@ -67,6 +67,16 @@ class RealChrome(unittest.TestCase):
         self.assertFalse(any(a.startswith("--headless") for a in args))
 
 
+class DiagVideo(unittest.TestCase):
+    def test_diag_runs_eve_with_extra_switches(self):
+        env = compare.diag_env("disable-accelerated-video-decode", {"PATH": "/bin", "EVE_EXTRA_SWITCHES": "old"})
+        self.assertEqual(env["EVE_EXTRA_SWITCHES"], "disable-accelerated-video-decode")
+        self.assertEqual(env["PATH"], "/bin")
+
+    def test_empty_diag_switches_mean_defaults(self):
+        self.assertNotIn("EVE_EXTRA_SWITCHES", compare.diag_env("", {"EVE_EXTRA_SWITCHES": "old"}))
+
+
 class Viewport(unittest.TestCase):
     def test_eve_uses_chromes_real_viewport(self):
         # 창 있는 크롬은 탭·주소창을 빼고 페이지가 그려진다. Eve도 그 크기로 열어야 같은 양을 불러온다

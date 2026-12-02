@@ -177,8 +177,17 @@ def median_run(runs):
     return {**ordered[(len(ordered) - 1) // 2], "rounds": [r["total_private_mb"] for r in runs]}
 
 
-def probe_memory(probe, urls, settle_ms, size=VIEW, until_title=None):
-    out = subprocess.run(eve_memory_args(probe, urls, settle_ms, size, until_title), capture_output=True, text=True, timeout=900)
+def diag_env(switches, base=None):
+    """진단용: Eve 측정 도구를 이 엔진 스위치로 (빈 문자열이면 기본값)"""
+    env = dict(os.environ if base is None else base)
+    env.pop("EVE_EXTRA_SWITCHES", None)
+    if switches:
+        env["EVE_EXTRA_SWITCHES"] = switches
+    return env
+
+
+def probe_memory(probe, urls, settle_ms, size=VIEW, until_title=None, env=None):
+    out = subprocess.run(eve_memory_args(probe, urls, settle_ms, size, until_title), capture_output=True, text=True, timeout=900, env=env)
     line = [l for l in out.stdout.splitlines() if l.startswith("{")]
     if not line:
         raise RuntimeError(f"probe memory 실패: {out.stderr[-8000:]}")
@@ -313,6 +322,8 @@ def main():
     ap.add_argument("--eve010")
     ap.add_argument("--out")
     ap.add_argument("--quick", action="store_true", help="탭 3개, 영상 4초 (시험용)")
+    ap.add_argument("--diag-video", action="append", default=[], metavar="SWITCHES",
+                    help="진단: Eve 영상을 이 엔진 스위치로 다시 잰다 (여러 번, 빈 값은 기본값). 판정에는 넣지 않는다")
     a = ap.parse_args()
 
     work = Path(tempfile.mkdtemp(prefix="eve-bench-"))
@@ -353,6 +364,14 @@ def main():
                 chrome_run(a.chrome, [url], seconds, a.probe, wait_keys=[k])
             got = wait_results([k], 10)[k]
             results[target]["video"][name] = got or {"error": "결과가 오지 않음", "total": 0}
+
+    for switches in a.diag_video:
+        for name, url in video_urls(base, "diag", seconds).items():
+            k = f"diag-{name}"
+            _Handler.results.pop(k, None)
+            probe_memory(a.probe, [url], 90_000, until_title=DONE_TITLE, env=diag_env(switches))
+            got = wait_results([k], 10)[k]
+            print(f"진단 영상 {name} [{switches or '기본'}]: {_video_cell(got)}", file=sys.stderr)
 
     extra = ""
     if a.eve010:

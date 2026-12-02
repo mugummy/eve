@@ -1,7 +1,7 @@
 name: Bench
 # Eve(크롬 엔진)와 크롬 158(Chrome for Testing)을 같은 조건으로 재서 표로 남긴다 (계획 1 Task 8, tools/bench/compare.py).
 # 수동 실행과 매주 월요일. 결과 표는 작업 요약과 아티팩트 bench-<os>로.
-# macOS는 CEF가 앱 번들(도우미 앱 포함)이어야 돌아서, 번들을 만드는 계획 2 이후에 추가한다.
+# macOS는 CEF가 앱 번들(도우미 앱 포함)이어야 돌아서, 측정 도구도 앱 번들로 만든다.
 
 on:
   workflow_dispatch:
@@ -89,10 +89,16 @@ jobs:
           cargo build --release -p eve-app > /dev/null 2>&1 || echo "앱 빌드 실패"
           sh packaging/macos/bundle.sh target/release/eve "$RUNNER_TEMP/Eve.app" 0.0.0 > /dev/null
           unset CEF_PATH
-          echo "== probe.app 화면 찍기 (크로미움 로그)"
-          EVE_EXTRA_SWITCHES="enable-logging=stderr v=1" "$RUNNER_TEMP/probe.app/Contents/MacOS/probe" screenshot https://example.com "$RUNNER_TEMP/p.png" 2>&1 | grep -viE "network_service|^\s*$" | head -80 || true
+          shot() { "$RUNNER_TEMP/probe.app/Contents/MacOS/probe" screenshot https://example.com "$RUNNER_TEMP/p.png" > /dev/null 2>&1 && echo 성공 || echo "실패 ($?)"; }
+          for sw in "" "disable-gpu-sandbox" "in-process-gpu" "disable-gpu" "use-angle=swiftshader"; do
+            echo "== probe.app 화면 찍기 [${sw:-기본}]: $(EVE_EXTRA_SWITCHES="$sw" shot)"
+          done
           echo "== Eve.app 창 없이 메모리 재기"
-          "$RUNNER_TEMP/Eve.app/Contents/MacOS/eve" --measure https://example.com 2>&1 | tail -20 || true
+          "$RUNNER_TEMP/Eve.app/Contents/MacOS/eve" --measure https://example.com 2>&1 | tail -5 || true
+          echo "== GPU 프로세스 충돌 보고서"
+          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -10
+          r=$(ls -t ~/Library/Logs/DiagnosticReports/*GPU* 2>/dev/null | head -1)
+          if [ -n "$r" ]; then head -c 6000 "$r"; echo; fi
       - name: 측정
         env:
           # Ubuntu 24.04 러너는 크로미움 샌드박스(사용자 네임스페이스)를 막아 Eve·크롬 모두 샌드박스 없이 잰다
@@ -107,7 +113,9 @@ jobs:
           py=python3; command -v python3 > /dev/null || py=python
           # 크롬은 창을 띄운다: Linux는 가상 화면(Xvfb)
           run=(); if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a -s "-screen 0 1920x1080x24"); fi
-          "${run[@]}" $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" || rc=$?
+          # 진단 (판정에 넣지 않음): 같은 영상을 기본값으로 한 번 더, 영상 하드웨어 디코딩 끔, GPU 끔
+          diag=(--diag-video "" --diag-video "disable-accelerated-video-decode" --diag-video "disable-gpu")
+          "${run[@]}" $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" "${diag[@]}" || rc=$?
           cat "$out" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       - name: 결과 올리기
