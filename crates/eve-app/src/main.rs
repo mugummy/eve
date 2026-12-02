@@ -48,8 +48,13 @@ fn main() -> ExitCode {
             println!("{}", cli::USAGE);
             ExitCode::SUCCESS
         }
-        cli::Command::Window { url } => window_or_fail(window::run(url, args.profile.clone(), false)),
-        cli::Command::Smoke { url } => window_or_fail(window::run(Some(url), args.profile.clone(), true)),
+        cli::Command::Window { url } => window_or_fail(window::run(url, args.profile.clone(), window::Mode::Window)),
+        cli::Command::Smoke { url } => {
+            window_or_fail(window::run(Some(url), args.profile.clone(), window::Mode::Smoke))
+        }
+        cli::Command::Video { url } => {
+            window_or_fail(window::run(Some(url), args.profile.clone(), window::Mode::Video))
+        }
         cli::Command::Screenshot { url, out } => {
             let mut h = match Headless::start(config()) {
                 Ok(h) => h,

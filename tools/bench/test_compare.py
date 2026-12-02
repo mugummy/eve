@@ -69,6 +69,19 @@ class RealChrome(unittest.TestCase):
         self.assertFalse(any(a.startswith("--headless") for a in args))
 
 
+class AppVideo(unittest.TestCase):
+    def test_app_plays_the_page_in_a_real_window(self):
+        self.assertEqual(compare.app_video_args("eve", "/p", "http://x/v.html"),
+                         ["eve", "--profile", "/p", "--video", "http://x/v.html"])
+
+    def test_video_verdict_uses_the_real_app_when_measured(self):
+        probe = {"memory": {}, "video": {"h264": {"dropped": 300, "total": 600}}}
+        app = {"memory": {}, "video": {"h264": {"dropped": 1, "total": 600}}}
+        chrome = {"memory": {}, "video": {"h264": {"dropped": 1, "total": 600}}}
+        self.assertEqual(compare.verdict(compare.judged_eve(probe, app), chrome), [])
+        self.assertTrue(compare.verdict(compare.judged_eve(probe, None), chrome))
+
+
 class DiagVideo(unittest.TestCase):
     def test_diag_runs_eve_with_extra_switches(self):
         env = compare.diag_env("disable-accelerated-video-decode", {"PATH": "/bin", "EVE_EXTRA_SWITCHES": "old"})

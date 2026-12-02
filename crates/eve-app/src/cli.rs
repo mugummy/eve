@@ -7,6 +7,7 @@ pub const USAGE: &str = "사용법:
   eve --screenshot <파일.png> [옵션] <주소>  창 없이 페이지를 그려 PNG로 저장합니다
   eve --measure [옵션] <주소>               창 없이 페이지를 열고 프로세스별 메모리를 잽니다
   eve --smoke <주소>                        창을 열어 페이지가 그려지는지 확인하고 끝냅니다 (시험용)
+  eve --video <주소>                        창을 열어 측정 페이지가 끝났다고 알릴 때까지 둡니다 (영상 측정용)
 
 옵션:
   --size <가로>x<세로>    렌더링 크기 (기본 1280x800)
@@ -31,6 +32,10 @@ pub enum Command {
     Smoke {
         url: String,
     },
+    /// 창을 열어 측정 페이지가 제목으로 끝났다고 알릴 때까지 둔다 (tools/bench/compare.py: 실제 앱의 영상 재생)
+    Video {
+        url: String,
+    },
     Help,
     Version,
 }
@@ -51,7 +56,7 @@ const REMOVED: &[&str] = &["--single-process", "--lean", "--report"];
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut it = args.into_iter();
-    let (mut screenshot, mut measure, mut help, mut smoke) = (None, false, false, false);
+    let (mut screenshot, mut measure, mut help, mut smoke, mut video) = (None, false, false, false, false);
     let mut version = false;
     let (mut size, mut timeout_secs) = ((1280, 800), 30);
     let mut url = None;
@@ -65,6 +70,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--measure" => measure = true,
             "--smoke" => smoke = true,
+            "--video" => video = true,
             s if REMOVED.contains(&s) => return Err(format!("{s}는 예전 엔진(Servo)의 옵션이라 더는 없습니다")),
             "--profile" => profile = Some(PathBuf::from(it.next().ok_or("--profile 뒤에 폴더가 필요합니다")?)),
             "--size" => {
@@ -95,6 +101,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         Command::Screenshot { url: url.ok_or("--screenshot에는 주소가 필요합니다")?, out }
     } else if measure {
         Command::Measure { url: url.ok_or("--measure에는 주소가 필요합니다")? }
+    } else if video {
+        Command::Video { url: url.ok_or("--video에는 주소가 필요합니다")? }
     } else if smoke {
         Command::Smoke { url: url.ok_or("--smoke에는 주소가 필요합니다")? }
     } else {
@@ -109,6 +117,15 @@ mod tests {
 
     fn p(s: &str) -> Result<Args, String> {
         parse(s.split_whitespace().map(String::from))
+    }
+
+    #[test]
+    fn video_mode_opens_a_window_on_the_page() {
+        assert_eq!(
+            p("--video http://127.0.0.1:1/video.html").unwrap().command,
+            Command::Video { url: "http://127.0.0.1:1/video.html".into() }
+        );
+        assert!(p("--video").is_err());
     }
 
     #[test]

@@ -69,6 +69,18 @@ def _drop_ratio(v):
     return v.get("dropped", 0) / v["total"] if v.get("total") else None
 
 
+def app_video_args(app, profile, url):
+    """실제 Eve 앱(창 있음)으로 측정 페이지를 연다. 페이지가 결과를 보내고 제목을 바꾸면 앱이 끝난다"""
+    return [app, "--profile", profile, "--video", url]
+
+
+def judged_eve(probe, app):
+    """판정에 쓸 Eve 결과: 메모리는 측정 도구, 영상은 잰 경우 실제 앱 (사용자가 보는 것)"""
+    if not app:
+        return probe
+    return {"memory": probe.get("memory", {}), "video": app.get("video") or probe.get("video", {})}
+
+
 def verdict(eve, chrome):
     """Eve가 크롬보다 나쁜 점 목록 (비어 있으면 통과)"""
     problems = []
@@ -330,6 +342,7 @@ def main():
     ap.add_argument("--eve010")
     ap.add_argument("--out")
     ap.add_argument("--quick", action="store_true", help="탭 3개, 영상 4초 (시험용)")
+    ap.add_argument("--app", help="실제 Eve 앱(창 있음)으로도 영상을 잰다 (판정은 이것으로)")
     ap.add_argument("--diag-decode", action="store_true", help="진단: H.264 소프트웨어 디코딩 속도 (WebCodecs, 두 브라우저)")
     ap.add_argument("--diag-video", action="append", default=[], metavar="SWITCHES",
                     help="진단: Eve 영상을 이 엔진 스위치로 다시 잰다 (여러 번, 빈 값은 기본값). 판정에는 넣지 않는다")
@@ -361,6 +374,21 @@ def main():
         print(f"{target} 탭 10개 회차별 MB {m['rounds']}, 가운데 회차 프로세스:", file=sys.stderr)
         for kind, exe, mb in m.get("list", []):
             print(f"  {kind:9} {exe:28} {mb:8.1f}", file=sys.stderr)
+
+    if a.app:
+        results["Eve 앱 (창)"] = {"memory": {}, "video": {}}
+        for name, url in video_urls(base, "app", seconds).items():
+            k = f"app-{name}"
+            prof = tempfile.mkdtemp(prefix="eve-bench-app-")
+            try:
+                out = subprocess.run(app_video_args(a.app, prof, url), capture_output=True, text=True, timeout=180)
+                if out.returncode != 0:
+                    print(f"Eve 앱 영상 {name}: 종료 코드 {out.returncode}\n{out.stderr[-3000:]}", file=sys.stderr)
+            finally:
+                shutil.rmtree(prof, ignore_errors=True)
+            got = wait_results([k], 10)[k]
+            results["Eve 앱 (창)"]["video"][name] = got or {"error": "결과가 오지 않음", "total": 0}
+            print(f"Eve 앱 (창) 영상 {name} 프레임: {(got or {}).get('frames')}", file=sys.stderr)
 
     for target, key in [("Eve (CEF)", "eve"), ("Chrome", "chrome")]:
         urls = video_urls(base, key, seconds)
@@ -400,7 +428,7 @@ def main():
     if a.eve010:
         extra = f"\n0.1.0 (Servo), hello.html: {eve010_memory(a.eve010, sites[0])}\n"
 
-    problems = verdict(results["Eve (CEF)"], results["Chrome"])
+    problems = verdict(judged_eve(results["Eve (CEF)"], results.get("Eve 앱 (창)")), results["Chrome"])
     report = "\n".join([
         f"# 측정 {time.strftime('%Y-%m-%d')} · {platform.system()} {platform.machine()}",
         "",

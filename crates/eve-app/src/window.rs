@@ -75,11 +75,26 @@ pub(crate) enum Reply {
 }
 
 /// `smoke`: 창을 열어 그 주소의 화면이 그려지는지 보고 끝낸다 (CI용, `--smoke`)
-pub fn run(url: Option<String>, profile: Option<PathBuf>, smoke: bool) -> Result<(), Box<dyn Error>> {
+/// 창을 어떻게 쓰는가
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Window,
+    /// 연기 시험 (CI)
+    Smoke,
+    /// 영상 측정: 페이지 제목이 `VIDEO_DONE_TITLE`이 되면 끝낸다 (결과는 페이지가 측정 서버로 보낸다)
+    Video,
+}
+
+/// 측정 페이지(tests/pages/video.html)가 결과를 보낸 뒤 다는 제목
+pub const VIDEO_DONE_TITLE: &str = "eve-bench:done";
+/// 영상 측정을 기다리는 최대 시간
+const VIDEO_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub fn run(url: Option<String>, profile: Option<PathBuf>, mode: Mode) -> Result<(), Box<dyn Error>> {
     let url = url.map(|u| Url::parse(&u)).transpose()?;
     let event_loop = EventLoop::with_user_event().build()?;
     let dir = profile.or_else(settings::default_dir);
-    let mut app = App::Starting { proxy: event_loop.create_proxy(), url, dir, smoke };
+    let mut app = App::Starting { proxy: event_loop.create_proxy(), url, dir, mode };
     event_loop.run_app(&mut app)?;
     let code = match &app {
         App::Done(code) => *code,
@@ -92,15 +107,15 @@ pub fn run(url: Option<String>, profile: Option<PathBuf>, smoke: bool) -> Result
 }
 
 enum App {
-    Starting { proxy: EventLoopProxy<Wake>, url: Option<Url>, dir: Option<PathBuf>, smoke: bool },
+    Starting { proxy: EventLoopProxy<Wake>, url: Option<Url>, dir: Option<PathBuf>, mode: Mode },
     Running(Box<Browser>),
     Done(i32),
 }
 
 impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let App::Starting { proxy, url, dir, smoke } = self else { return };
-        match Browser::new(event_loop, proxy.clone(), url.clone(), dir.clone(), *smoke) {
+        let App::Starting { proxy, url, dir, mode } = self else { return };
+        match Browser::new(event_loop, proxy.clone(), url.clone(), dir.clone(), *mode) {
             Ok(b) => *self = App::Running(Box::new(b)),
             Err(e) => {
                 eprintln!("창을 준비하지 못했습니다: {e}");
@@ -148,7 +163,7 @@ impl App {
         let App::Running(b) = std::mem::replace(self, App::Done(0)) else { return };
         let mut b = *b;
         b.save();
-        let code = b.smoke_code();
+        let code = b.smoke_code().or(b.video_code);
         let Browser { pages, .. } = b;
         pages.into_engine().shutdown();
         if let Some(code) = code {
@@ -249,6 +264,10 @@ struct Browser {
     debug: bool,
     /// 연기 시험 (`--smoke`): 단계와 결과
     smoke: Option<Smoke>,
+    /// 영상 측정: 이때까지 페이지가 끝났다고 알리지 않으면 실패
+    video_until: Option<Instant>,
+    /// 영상 측정의 결과 (0: 페이지가 끝남, 1: 시간 초과)
+    video_code: Option<i32>,
     palette: Palette,
     chrome: ChromeState,
     /// 지금 공간의 탭. 다른 공간의 탭은 `spaces[i].tabs`에 둔다
@@ -378,8 +397,9 @@ impl Browser {
         proxy: EventLoopProxy<Wake>,
         url: Option<Url>,
         dir: Option<PathBuf>,
-        smoke: bool,
+        mode: Mode,
     ) -> Result<Self, Box<dyn Error>> {
+        let smoke = mode == Mode::Smoke;
         let attrs = Window::default_attributes()
             .with_title("Eve")
             .with_decorations(false)
@@ -558,6 +578,8 @@ impl Browser {
             exts,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
+            video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
+            video_code: None,
             palette,
             chrome,
             tabs: Vec::new(),
@@ -1660,6 +1682,16 @@ impl Browser {
         }
         if redraw {
             self.window.request_redraw();
+        }
+        if let Some(until) = self.video_until {
+            let done = self.tabs.iter().any(|t| self.pages.state(t.id).is_some_and(|s| s.title == VIDEO_DONE_TITLE));
+            if done || Instant::now() > until {
+                if !done {
+                    eprintln!("영상 측정: {}초 안에 페이지가 끝나지 않음", VIDEO_TIMEOUT.as_secs());
+                }
+                self.video_code = Some(if done { 0 } else { 1 });
+                return Flow::Exit;
+            }
         }
         // 연기 시험은 그리기와 따로 돈다 (최소화한 창은 다시 그려지지 않을 수 있다)
         self.smoke_step()
