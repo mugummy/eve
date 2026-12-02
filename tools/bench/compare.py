@@ -374,6 +374,7 @@ def main():
                 chrome_run(a.chrome, [url], seconds, a.probe, wait_keys=[k])
             got = wait_results([k], 10)[k]
             results[target]["video"][name] = got or {"error": "결과가 오지 않음", "total": 0}
+            print(f"{target} 영상 {name} 프레임: {(got or {}).get('frames')}", file=sys.stderr)
 
     for switches in a.diag_video:
         for name, url in video_urls(base, "diag", seconds).items():

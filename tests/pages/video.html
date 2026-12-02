@@ -33,8 +33,26 @@ v.addEventListener('error', () => {
   window.__eveVideo.error = e ? `${e.code}: ${e.message}` : 'unknown';
 });
 v.addEventListener('playing', () => { window.__eveVideo.playing = true; });
+// 화면에 나온 프레임마다: 디코딩에 걸린 시간(processingDuration, 소프트웨어 디코딩일 때)과 프레임 사이 간격
+//   presented: 콜백을 받은 프레임 수, decode_ms_avg/max: 프레임 디코딩 시간, gap_ms_max: 화면에 나온 프레임 사이 가장 긴 간격
+window.__eveVideo.frames = { presented: 0, decode_ms_avg: null, decode_ms_max: null, gap_ms_max: null };
 if ('requestVideoFrameCallback' in v) {
-  v.requestVideoFrameCallback(() => { window.__eveVideo.first_frame_ms = Math.round(performance.now()); });
+  let n = 0, sum = 0, max = 0, last = null, gap = 0;
+  const onFrame = (now, meta) => {
+    if (window.__eveVideo.first_frame_ms === null) window.__eveVideo.first_frame_ms = Math.round(performance.now());
+    n++;
+    if (typeof meta.processingDuration === 'number') { sum += meta.processingDuration; max = Math.max(max, meta.processingDuration); }
+    if (last !== null) gap = Math.max(gap, now - last);
+    last = now;
+    window.__eveVideo.frames = {
+      presented: n,
+      decode_ms_avg: sum ? Math.round(sum / n * 1000 * 100) / 100 : null,
+      decode_ms_max: max ? Math.round(max * 1000 * 100) / 100 : null,
+      gap_ms_max: Math.round(gap),
+    };
+    v.requestVideoFrameCallback(onFrame);
+  };
+  v.requestVideoFrameCallback(onFrame);
 }
 setInterval(() => {
   const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();

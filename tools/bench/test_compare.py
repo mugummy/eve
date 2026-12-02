@@ -163,6 +163,12 @@ class Waiting(unittest.TestCase):
         args = compare.eve_memory_args("probe", ["u"], 90000, (1280, 600), until_title=compare.DONE_TITLE)
         self.assertEqual(args[args.index("--until-title") + 1], "eve-bench:done")
 
+    def test_video_page_reports_decode_time_per_frame(self):
+        with open(os.path.join(os.path.dirname(__file__), "../../tests/pages/video.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("processingDuration", html)
+        self.assertIn("decode_ms_avg", html)
+
     def test_video_page_sets_done_title(self):
         with open(os.path.join(os.path.dirname(__file__), "../../tests/pages/video.html"), encoding="utf-8") as f:
             self.assertIn(compare.DONE_TITLE, f.read())
