@@ -2648,6 +2648,7 @@ struct Smoke {
     code: Option<i32>,
 }
 
+#[derive(Debug)]
 enum SmokeStage {
     WaitPage,
     Minimized(Instant),
@@ -2687,6 +2688,16 @@ impl Browser {
         let Some(sm) = self.smoke.as_ref() else { return Flow::Continue };
         if sm.started.elapsed() > SMOKE_TIMEOUT {
             eprintln!("smoke: {}초 안에 끝나지 않음", SMOKE_TIMEOUT.as_secs());
+            // 어디서 멈췄는지: 단계와 화면 박자를 멈추게 하는 창 상태
+            eprintln!(
+                "smoke 상태: {:?}, 받은 화면 {}, 가려짐 {}, 최소화 {:?}, 크기 {:?}, 다음 화면 {:?}",
+                sm.stage,
+                self.frames_seen,
+                self.occluded,
+                self.window.is_minimized(),
+                self.window.inner_size(),
+                self.frames.next_at().map(|t| t.saturating_duration_since(Instant::now()))
+            );
             return Flow::Exit;
         }
         let page = self.active_page();
@@ -2722,6 +2733,8 @@ impl Browser {
                 println!("paused while minimized ok");
                 sm.stage = SmokeStage::Restored(Instant::now(), self.frames_seen);
                 self.window.set_minimized(false);
+                // 사용자가 Dock·작업 표시줄에서 되돌리면 앱이 앞으로 온다. macOS는 비활성 앱의 창을 되돌려도 가려진 채였다
+                self.window.focus_window();
                 self.force_paused = false;
                 self.frames.activity(Instant::now());
             }

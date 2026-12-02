@@ -39,13 +39,13 @@ hash_of() { # 알고리즘(256|1), 파일
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 echo "받는 중: $BASE/$NAME.tar.bz2"
-curl -fsSL --retry 3 -o "$tmp/$NAME.tar.bz2" "$BASE/$NAME.tar.bz2"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$tmp/$NAME.tar.bz2" "$BASE/$NAME.tar.bz2"
 if [[ "$OFFICIAL" == 1 ]]; then
-  want="$(curl -fsSL --retry 3 "$BASE/$NAME.tar.bz2.sha1" | tr -d '[:space:]')"
+  want="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "$BASE/$NAME.tar.bz2.sha1" | tr -d '[:space:]')"
   got="$(hash_of 1 "$tmp/$NAME.tar.bz2")"
   kind=SHA-1
 else
-  want="$(curl -fsSL --retry 3 "$BASE/$NAME.tar.bz2.sha256" | cut -d' ' -f1 | tr -d '[:space:]')"
+  want="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "$BASE/$NAME.tar.bz2.sha256" | cut -d' ' -f1 | tr -d '[:space:]')"
   got="$(hash_of 256 "$tmp/$NAME.tar.bz2")"
   kind=SHA-256
 fi

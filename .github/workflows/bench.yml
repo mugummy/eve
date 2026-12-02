@@ -160,7 +160,7 @@ jobs:
             grep -vE "network_service|^\s*$" "$RUNNER_TEMP/out.txt" | head -8
           done
           echo "== 충돌 보고서"
-          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i probe | head -4
+          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i probe | head -4 || echo "(없음)"
           ls -t ~/Library/Logs/DiagnosticReports/probe* 2>/dev/null | head -2 | while IFS= read -r r; do
             echo "--- $r"; python3 tools/bench/crash_report.py "$r" || true
           done
