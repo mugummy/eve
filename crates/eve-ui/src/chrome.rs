@@ -62,7 +62,8 @@ pub struct TabView {
 
 impl TabView {
     pub fn label(&self) -> &str {
-        if !self.title.trim().is_empty() {
+        // 크롬 엔진은 빈 페이지의 제목으로 "about:blank"를 보낸다
+        if !self.title.trim().is_empty() && self.title.trim() != "about:blank" {
             &self.title
         } else if !self.url.is_empty() && self.url != "about:blank" {
             &self.url
@@ -73,7 +74,11 @@ impl TabView {
 
     /// 레일에 보일 글자 하나
     pub fn initial(&self) -> String {
-        let host = self.url.split("://").nth(1).unwrap_or("").trim_start_matches("www.");
+        let host = if self.url == "about:blank" {
+            ""
+        } else {
+            self.url.split("://").nth(1).unwrap_or("").trim_start_matches("www.")
+        };
         let src = if !host.is_empty() { host } else { self.label() };
         src.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "·".into())
     }
@@ -1349,6 +1354,9 @@ mod tests {
         assert_eq!(tab("", "https://www.github.com/x").initial(), "G");
         assert_eq!(tab("위키", "").initial(), "위");
         assert_eq!(tab("", "about:blank").initial(), "새");
+        // 크롬 엔진은 빈 페이지의 제목으로 "about:blank"를 보낸다
+        assert_eq!(tab("about:blank", "about:blank").label(), "새 탭");
+        assert_eq!(tab("about:blank", "about:blank").initial(), "새");
     }
 
     #[test]
