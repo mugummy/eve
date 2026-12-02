@@ -112,9 +112,18 @@ struct LoopStats {
     tess_total: Duration,
     /// egui가 GPU로 올린 텍스처 크기 (바이트)
     upload_bytes: u64,
+    /// 그리기 앞부분 구간별 합 (이름, 시간)
+    spans: Vec<(&'static str, Duration)>,
 }
 
 impl LoopStats {
+    fn span(&mut self, name: &'static str, took: Duration) {
+        match self.spans.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, d)) => *d += took,
+            None => self.spans.push((name, took)),
+        }
+    }
+
     fn redraw(&mut self, took: Duration) {
         self.redraws += 1;
         self.redraw_total += took;
@@ -134,7 +143,7 @@ impl LoopStats {
             per(self.paint_total),
             self.redraw_max.as_secs_f64() * 1000.0,
             self.upload_bytes / 1024
-        )
+        ) + &self.spans.iter().map(|(n, d)| format!(", {n} {:.1}ms", per(*d))).collect::<String>()
     }
 }
 
@@ -1911,12 +1920,21 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             self.activate(self.active);
         }
         let Some(page) = self.active_page() else { return Flow::Exit };
+        let t = Instant::now();
         self.timers();
+        self.loop_stats.span("timers", t.elapsed());
+        let t = Instant::now();
         self.ai_tick();
+        self.loop_stats.span("ai", t.elapsed());
+        let t = Instant::now();
         if self.update_tick() == Flow::Exit {
             return Flow::Exit;
         }
+        self.loop_stats.span("update", t.elapsed());
+        let t = Instant::now();
         self.poll_desktop();
+        self.loop_stats.span("desktop", t.elapsed());
+        let view_started = Instant::now();
         // 몇 초마다 점검할 수 있게 깨워 둔다
         self.egui_ctx.request_repaint_after(TICK);
         if self.note.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(6)) {
@@ -1945,7 +1963,9 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             self.window.set_title(&title);
             self.title = title;
         }
+        let t = Instant::now();
         self.chrome.maximized = self.window.is_maximized();
+        self.loop_stats.span("maximized", t.elapsed());
 
         let space_names: Vec<String> = self.spaces.iter().map(|s| s.name.clone()).collect();
         let active_id = self.tabs[self.active].id;
@@ -2051,6 +2071,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let mut pane_actions = Vec::new();
         let mut peek_out = None;
         let mut hidden_hits: Vec<(egui::Rect, PageId)> = Vec::new();
+        self.loop_stats.span("view", view_started.elapsed());
         let ui_started = Instant::now();
         let raw = self.egui_state.take_egui_input(&self.window);
         let ctx = self.egui_ctx.clone();
