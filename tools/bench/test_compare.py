@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import compare  # noqa: E402
@@ -50,6 +51,13 @@ class ChromeArgs(unittest.TestCase):
         self.assertIn(f"--window-size={compare.VIEW[0]},{compare.VIEW[1]}", args)
         self.assertNotIn("--no-sandbox", args)
         self.assertIn("--no-sandbox", compare.chrome_args("/c", "/p", 9000, sandbox=False))
+
+    def test_macos_chrome_does_not_wait_for_keychain(self):
+        # macOS CI: 새 프로필의 크롬이 키체인 허락을 기다리느라 페이지를 아예 요청하지 않았다
+        with mock.patch.object(compare.platform, "system", return_value="Darwin"):
+            self.assertIn("--use-mock-keychain", compare.chrome_args("/c", "/p", 9000, sandbox=True))
+        with mock.patch.object(compare.platform, "system", return_value="Linux"):
+            self.assertNotIn("--use-mock-keychain", compare.chrome_args("/c", "/p", 9000, sandbox=True))
 
 
 class RealChrome(unittest.TestCase):

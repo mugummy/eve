@@ -1,6 +1,6 @@
 ; Eve Windows 설치 프로그램 (Inno Setup 6). CI가 `iscc /DAppVersion=0.1.0 packaging\windows\eve.iss`로 만든다.
 ; - 사용자 폴더에 설치한다 (관리자 권한 없이, 자동 업데이트도 묻지 않고 된다)
-; - 조용히 설치(/SILENT)한 경우 끝나고 Eve를 다시 켠다 (자동 업데이트)
+; - 조용히 설치(/SILENT)한 경우 끝나고 Eve를 다시 켠다 (자동 업데이트). /NOLAUNCH=1이면 켜지 않는다 (CI 시험 설치)
 
 #ifndef CefDir
   #error CefDir가 필요합니다 (iscc /DCefDir=<CEF 폴더>)
@@ -58,4 +58,12 @@ Name: "{autodesktop}\Eve"; Filename: "{app}\eve.exe"; Tasks: desktopicon
 ; 보통 설치: 마지막 화면의 "Eve 실행" 선택지
 Filename: "{app}\eve.exe"; Description: "{cm:LaunchProgram,Eve}"; Flags: nowait postinstall skipifsilent
 ; 자동 업데이트(조용히 설치): 끝나면 바로 다시 켠다
-Filename: "{app}\eve.exe"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\eve.exe"; Flags: nowait; Check: RelaunchAfterSilent
+
+[Code]
+// 조용히 설치한 뒤 Eve를 다시 켤지: 자동 업데이트는 켜고, /NOLAUNCH=1(CI 시험 설치)은 켜지 않는다.
+// CI는 설치가 끝나기를 기다리는데, 설치 프로그램이 켠 Eve까지 기다려 멈췄다
+function RelaunchAfterSilent(): Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:NOLAUNCH|0}') <> '1');
+end;

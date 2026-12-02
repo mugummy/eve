@@ -189,6 +189,8 @@ jobs:
       # 실제 창: 페이지 합성 → 최소화하면 화면을 부르지 않음 → 다시 그림 → 광고 차단·다크 → 탭 재우기·깨우기 → 프로세스가 남지 않음.
       # 다크는 웹 페이지(http)에만 적용되므로 시험 페이지를 로컬 서버로 연다
       - name: 창 연기 시험 (Linux)
+        # 멈추면 작업 시간 제한(2시간)까지 기다리지 않게
+        timeout-minutes: 15
         if: runner.os == 'Linux'
         env:
           EVE_NO_SANDBOX: "1"
@@ -201,6 +203,8 @@ jobs:
           ./target/release/eve --measure "file://$PWD/tests/pages/hello.html" | tee memory.txt
           { echo '### 창 연기 시험'; echo '```'; cat smoke.txt; echo '```'; echo '### 메모리 (hello.html)'; echo '```'; cat memory.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: 창 연기 시험 (Windows)
+        # 멈추면 작업 시간 제한(2시간)까지 기다리지 않게
+        timeout-minutes: 15
         if: runner.os == 'Windows'
         shell: bash
         run: |
@@ -209,6 +213,8 @@ jobs:
           { echo '### 창 연기 시험'; echo '```'; cat smoke.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       # 설치 파일 (크롬 엔진 포함)을 만들고, 설치된 그대로 창 연기 시험
       - name: 설치 파일 + 설치본 연기 시험 (Linux, 샌드박스 켬)
+        # 멈추면 작업 시간 제한(2시간)까지 기다리지 않게
+        timeout-minutes: 25
         if: runner.os == 'Linux'
         run: |
           V=$(cargo pkgid -p eve-app | sed 's/.*[@#]//')
@@ -219,6 +225,8 @@ jobs:
           (cd tests/pages && exec python3 -m http.server 8765 --bind 127.0.0.1) & sleep 1
           env -u CEF_PATH -u LD_LIBRARY_PATH xvfb-run -a -s "-screen 0 1600x1000x24" "$D/eve" --profile "$RUNNER_TEMP/prof2" --smoke "http://127.0.0.1:8765/hello.html" | tee smoke.txt
       - name: 설치 파일 + 설치본 연기 시험 (Windows)
+        # 멈추면 작업 시간 제한(2시간)까지 기다리지 않게
+        timeout-minutes: 25
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -229,7 +237,7 @@ jobs:
           & $iscc "/DAppVersion=$v" "/DCefDir=$env:CEF_PATH" packaging\windows\eve.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dir = Join-Path $env:RUNNER_TEMP "eve-inst"
-          Start-Process -Wait -FilePath "dist\Eve-$v-windows-x64-setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$dir"
+          Start-Process -Wait -FilePath "dist\Eve-$v-windows-x64-setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/NOLAUNCH=1","/DIR=$dir"
           $srv = Start-Process -PassThru -WorkingDirectory tests\pages python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1"
           Start-Sleep 2
           & "$dir\eve.exe" --profile "$env:RUNNER_TEMP\prof2" --smoke "http://127.0.0.1:8765/hello.html" | Tee-Object smoke.txt
@@ -237,6 +245,8 @@ jobs:
           Stop-Process $srv
           exit $code
       - name: 설치 파일 + 앱 번들 연기 시험 (macOS)
+        # 멈추면 작업 시간 제한(2시간)까지 기다리지 않게
+        timeout-minutes: 25
         if: runner.os == 'macOS'
         run: |
           V=$(cargo pkgid -p eve-app | sed 's/.*[@#]//')

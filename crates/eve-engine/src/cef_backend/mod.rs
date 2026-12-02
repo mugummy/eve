@@ -9,6 +9,8 @@
 mod client;
 mod eval;
 mod input;
+#[cfg(target_os = "macos")]
+mod mac_app;
 mod render;
 
 pub use render::{FrameStats, MAX_IMPORT_FAILURES, read_rgba};
@@ -202,6 +204,9 @@ impl CefEngine {
             settings.resources_dir_path = CefString::from(dir.to_string_lossy().as_ref());
             settings.locales_dir_path = CefString::from(dir.join("locales").to_string_lossy().as_ref());
         }
+        // macOS: CEF는 시작 전에 CefAppProtocol을 구현한 NSApp이 있어야 한다 (창 없는 도구는 아무도 만들지 않는다)
+        #[cfg(target_os = "macos")]
+        mac_app::ensure_app();
         let args = Args::new();
         if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
             return Err(EngineError::RenderingContext("CEF를 시작하지 못했습니다".into()));

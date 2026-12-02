@@ -36,6 +36,9 @@ pub fn config() -> CefConfig {
             c.extra_switches.push("ozone-platform=headless".into());
         }
     }
+    // macOS: 키체인 허락 창을 기다리지 않게 (크롬 측정과 같은 스위치)
+    #[cfg(target_os = "macos")]
+    c.extra_switches.push("use-mock-keychain".into());
     // 시험 영상은 자동 재생해야 한다. 메모리 측정은 사용자와 같은 기본 정책으로 (EVE_AUTOPLAY=1일 때만 허용)
     if std::env::var_os("EVE_AUTOPLAY").is_some() {
         c.extra_switches.push("autoplay-policy=no-user-gesture-required".into());

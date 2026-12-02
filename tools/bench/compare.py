@@ -204,6 +204,9 @@ def chrome_args(chrome, prof, port, sandbox):
             f"--window-size={VIEW[0]},{VIEW[1]}", f"--user-agent={CHROME_UA}"]
     if not sandbox:
         args.append("--no-sandbox")
+    if platform.system() == "Darwin":
+        # 새 프로필의 크롬이 키체인 허락을 기다리느라 페이지를 요청하지 않았다 (Eve 측정 도구도 같은 스위치)
+        args.append("--use-mock-keychain")
     return args
 
 
