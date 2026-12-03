@@ -134,6 +134,27 @@ pub enum Command {
     ExtDelete(usize),
     /// 패널의 확장 탭을 연다
     ShowExtensions,
+    /// 설정 창을 연다 (None이면 지난번 항목)
+    OpenSettings(Option<crate::settings::SettingsPage>),
+    CloseSettings,
+    /// 디자인 값 (모서리·글자·움직임·유리·흐림·불투명도·가장자리 빛)
+    SetStyle(crate::tokens::Style),
+    /// 지금 공간의 밝기 (자동/어둡게/밝게)
+    SetMode(eve_theme::ModeChoice),
+    /// 지금 공간의 강조색 색상각 (None이면 테마 색)
+    SetAccent(Option<f32>),
+    /// "내 색" 테마의 색상각
+    SetHue(f32),
+    /// 지금 공간의 테마를 다운로드 폴더에 `.evetheme`로
+    ThemeExport,
+    /// 이 `.evetheme` 파일을 지금 공간에
+    ThemeImport(String),
+    /// 말로 설명한 테마를 AI가 만든다 (미리보기)
+    AiTheme(String),
+    AiThemeApply,
+    AiThemeUndo,
+    /// 모양을 기본값으로 (디자인 값과 지금 공간의 밝기·강조색)
+    ResetLook,
 }
 
 /// 확인 카드에서 고른 것
@@ -265,6 +286,10 @@ fn looks_like_address(q: &str) -> bool {
 fn is_image_path(q: &str) -> bool {
     let l = q.to_lowercase();
     [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| l.ends_with(e))
+}
+
+fn is_theme_path(q: &str) -> bool {
+    q.to_lowercase().ends_with(".evetheme")
 }
 
 fn unquote(s: &str) -> String {
@@ -466,6 +491,21 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             );
             return items;
         }
+    }
+    // "테마 <파일>" 또는 `.evetheme` 경로만: 테마 가져오기 ("테마 새벽" 같은 이름 찾기는 그대로)
+    let theme_file =
+        q.strip_prefix("테마 ").or_else(|| q.strip_prefix("theme ")).map(unquote).filter(|p| is_theme_path(p));
+    if let Some(path) = theme_file.or_else(|| Some(unquote(q)).filter(|p| is_theme_path(p))) {
+        push(
+            &mut items,
+            "",
+            format!("이 테마를 지금 공간에: {path}"),
+            String::new(),
+            "Enter".into(),
+            Some(Icon::Theme),
+            Run::Act(Action::Command(Command::ThemeImport(path))),
+        );
+        return items;
     }
     if !q.is_empty() && is_image_path(q) {
         let path = unquote(q);
@@ -700,6 +740,27 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
     cmds.push(c("확장 관리", "extensions manage 확장 목록", "", Icon::Puzzle, cmd(Command::ShowExtensions)));
     cmds.push(c("업데이트 확인", "update 업데이트 새 버전", "", Icon::Reload, cmd(Command::UpdateCheckNow)));
     cmds.push(c("Eve 정보", "about version license 버전 라이선스 정보", "", Icon::Sparkle, cmd(Command::ShowAbout)));
+    cmds.push(c(
+        "설정",
+        "settings preferences options 설정 환경설정 옵션",
+        "Ctrl+,",
+        Icon::Gear,
+        cmd(Command::OpenSettings(None)),
+    ));
+    cmds.push(c(
+        "꾸미기",
+        "customize appearance theme look 꾸미기 테마 모양 색 강조색 모서리 글자 크기",
+        "",
+        Icon::Theme,
+        cmd(Command::OpenSettings(Some(crate::settings::SettingsPage::Look))),
+    ));
+    cmds.push(c(
+        "테마 내보내기",
+        "theme export share 테마 내보내기 파일 공유 evetheme",
+        "",
+        Icon::Download,
+        cmd(Command::ThemeExport),
+    ));
     cmds.push(c(
         "AI 권한 설정",
         "ai permission 권한 결제 비밀번호 개인정보 허용 막기",
@@ -1015,6 +1076,7 @@ mod tests {
             login_menu: None,
             ai: None,
             downloads: None,
+            settings: None,
             window_wallpaper: false,
             see_through: false,
             desk: None,
@@ -1092,5 +1154,34 @@ mod tests {
         assert!(r.iter().any(|i| i.section == "기록"));
         assert!(r.iter().any(|i| i.section == "명령"));
         assert!(r.len() <= 12);
+    }
+
+    #[test]
+    fn palette_opens_settings_and_imports_themes() {
+        let spaces = ["개인".to_string()];
+        let f = frame(&[], &[], &spaces);
+        let run = |q: &str| build(&f, TabLayout::Vertical, false, false, true, q);
+        let r = run("꾸미기");
+        assert!(
+            matches!(
+                r[0].run,
+                Run::Act(Action::Command(Command::OpenSettings(Some(crate::settings::SettingsPage::Look))))
+            ),
+            "{}",
+            r[0].title
+        );
+        let r = run("설정");
+        assert!(r.iter().any(|i| matches!(i.run, Run::Act(Action::Command(Command::OpenSettings(_))))));
+        let r = run("테마 내보내기");
+        assert!(matches!(r[0].run, Run::Act(Action::Command(Command::ThemeExport))), "{}", r[0].title);
+        let r = run("테마 /a/b.evetheme");
+        assert!(matches!(&r[0].run, Run::Act(Action::Command(Command::ThemeImport(p))) if p == "/a/b.evetheme"));
+        let r = run("\"C:\\테마\\벚꽃.EVETHEME\"");
+        assert!(
+            matches!(&r[0].run, Run::Act(Action::Command(Command::ThemeImport(p))) if p == "C:\\테마\\벚꽃.EVETHEME")
+        );
+        // 테마 이름 찾기는 그대로
+        let r = run("테마 새벽");
+        assert!(r.iter().any(|i| i.title == "테마: 새벽"));
     }
 }

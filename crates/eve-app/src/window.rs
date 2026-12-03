@@ -2343,6 +2343,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             login_menu,
             passwords: &passwords,
             downloads: Some(&dl_view),
+            settings: None,
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2559,6 +2560,19 @@ impl Browser {
             return Flow::Continue;
         }
         match c {
+            // 꾸미기 명령은 다음 단계에서 앱에 연결한다
+            Command::OpenSettings(_)
+            | Command::CloseSettings
+            | Command::SetStyle(_)
+            | Command::SetMode(_)
+            | Command::SetAccent(_)
+            | Command::SetHue(_)
+            | Command::ThemeExport
+            | Command::ThemeImport(_)
+            | Command::AiTheme(_)
+            | Command::AiThemeApply
+            | Command::AiThemeUndo
+            | Command::ResetLook => eprintln!("아직 연결하지 않은 명령: {c:?}"),
             Command::CloseTab => return self.close_tab(self.active),
             Command::SetLayout(l) => self.chrome.layout = l,
             Command::ToggleSidebar => self.chrome.sidebar_expanded = !self.chrome.sidebar_expanded,

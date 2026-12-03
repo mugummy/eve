@@ -18,6 +18,7 @@ use crate::command::{self, Command, HistoryView, PaletteState};
 use crate::downloads::{self, DownloadsView};
 use crate::icons::{self, Icon};
 use crate::memory::{self, MemoryView};
+use crate::settings;
 use crate::site::{self, LoginMenu, SaveLogin, SiteView};
 use crate::tokens::{Palette, layout, lerp, motion, radius, space};
 
@@ -136,6 +137,8 @@ pub struct Frame<'a> {
     pub ai: Option<AiView<'a>>,
     /// 다운로드 버튼·패널 (앱이 다운로드를 다룰 때)
     pub downloads: Option<&'a DownloadsView>,
+    /// 설정 창 (열려 있을 때만)
+    pub settings: Option<&'a crate::settings::SettingsView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +218,12 @@ pub struct ChromeState {
     pub downloads_panel: bool,
     /// 다운로드 버튼 자리 (패널을 붙일 곳, 버튼이 없으면 `Rect::NOTHING`)
     pub dl_anchor: Rect,
+    /// 설정 창의 AI 테마 입력칸
+    pub settings_draft: String,
+    /// 설정 창 자리 (그렸을 때)
+    pub(crate) settings_card: Rect,
+    /// 다음 장에 설정 내용을 이만큼 내린다 (시험용)
+    pub(crate) settings_scroll: Option<f32>,
     focus_reveal: bool,
     edge_since: Option<f64>,
 }
@@ -235,6 +244,9 @@ impl Default for ChromeState {
             site_panel: false,
             downloads_panel: false,
             dl_anchor: Rect::NOTHING,
+            settings_draft: String::new(),
+            settings_card: Rect::NOTHING,
+            settings_scroll: None,
             site_anchor: Rect::NOTHING,
             css_draft: None,
             ai: AiUi::default(),
@@ -428,6 +440,21 @@ pub fn draw(
     }
     if let Some(c) = &f.info {
         covers.push(crate::info::draw(ui, lk, content, c, &mut out));
+    }
+    // 설정 창: 열려 있는 동안 아래 페이지는 누를 수 없다. Esc·바깥 클릭으로 닫는다 (팔레트가 떠 있으면 팔레트 먼저)
+    st.settings_card = Rect::NOTHING;
+    if let Some(v) = f.settings {
+        let card = settings::panel(ui, lk, st, v, &mut out);
+        covers.push(screen);
+        if !st.palette.open {
+            let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            let clicked_out = ui.input(|i| i.pointer.primary_clicked())
+                && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| !card.contains(p));
+            let closing = out.iter().any(|a| matches!(a, Action::Command(Command::CloseSettings)));
+            if (esc || clicked_out) && !closing {
+                out.push(Action::Command(Command::CloseSettings));
+            }
+        }
     }
     if st.palette.open {
         command::draw(ui, lk, st, f, &mut out);
@@ -1352,7 +1379,7 @@ fn percent_decode(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn tab(title: &str, url: &str) -> TabView {
@@ -1382,6 +1409,35 @@ mod tests {
         st: &mut ChromeState,
         downloads: Option<&DownloadsView>,
     ) -> (Rect, Vec<Rect>, Vec<String>) {
+        let shots = frames(size, st, downloads, None, vec![vec![]; 3]);
+        let last = shots.into_iter().last().expect("한 장 이상");
+        (last.content, last.covers, last.texts.into_iter().map(|t| t.0).collect())
+    }
+
+    /// 한 장 그린 결과
+    pub(crate) struct Shot {
+        pub content: Rect,
+        pub actions: Vec<Action>,
+        pub covers: Vec<Rect>,
+        /// (글, 자리, 잘라 그리는 자리)
+        pub texts: Vec<(String, Rect, Rect)>,
+    }
+
+    impl Shot {
+        /// 보이는(잘리지 않은) 글의 자리
+        pub fn visible(&self, text: &str) -> Option<Rect> {
+            self.texts.iter().find(|(t, r, clip)| t == text && clip.contains(r.center())).map(|(_, r, _)| *r)
+        }
+    }
+
+    /// 화면 없이 여러 장을 그린다. 장마다 `inputs`의 입력(마우스·키)을 넣는다
+    pub(crate) fn frames(
+        size: egui::Vec2,
+        st: &mut ChromeState,
+        downloads: Option<&DownloadsView>,
+        settings: Option<&crate::settings::SettingsView>,
+        inputs: Vec<Vec<egui::Event>>,
+    ) -> Vec<Shot> {
         // 디자인 값은 전역이다: 그것을 바꾸는 시험과 겹치지 않게 (기본값으로 그린다)
         let _g = crate::tokens::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
@@ -1416,33 +1472,51 @@ mod tests {
             login_menu: None,
             ai: None,
             downloads,
+            settings,
         };
-        let mut content = Rect::NOTHING;
-        let mut covers = Vec::new();
-        let mut texts = Vec::new();
-        for _ in 0..3 {
-            let input =
-                egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+        let mut shots = Vec::new();
+        for (n, events) in inputs.into_iter().enumerate() {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                time: Some(n as f64 * 0.1),
+                events,
+                ..Default::default()
+            };
+            let mut shot = Shot { content: Rect::NOTHING, actions: vec![], covers: vec![], texts: vec![] };
             // 앱과 같게 뿌리 Ui에 바로 그린다 (egui_glow의 `run`이 `run_ui`를 부른다)
             let mut out = ctx.run_ui(input, |ui| {
                 let d = draw(ui, &pal, st, &f, &mut |_, _, _| Painted::default());
-                content = d.content;
-                covers = d.covers;
+                shot.content = d.content;
+                shot.covers = d.covers;
+                shot.actions = d.actions;
             });
             // 그리는 쪽(GPU)이 없으니 글꼴 텍스처 갱신은 버린다 (egui 0.37은 처리하지 않은 갱신을 버리면 멈춘다)
             out.textures_delta.clear();
-            texts.clear();
             for s in &out.shapes {
-                collect_text(&s.shape, &mut texts);
+                collect_text(&s.shape, s.clip_rect, &mut shot.texts);
             }
+            shots.push(shot);
         }
-        (content, covers, texts)
+        shots
     }
 
-    fn collect_text(s: &egui::Shape, out: &mut Vec<String>) {
+    /// 한 곳을 누르는 입력 (그 전에 한 장 그려 자리를 잡고, 움직이고, 누르고, 뗀다)
+    pub(crate) fn click_at(p: egui::Pos2) -> Vec<Vec<egui::Event>> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        vec![vec![], vec![egui::Event::PointerMoved(p)], vec![button(true)], vec![button(false)], vec![]]
+    }
+
+    fn collect_text(s: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect, Rect)>) {
         match s {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out)),
+            egui::Shape::Text(t) => {
+                out.push((t.galley.text().to_string(), Rect::from_min_size(t.pos, t.galley.size()), clip))
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, clip, out)),
             _ => {}
         }
     }

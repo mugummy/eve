@@ -10,6 +10,7 @@
 //! - [`command`]: 커맨드 팔레트 (주소·검색·탭·기록·공간·명령)
 //! - [`ai`]: AI 패널 (대화·브라우저 조작 확인·확장 만들기)
 //! - [`downloads`]: 다운로드 버튼(진행 고리)과 패널
+//! - [`settings`]: 설정 창 (모양·탭과 창)
 //!
 //! 이 크레이트는 엔진을 모른다. 화면에 그릴 정보([`chrome::Frame`])를 받고,
 //! 사용자가 한 일([`chrome::Action`])과 웹 페이지를 놓을 영역을 돌려줄 뿐이다.
@@ -25,6 +26,7 @@ pub mod icons;
 pub mod info;
 pub mod memory;
 pub mod panes;
+pub mod settings;
 pub mod site;
 pub mod tokens;
 pub mod wallpaper;
@@ -37,5 +39,6 @@ pub use command::{AiChoice, AiSetup, Command, HistoryView};
 pub use downloads::{DlOp, DlStatus, DownloadView, DownloadsView};
 pub use info::{InfoButton, InfoCard};
 pub use memory::MemoryView;
+pub use settings::{AiThemeState, SettingsPage, SettingsView};
 pub use site::{LoginMenu, SaveLogin, SiteView};
 pub use tokens::Palette;
