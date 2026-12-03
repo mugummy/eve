@@ -10,6 +10,7 @@
 //! ```
 
 mod cli;
+mod downloads;
 mod glass;
 mod look;
 mod media;
