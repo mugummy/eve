@@ -35,6 +35,9 @@
   OS에 들어 있는 엔진(Windows Edge WebView2·macOS Safari WKWebView)으로 자동으로 엽니다. 마이크로소프트·애플이 받은
   재생 허가를 그대로 쓰므로 돈이 들지 않고 보호를 뚫지 않습니다. 주소칸 옆 배지를 누르면 크롬 엔진으로 되돌리고,
   팔레트 "기본 브라우저로 열기"도 있습니다 ([OS 엔진 탭](docs/os-engine.md))
+- **사이트 부스트**: 사이트 패널에서 "고르기"를 누르고 페이지의 광고·배너를 눌러 숨기고("모두 보이기"로 한 번에 되돌림),
+  글꼴(고딕·명조·고정폭)과 페이지 색을 바꿉니다. "AI로 깔끔하게"는 페이지 구조만 AI에 보내 군더더기를 골라 미리 숨기고,
+  "적용"해야 저장합니다. 모두 사이트별로 남고 팔레트로도 할 수 있습니다
 
 ## 설치
 
@@ -117,7 +120,7 @@ cargo test -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui -p eve-shield -
 cargo test -p eve-engine --no-default-features
 # 전체 (크롬 엔진 포함, CEF_PATH 필요)
 cargo test --workspace
-# 실제 창 연기 시험 (페이지 합성·최소화·광고 차단·다크·탭 재우기·…·OS 엔진 탭)
+# 실제 창 연기 시험 (페이지 합성·최소화·광고 차단·다크·탭 재우기·…·사이트 부스트·OS 엔진 탭)
 ./target/release/eve --smoke http://127.0.0.1:8765/hello.html   # tests/pages를 로컬 서버로
 # OS 엔진의 저작권 보호(DRM) 지원 확인 (Windows·macOS)
 ./target/release/eve --os-probe

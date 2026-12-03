@@ -405,7 +405,7 @@ function one(s){try{return document.querySelectorAll(s).length===1;}catch(e){ret
 function part(el){var t=el.tagName.toLowerCase();var s=t+Array.prototype.filter.call(el.classList,good).slice(0,2).map(function(c){return '.'+c;}).join('');
 var p=el.parentElement;if(p){var same=Array.prototype.filter.call(p.children,function(x){return x.tagName===el.tagName;});if(same.length>1)s+=':nth-of-type('+(same.indexOf(el)+1)+')';}return s;}
 function sel(el){if(el.id&&good(el.id)&&one('#'+el.id))return '#'+el.id;var path=[];var e=el;
-for(var i=0;i<5&&e&&e!==document.body&&e!==document.documentElement;i++){path.unshift(part(e));var s=path.join(' > ');if(one(s))return s;
+for(var i=0;i<5&&e&&e!==document.body&&e!==document.documentElement;i++){path.unshift(part(e));var s=path.join(' > ');if(one(s)&&(path.length>1||/[.#]/.test(s)))return s;
 var up=e.parentElement;if(up&&up.id&&good(up.id)&&one('#'+up.id+' > '+s))return '#'+up.id+' > '+s;e=up;}return path.join(' > ');}
 "#
     };
@@ -498,6 +498,7 @@ mod tests {
             assert!(ZAP_JS.contains(part), "{part}");
         }
         assert!(ZAP_STOP_JS.contains("__eveZap"));
+        assert!(ZAP_JS.contains("path.length>1"), "맨 태그 하나(`a`)만인 선택자는 쓰지 않는다");
     }
 
     #[test]

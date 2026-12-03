@@ -3349,6 +3349,15 @@ enum SmokeStage {
     Extensions(Instant, usize),
     /// OS 엔진 탭: 시험 페이지를 OS 엔진으로 열고 제목이 오길 기다린다 (그 탭, 연 시각)
     OsEngine(TabId, Instant),
+    /// 사이트 부스트: 시험 페이지를 다 불러오길 기다린다 → 고르기 시작, 요소를 누른다
+    BoostLoad(TabId, Instant),
+    /// 누른 요소가 숨김 목록에 들어오길 기다린다 (그러고 다시 불러온다)
+    BoostPick(TabId, Instant),
+    /// 다시 불러온 뒤 숨긴 요소가 정말 안 보이는지 페이지에 묻는다
+    BoostReload(TabId, Instant),
+    BoostCheck(TabId, agent::Slot),
+    /// AI 정리에 보낼 구조 요약을 실제 페이지에서 읽는다
+    BoostOutline(agent::Slot),
 }
 
 impl Smoke {
@@ -3406,6 +3415,30 @@ impl Browser {
         self.smoke.as_ref().map(|s| s.code.unwrap_or(1))
     }
 
+    /// 연기 시험 마지막: OS 엔진 탭 (쓸 수 없는 OS면 건너뛰고 끝)
+    fn smoke_os_start(&mut self) -> Flow {
+        if !eve_osweb::supported() {
+            println!("osweb skipped");
+            if let Some(sm) = self.smoke.as_mut() {
+                sm.code = Some(0);
+            }
+            return Flow::Exit;
+        }
+        let Some(url) = self.smoke.as_ref().and_then(|sm| Url::parse(&sm.sibling("hello.html")).ok()) else {
+            return Flow::Exit;
+        };
+        self.new_tab(url);
+        let id = self.tabs[self.active].id;
+        let _ = self.command(Command::OpenInOsEngine);
+        if !self.tabs[self.active].os_live {
+            eprintln!("smoke: OS 엔진 탭을 열지 못함 ({:?})", self.note.as_ref().map(|n| &n.0));
+            return Flow::Exit;
+        }
+        if let Some(sm) = self.smoke.as_mut() {
+            sm.stage = SmokeStage::OsEngine(id, Instant::now());
+        }
+        Flow::Continue
+    }
     /// 그릴 때마다 연기 시험을 한 단계씩
     fn smoke_step(&mut self) -> Flow {
         let Some(sm) = self.smoke.as_ref() else { return Flow::Continue };
@@ -3639,30 +3672,106 @@ impl Browser {
                         return Flow::Exit;
                     }
                     println!("extensions ok");
-                    if !eve_osweb::supported() {
-                        println!("osweb skipped");
-                        if let Some(sm) = self.smoke.as_mut() {
-                            sm.code = Some(0);
-                        }
-                        return Flow::Exit;
-                    }
-                    let Some(url) = self.smoke.as_ref().and_then(|sm| Url::parse(&sm.sibling("hello.html")).ok())
+                    let Some(url) = self.smoke.as_ref().and_then(|sm| Url::parse(&sm.sibling("boost.html")).ok())
                     else {
                         return Flow::Exit;
                     };
                     self.new_tab(url);
                     let id = self.tabs[self.active].id;
-                    let _ = self.command(Command::OpenInOsEngine);
-                    if !self.tabs[self.active].os_live {
-                        eprintln!("smoke: OS 엔진 탭을 열지 못함 ({:?})", self.note.as_ref().map(|n| &n.0));
-                        return Flow::Exit;
-                    }
                     if let Some(sm) = self.smoke.as_mut() {
-                        sm.stage = SmokeStage::OsEngine(id, Instant::now());
+                        sm.stage = SmokeStage::BoostLoad(id, Instant::now());
                     }
                 } else if t.elapsed() > Duration::from_secs(10) {
                     eprintln!("smoke: 10초 안에 확장이 탭을 열지 않음 (탭 {} → {}, 저장 {stored})", n, self.tabs.len());
                     return Flow::Exit;
+                }
+            }
+            SmokeStage::BoostLoad(id, t) => {
+                let loaded = self.pages.state(id).is_some_and(|s| !s.loading && s.url.ends_with("boost.html"));
+                if loaded && t.elapsed() > Duration::from_millis(300) {
+                    let _ = self.command(Command::ZapStart);
+                    if self.zapping != Some(id) {
+                        eprintln!("smoke: 요소 고르기를 시작하지 못함 ({:?})", self.note.as_ref().map(|n| &n.0));
+                        return Flow::Exit;
+                    }
+                    // 고르기 중 누르면 링크로 가지 않고 숨김 신호가 와야 한다
+                    self.run_js(self.pages.page(id), "document.querySelector('#promo a').click()");
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::BoostPick(id, Instant::now());
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 부스트 시험 페이지를 불러오지 못함");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::BoostPick(id, t) => {
+                let host = self.active_host();
+                let hidden = self.sites.get(&host).map(|c| c.hide.clone()).unwrap_or_default();
+                if !hidden.is_empty() {
+                    if self.pages.state(id).is_some_and(|s| !s.url.ends_with("boost.html")) {
+                        eprintln!("smoke: 고르기 중 링크로 이동함");
+                        return Flow::Exit;
+                    }
+                    let _ = self.command(Command::ZapEnd);
+                    println!("boost pick {}", hidden.join(", "));
+                    self.reload_active();
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::BoostReload(id, Instant::now());
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 고른 요소가 숨김 목록에 들어오지 않음");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::BoostReload(id, t) => {
+                let loaded = self.pages.state(id).is_some_and(|s| !s.loading);
+                if loaded && t.elapsed() > Duration::from_millis(500) {
+                    let slot = agent::js_slot(
+                        &mut self.pages,
+                        id,
+                        "(function(){var a=document.querySelector('#promo a'),b=document.getElementById('keep');\
+return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
+                    );
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::BoostCheck(id, slot);
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 다시 불러오지 못함");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::BoostCheck(id, ref slot) => {
+                let got = slot.borrow_mut().take();
+                if let Some(r) = got {
+                    if r.as_deref() != Ok("none,block") {
+                        eprintln!("smoke: 다시 불러온 뒤 숨김이 맞지 않음: {r:?}");
+                        return Flow::Exit;
+                    }
+                    let _ = self.command(Command::UnhideAll);
+                    if self.sites.contains_key(&self.active_host()) {
+                        eprintln!("smoke: 모두 보이기 뒤에도 사이트 설정이 남음");
+                        return Flow::Exit;
+                    }
+                    println!("boost ok");
+                    let slot = agent::js_slot(&mut self.pages, id, sitejs::OUTLINE_JS);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::BoostOutline(slot);
+                    }
+                }
+            }
+            SmokeStage::BoostOutline(ref slot) => {
+                let got = slot.borrow_mut().take();
+                if let Some(r) = got {
+                    match r {
+                        Ok(o) if o.contains("#promo") && o.contains("#keep") => {
+                            println!("boost outline ok ({} lines)", o.lines().count());
+                        }
+                        other => {
+                            eprintln!("smoke: 구조 요약이 이상함: {other:?}");
+                            return Flow::Exit;
+                        }
+                    }
+                    return self.smoke_os_start();
                 }
             }
             SmokeStage::OsEngine(id, t) => {
