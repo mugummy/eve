@@ -64,6 +64,10 @@ pub enum Command {
     ZapEnd,
     /// 이 사이트에서 숨긴 요소를 모두 다시 보이기
     UnhideAll,
+    /// 이 사이트의 글꼴 ("original"·"sans"·"serif"·"mono")
+    SetSiteFont(String),
+    /// 이 사이트의 색 돌리기 (0이면 원래 색)
+    SetSiteHue(u16),
     /// 제안한 로그인을 저장 / 안 함
     SaveLogin,
     DismissLogin,
@@ -847,6 +851,35 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
                 cmd(Command::UnhideAll),
             ));
         }
+        for (key, label) in crate::site::FONTS {
+            if s.font != key {
+                cmds.push(c(
+                    &format!("이 사이트 글꼴: {label}"),
+                    "font typeface 글꼴 서체 고딕 명조 고정폭 원래",
+                    "",
+                    Icon::Edit,
+                    cmd(Command::SetSiteFont(key.to_string())),
+                ));
+            }
+        }
+        let hues = crate::site::HUES;
+        let next = hues.iter().position(|h| *h == s.hue).map_or(hues[1], |i| hues[(i + 1) % hues.len()].max(hues[1]));
+        cmds.push(c(
+            "이 사이트 색 바꾸기",
+            "color hue tint 색 바꾸기 색상 돌리기",
+            "",
+            Icon::Theme,
+            cmd(Command::SetSiteHue(next)),
+        ));
+        if s.hue != 0 {
+            cmds.push(c(
+                "이 사이트 색 원래대로",
+                "color hue reset 색 원래대로 되돌리기",
+                "",
+                Icon::Theme,
+                cmd(Command::SetSiteHue(0)),
+            ));
+        }
     }
     if f.url.starts_with("http") {
         if f.os_engine.is_some() {
@@ -1190,6 +1223,34 @@ mod tests {
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "다시 보이기"), &Command::UnhideAll));
         f.zapping = true;
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "숨기기 끝내기"), &Command::ZapEnd));
+    }
+
+    #[test]
+    fn palette_offers_font_and_hue_on_sites() {
+        let spaces = ["개인".to_string()];
+        let has =
+            |r: &[Item], want: &Command| r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(c)) if c == want));
+        let mut f = frame(&[], &[], &spaces);
+        f.site = Some(crate::boost::tests::site(0));
+        assert!(has(
+            &build(&f, TabLayout::Vertical, false, false, true, "글꼴 명조"),
+            &Command::SetSiteFont("serif".into())
+        ));
+        assert!(
+            !has(
+                &build(&f, TabLayout::Vertical, false, false, true, "글꼴 원래"),
+                &Command::SetSiteFont("original".into())
+            ),
+            "이미 원래 글꼴"
+        );
+        assert!(has(
+            &build(&f, TabLayout::Vertical, false, false, true, "색 바꾸기"),
+            &Command::SetSiteHue(crate::site::HUES[1])
+        ));
+        let mut s = crate::boost::tests::site(0);
+        s.hue = crate::site::HUES[1];
+        f.site = Some(s);
+        assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "색 원래대로"), &Command::SetSiteHue(0)));
     }
 
     #[test]

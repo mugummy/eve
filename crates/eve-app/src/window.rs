@@ -2932,7 +2932,11 @@ impl Browser {
             // OS 엔진 명령은 위의 `os_command`가 이미 처리했다
             Command::OpenInOsEngine | Command::BackToChrome | Command::OpenInDefaultBrowser => {}
             // 사이트 부스트는 `boost_command`가 처리했다
-            Command::ZapStart | Command::ZapEnd | Command::UnhideAll => {}
+            Command::ZapStart
+            | Command::ZapEnd
+            | Command::UnhideAll
+            | Command::SetSiteFont(_)
+            | Command::SetSiteHue(_) => {}
             // 다운로드 명령은 위의 `download_command`가 이미 처리했다
             Command::ToggleDownloads
             | Command::Download(..)

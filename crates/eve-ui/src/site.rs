@@ -123,7 +123,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     let screen = lk.screen;
     let w = 320.0f32.min(screen.width() - 32.0);
     let css_open = st.css_draft.is_some();
-    let h = 348.0 + if css_open { 150.0 } else { 0.0 };
+    let h = 444.0 + if css_open { 150.0 } else { 0.0 };
     let anchor = st.site_anchor;
     let x = anchor.min.x.clamp(screen.min.x + 8.0, screen.max.x - 8.0 - w);
     let y = (anchor.max.y + 8.0).clamp(screen.min.y + 8.0, screen.max.y - 8.0 - h);
@@ -233,6 +233,55 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     }
     yy += 48.0;
 
+    // 글꼴: 칩 4개 (지금 것은 강조)
+    p.text(
+        pos2(card.min.x + pad, yy + 8.0),
+        Align2::LEFT_TOP,
+        "글꼴",
+        crate::tokens::font(13.0),
+        if on { lk.text } else { lk.text_faint },
+    );
+    let mut right = card.max.x - pad;
+    for (key, label) in FONTS.iter().rev() {
+        if pill(ui, lk, &mut right, yy + 5.0, label, s.font == *key, key) && on && s.font != *key {
+            out.push(Action::Command(Command::SetSiteFont((*key).to_string())));
+        }
+    }
+    yy += 40.0;
+
+    // 페이지 색: 견본 7개 (첫 것은 원래 색)
+    p.text(
+        pos2(card.min.x + pad, yy + 2.0),
+        Align2::LEFT_TOP,
+        "페이지 색",
+        crate::tokens::font(13.0),
+        if on { lk.text } else { lk.text_faint },
+    );
+    for (hue, r) in hue_swatches(card, yy) {
+        let resp = ui.interact(r, Id::unique(("eve-site-hue", hue)), Sense::click());
+        let c = r.center();
+        let rad = r.width() / 2.0;
+        if hue == 0 {
+            p.circle_stroke(c, rad - 1.0, Stroke::new(1.5_f32, lk.text_faint));
+            p.line_segment(
+                [c + vec2(-rad * 0.55, rad * 0.55), c + vec2(rad * 0.55, -rad * 0.55)],
+                Stroke::new(1.5_f32, lk.text_faint),
+            );
+        } else {
+            p.circle_filled(c, rad - 1.0, swatch_color(hue));
+        }
+        if s.hue == hue {
+            p.circle_stroke(c, rad + 2.0, Stroke::new(2.0_f32, lk.accent));
+        } else if resp.hovered() {
+            p.circle_stroke(c, rad + 2.0, Stroke::new(1.0_f32, lk.edge));
+        }
+        let tip = if hue == 0 { "원래 색".to_string() } else { format!("색 {hue}° 돌리기") };
+        if resp.on_hover_text(tip).clicked() && on && s.hue != hue {
+            out.push(Action::Command(Command::SetSiteHue(hue)));
+        }
+    }
+    yy += 40.0;
+
     // 사용자 CSS: 접혀 있으면 한 줄, 펼치면 입력칸과 적용 버튼
     let css_row = Rect::from_min_size(pos2(card.min.x + 8.0, yy), vec2(w - 16.0, 30.0));
     let resp = ui.interact(css_row, Id::unique("eve-site-css-row"), Sense::click());
@@ -315,6 +364,27 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
         out.push(Action::Command(Command::ToggleShield));
     }
     Some(card)
+}
+
+/// 글꼴 칩 (설정 키, 보이는 이름)
+pub const FONTS: [(&str, &str); 4] = [("original", "원래"), ("sans", "고딕"), ("serif", "명조"), ("mono", "고정폭")];
+
+/// 색 견본: 0은 원래 색, 나머지는 페이지 색을 돌리는 각도
+pub const HUES: [u16; 7] = [0, 40, 90, 150, 200, 260, 320];
+
+/// 색 줄(`yy`가 줄 위)의 견본 자리. 오른쪽 정렬
+pub(crate) fn hue_swatches(card: Rect, yy: f32) -> Vec<(u16, Rect)> {
+    let (d, gap, pad) = (22.0, 6.0, 16.0);
+    let x0 = card.max.x - pad - HUES.len() as f32 * d - (HUES.len() - 1) as f32 * gap;
+    HUES.iter()
+        .enumerate()
+        .map(|(i, h)| (*h, Rect::from_min_size(pos2(x0 + i as f32 * (d + gap), yy + 4.0), vec2(d, d))))
+        .collect()
+}
+
+/// 견본 색: 파란색이 그만큼 돌면 보이는 색
+fn swatch_color(hue: u16) -> Color32 {
+    egui::ecolor::Hsva::new(((215 + hue as u32) % 360) as f32 / 360.0, 0.55, 0.85, 1.0).into()
 }
 
 /// 패널 줄 오른쪽의 작은 버튼. `right`에서 왼쪽으로 놓고 `right`를 옮긴다

@@ -133,4 +133,42 @@ pub(crate) mod tests {
             frames_tweak(SIZE, &mut st, None, None, None, None, click_at(all.center()), &|f| f.site = Some(s3.clone()));
         assert!(commands(&shots).contains(&Command::UnhideAll));
     }
+
+    #[test]
+    fn site_panel_sets_font_and_hue() {
+        let mut st = state(TabLayout::Vertical, true);
+        st.site_panel = true;
+        st.site_anchor = Rect::from_min_size(pos2(200.0, 60.0), egui::vec2(38.0, 28.0));
+        let mut s = site(0);
+        s.font = "serif".into();
+        let shots = frames_tweak(SIZE, &mut st, None, None, None, None, vec![vec![]; 2], &|f| f.site = Some(s.clone()));
+        let last = shots.last().expect("한 장");
+        for chip in ["원래", "고딕", "명조", "고정폭"] {
+            assert!(last.visible(chip).is_some(), "{chip}");
+        }
+        let label = last.visible("페이지 색").expect("색 줄");
+        let card = last.covers.iter().find(|c| c.contains(label.center())).copied().expect("패널");
+        assert!(Rect::from_min_size(pos2(0.0, 0.0), SIZE).contains_rect(card), "{card:?}");
+        let sw = crate::site::hue_swatches(card, label.min.y - 2.0);
+        assert_eq!(sw.len(), 7);
+        assert_eq!(sw[0].0, 0, "첫 견본은 원래 색");
+        for (_, r) in &sw {
+            assert!(card.contains_rect(*r), "견본이 패널 안 {r:?}");
+        }
+
+        let gothic = last.visible("고딕").expect("고딕");
+        let shots = frames_tweak(SIZE, &mut st, None, None, None, None, click_at(gothic.center()), &|f| {
+            f.site = Some(s.clone())
+        });
+        assert!(commands(&shots).contains(&Command::SetSiteFont("sans".into())));
+
+        let mut st = state(TabLayout::Vertical, true);
+        st.site_panel = true;
+        st.site_anchor = Rect::from_min_size(pos2(200.0, 60.0), egui::vec2(38.0, 28.0));
+        let (hue, r) = sw[3];
+        let shots =
+            frames_tweak(SIZE, &mut st, None, None, None, None, click_at(r.center()), &|f| f.site = Some(s.clone()));
+        assert!(hue > 0);
+        assert!(commands(&shots).contains(&Command::SetSiteHue(hue)));
+    }
 }

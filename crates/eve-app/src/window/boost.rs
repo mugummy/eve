@@ -26,6 +26,14 @@ impl Browser {
                 // 고를 때 바로 숨긴 것(인라인)도 되돌리려면 다시 불러와야 한다
                 self.reload_active();
             }
+            Command::SetSiteFont(key) => {
+                let font = sitejs::SiteFont::from_key(key);
+                self.edit_site(|c| c.font = font);
+            }
+            Command::SetSiteHue(h) => {
+                let h = *h % 360;
+                self.edit_site(|c| c.hue = h);
+            }
             _ => return false,
         }
         true
