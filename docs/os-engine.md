@@ -41,3 +41,6 @@ CI(가상 머신, GPU 없음)에서 잰 값은 정보로만 적습니다. 실제
 | 날짜 | 환경 | 결과 |
 |---|---|---|
 | 2026-12-03 | GitHub Actions windows-latest | `playready=no widevine=yes fairplay=no secure=yes` |
+| 2026-12-03 | GitHub Actions macos-latest | `playready=no widevine=no fairplay=yes secure=yes` |
+
+두 OS 모두 연기 시험에서 OS 엔진 탭을 열고 제목을 받은 뒤 크롬 엔진으로 되돌렸습니다 (`osweb ok`).
