@@ -77,6 +77,34 @@ sum.className='sum on';}};
 (document.body||document.documentElement).appendChild(host);wrap.focus&&wrap.focus();
 console.log('__eve_read__:open');})()"#;
 
+/// 읽기 모드의 본문 글 (덮개가 없으면 빈 글)
+pub const ARTICLE_TEXT_JS: &str = "window.__eveReader?window.__eveReader.body.innerText:''";
+
+/// AI에 보낼 본문 최대 글자 수
+pub const MAX_ARTICLE: usize = 12_000;
+
+/// AI에 보낼 본문: 앞에서부터 [`MAX_ARTICLE`]자
+pub fn article_for_ai(text: &str) -> String {
+    text.trim().chars().take(MAX_ARTICLE).collect()
+}
+
+/// 읽기 모드 맨 위 요약 상자에 넣는다 (글은 JS 문자열로 넘기고, 덮개는 `textContent`로 넣는다)
+pub fn summary_js(title: &str, points: &[String]) -> String {
+    let list: Vec<String> = points.iter().map(|p| crate::site::js_string(p)).collect();
+    format!("window.__eveReader&&window.__eveReader.summary({},[{}])", crate::site::js_string(title), list.join(","))
+}
+
+/// AI를 부르기 전에 막을 까닭 (AI 금지 사이트·연결 없음)
+pub fn ai_block(site_blocked: bool, configured: bool) -> Option<&'static str> {
+    if site_blocked {
+        Some("AI를 쓰지 않을 사이트입니다 (AI 권한 설정)")
+    } else if !configured {
+        Some("먼저 AI를 연결해 주세요")
+    } else {
+        None
+    }
+}
+
 /// 읽기 모드 신호
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadSignal {
@@ -125,5 +153,26 @@ mod tests {
         // 원본을 통째로 복사하지 않고 허락한 속성만 새 요소에 옮긴다 (on* 속성·javascript: 주소가 따라오지 않게)
         assert!(!READER_JS.contains("innerHTML") && !READER_JS.contains("cloneNode"));
         assert!(READER_JS.contains("protocol==='https:'"));
+    }
+
+    #[test]
+    fn summary_goes_in_as_text() {
+        let js = summary_js("요약", &["<img src=x onerror=alert(1)>".to_string(), "둘'째".to_string()]);
+        assert!(js.contains(".summary("));
+        assert!(js.contains(&crate::site::js_string("<img src=x onerror=alert(1)>")), "글은 JS 문자열로만 넘긴다");
+        assert!(ARTICLE_TEXT_JS.contains("innerText"));
+    }
+
+    #[test]
+    fn ai_is_refused_before_calling() {
+        assert_eq!(ai_block(true, true), Some("AI를 쓰지 않을 사이트입니다 (AI 권한 설정)"));
+        assert_eq!(ai_block(false, false), Some("먼저 AI를 연결해 주세요"));
+        assert_eq!(ai_block(false, true), None);
+    }
+
+    #[test]
+    fn article_text_is_capped() {
+        let t = article_for_ai(&"가".repeat(MAX_ARTICLE + 50));
+        assert_eq!(t.chars().count(), MAX_ARTICLE);
     }
 }

@@ -402,6 +402,9 @@ struct Browser {
     /// 읽기 모드인 탭 / 읽기 모드를 부탁하고 답을 기다리는 탭
     reading: HashSet<TabId>,
     reader_asked: HashSet<TabId>,
+    /// 읽기 모드가 열리면 요약할 탭 / 요약 진행
+    summary_after_open: HashSet<TabId>,
+    summary: Option<reader::SumJob>,
     /// `EVE_DEBUG`: Eve 스크립트의 진단 메시지를 출력
     debug: bool,
     /// 연기 시험 (`--smoke`): 단계와 결과
@@ -781,6 +784,8 @@ impl Browser {
             clean: boost::Clean::Idle,
             reading: HashSet::new(),
             reader_asked: HashSet::new(),
+            summary_after_open: HashSet::new(),
+            summary: None,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
@@ -2343,6 +2348,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let t = Instant::now();
         self.ai_tick();
         self.clean_tick();
+        self.reader_tick();
         self.loop_stats.span("ai", t.elapsed());
         let t = Instant::now();
         if self.update_tick() == Flow::Exit {
@@ -2964,7 +2970,8 @@ impl Browser {
             | Command::AiCleanSite
             | Command::AiCleanApply
             | Command::AiCleanUndo
-            | Command::ToggleReader => {}
+            | Command::ToggleReader
+            | Command::AiSummarize => {}
             // 다운로드 명령은 위의 `download_command`가 이미 처리했다
             Command::ToggleDownloads
             | Command::Download(..)

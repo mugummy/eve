@@ -21,6 +21,7 @@ mod claude;
 pub mod ext;
 mod openai;
 pub mod perm;
+pub mod read;
 pub mod sse;
 pub mod theme;
 

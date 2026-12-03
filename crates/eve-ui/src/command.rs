@@ -74,6 +74,8 @@ pub enum Command {
     AiCleanUndo,
     /// 읽기 모드 켜기/끄기 (F9)
     ToggleReader,
+    /// AI로 이 페이지 요약 (읽기 모드 맨 위에)
+    AiSummarize,
     /// 제안한 로그인을 저장 / 안 함
     SaveLogin,
     DismissLogin,
@@ -902,6 +904,13 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             Icon::Note,
             cmd(Command::ToggleReader),
         ));
+        cmds.push(c(
+            "AI로 이 페이지 요약",
+            "ai summary summarize 요약 정리 핵심 읽기",
+            "",
+            Icon::Sparkle,
+            cmd(Command::AiSummarize),
+        ));
     }
     if f.url.starts_with("http") {
         if f.os_engine.is_some() {
@@ -1270,6 +1279,7 @@ mod tests {
             find(&build(&f, TabLayout::Vertical, false, false, true, "읽기 모드"), &Command::ToggleReader).as_deref(),
             Some("읽기 모드 닫기")
         );
+        assert!(find(&build(&f, TabLayout::Vertical, false, false, true, "요약"), &Command::AiSummarize).is_some());
     }
 
     #[test]
