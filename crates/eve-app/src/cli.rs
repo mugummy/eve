@@ -8,6 +8,7 @@ pub const USAGE: &str = "사용법:
   eve --measure [옵션] <주소>               창 없이 페이지를 열고 프로세스별 메모리를 잽니다
   eve --smoke <주소>                        창을 열어 페이지가 그려지는지 확인하고 끝냅니다 (시험용)
   eve --video <주소>                        창을 열어 측정 페이지가 끝났다고 알릴 때까지 둡니다 (영상 측정용)
+  eve --os-probe                            OS 엔진(WebView2·WKWebView)이 지원하는 영상 저작권 보호(DRM)를 확인합니다
 
 옵션:
   --size <가로>x<세로>    렌더링 크기 (기본 1280x800)
@@ -36,6 +37,8 @@ pub enum Command {
     Video {
         url: String,
     },
+    /// OS 엔진이 지원하는 DRM을 확인하고 끝낸다 (CI)
+    OsProbe,
     Help,
     Version,
 }
@@ -57,7 +60,7 @@ const REMOVED: &[&str] = &["--single-process", "--lean", "--report"];
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut it = args.into_iter();
     let (mut screenshot, mut measure, mut help, mut smoke, mut video) = (None, false, false, false, false);
-    let mut version = false;
+    let (mut version, mut os_probe) = (false, false);
     let (mut size, mut timeout_secs) = ((1280, 800), 30);
     let mut url = None;
     let mut profile = None;
@@ -71,6 +74,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--measure" => measure = true,
             "--smoke" => smoke = true,
             "--video" => video = true,
+            "--os-probe" => os_probe = true,
             s if REMOVED.contains(&s) => return Err(format!("{s}는 예전 엔진(Servo)의 옵션이라 더는 없습니다")),
             "--profile" => profile = Some(PathBuf::from(it.next().ok_or("--profile 뒤에 폴더가 필요합니다")?)),
             "--size" => {
@@ -97,6 +101,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         Command::Help
     } else if version {
         Command::Version
+    } else if os_probe {
+        if url.is_some() || smoke || video || measure || screenshot.is_some() {
+            return Err("--os-probe는 주소나 다른 모드와 함께 쓸 수 없습니다".into());
+        }
+        Command::OsProbe
     } else if let Some(out) = screenshot {
         Command::Screenshot { url: url.ok_or("--screenshot에는 주소가 필요합니다")?, out }
     } else if measure {
@@ -142,6 +151,14 @@ mod tests {
         assert_eq!((a.size, a.timeout_secs), ((800, 600), 5));
         assert_eq!(p("--smoke file:///x.html").unwrap().command, Command::Smoke { url: "file:///x.html".into() });
         assert!(p("--smoke").is_err());
+    }
+
+    #[test]
+    fn os_probe_takes_no_address() {
+        assert_eq!(p("--os-probe").unwrap().command, Command::OsProbe);
+        assert_eq!(p("--os-probe --profile /tmp/x").unwrap().profile, Some(PathBuf::from("/tmp/x")));
+        assert!(p("--os-probe a.com").is_err());
+        assert!(p("--os-probe --smoke a.com").is_err());
     }
 
     #[test]

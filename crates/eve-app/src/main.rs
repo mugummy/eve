@@ -14,6 +14,7 @@ mod downloads;
 mod glass;
 mod look;
 mod media;
+mod osprobe;
 mod reveal;
 mod sandbox;
 mod settings;
@@ -52,6 +53,7 @@ fn main() -> ExitCode {
             println!("{}", cli::USAGE);
             ExitCode::SUCCESS
         }
+        cli::Command::OsProbe => osprobe::run(args.profile.clone()),
         cli::Command::Window { url } => window_or_fail(window::run(url, args.profile.clone(), window::Mode::Window)),
         cli::Command::Smoke { url } => {
             window_or_fail(window::run(Some(url), args.profile.clone(), window::Mode::Smoke))

@@ -227,6 +227,16 @@ jobs:
           (cd tests/pages && exec python -m http.server 8765 --bind 127.0.0.1) & sleep 2
           ./target/release/eve.exe --profile "$RUNNER_TEMP/prof" --smoke "http://127.0.0.1:8765/hello.html" | tee smoke.txt
           { echo '### 창 연기 시험'; echo '```'; cat smoke.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # OS 엔진 탭: Eve 창 안에 OS 웹뷰가 열리는지 (못 열면 실패), 지원하는 DRM은 정보로만 기록
+      - name: OS 엔진 DRM 확인 (${{ runner.os }})
+        timeout-minutes: 5
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          set +e
+          if [ "$RUNNER_OS" = Windows ]; then E=./target/release/eve.exe; else E=./target/release/eve; fi; "$E" --os-probe --profile "$RUNNER_TEMP/prof-osweb" | tee osweb.txt; code=${PIPESTATUS[0]}
+          { echo '### OS 엔진 DRM 확인'; echo '```'; cat osweb.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
       # 설치 파일 (크롬 엔진 포함)을 만들고, 설치된 그대로 창 연기 시험
       - name: 설치 파일 + 설치본 연기 시험 (Linux, 샌드박스 켬)
         # 멈추면 작업 시간 제한(2시간)까지 기다리지 않게
