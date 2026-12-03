@@ -52,6 +52,7 @@ use pages::Pages;
 
 mod agent;
 mod compose;
+mod custom;
 mod dl;
 mod hooks;
 mod input;
@@ -474,6 +475,10 @@ struct Browser {
     force_paused: bool,
     /// 잠깐 보이는 알림 (다운로드 끝 등)과 그 시각
     note: Option<(String, Instant)>,
+    /// 설정 창이 열려 있으면 그 항목
+    settings_open: Option<eve_ui::SettingsPage>,
+    /// 지난번에 본 설정 항목 (다시 열 때)
+    settings_page: eve_ui::SettingsPage,
     /// 마지막 마우스 누름 (시각, 자리, 단추, 몇 번째) — 더블클릭 판별
     last_click: Option<(Instant, PhysicalPosition<f64>, eve_engine::MouseButton, u8)>,
     cursor_pos: PhysicalPosition<f64>,
@@ -672,6 +677,8 @@ impl Browser {
         chrome.sidebar_expanded = cfg.sidebar;
         chrome.focus = cfg.focus;
         chrome.glass = cfg.glass;
+        // 꾸민 디자인 값 (모서리·글자·움직임·흐림 등)
+        eve_ui::tokens::set_style(eve_ui::tokens::Style { glass: cfg.glass, ..cfg.style });
         if cfg.controls_right {
             chrome.controls = eve_ui::ControlsSide::Right;
         }
@@ -789,6 +796,8 @@ impl Browser {
             dl_unseen: false,
             dl_dir,
             note: None,
+            settings_open: None,
+            settings_page: eve_ui::SettingsPage::Look,
             occluded: false,
             frames_seen: 0,
             force_paused: false,
@@ -1713,6 +1722,10 @@ impl Browser {
                 self.window.request_redraw();
             }
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::DroppedFile(path) => {
+                self.dropped_file(&path);
+                self.window.request_redraw();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = position;
                 self.update_resize_edge();
@@ -1856,6 +1869,9 @@ impl Browser {
             }
             KeyCode::KeyD if cmd && m.shift_key() => {
                 let _ = self.command(Command::ToggleWebDark);
+            }
+            KeyCode::Comma if input::settings_key(code, cmd, m.shift_key()) => {
+                let _ = self.command(Command::OpenSettings(None));
             }
             KeyCode::KeyJ if input::downloads_key(code, cmd, m.shift_key()) => {
                 let _ = self.command(Command::ToggleDownloads);
@@ -2324,6 +2340,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             update: self.vault.as_ref().is_some_and(|v| v.find(origin).iter().any(|e| &e.username == user)),
         });
         let ext_views = self.ext_views();
+        let settings_view = self.settings_view();
         let perm_rows = self.perm_rows();
         let ai_base = self.chrome.ai.open.then(|| self.ai_view_base());
         let ai_view = ai_base.map(|mut v| {
@@ -2366,7 +2383,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             login_menu,
             passwords: &passwords,
             downloads: Some(&dl_view),
-            settings: None,
+            settings: settings_view.as_ref(),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2579,11 +2596,11 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
 
 impl Browser {
     fn command(&mut self, c: Command) -> Flow {
-        if self.ai_command(&c) || self.update_command(&c) || self.download_command(&c) {
+        if self.ai_command(&c) || self.update_command(&c) || self.download_command(&c) || self.custom_command(&c) {
             return Flow::Continue;
         }
         match c {
-            // 꾸미기 명령은 다음 단계에서 앱에 연결한다
+            // 꾸미기·AI 테마 명령은 위의 `custom_command`·`ai_command`가 이미 처리했다
             Command::OpenSettings(_)
             | Command::CloseSettings
             | Command::SetStyle(_)
@@ -2595,7 +2612,7 @@ impl Browser {
             | Command::AiTheme(_)
             | Command::AiThemeApply
             | Command::AiThemeUndo
-            | Command::ResetLook => eprintln!("아직 연결하지 않은 명령: {c:?}"),
+            | Command::ResetLook => {}
             Command::CloseTab => return self.close_tab(self.active),
             Command::SetLayout(l) => self.chrome.layout = l,
             Command::ToggleSidebar => self.chrome.sidebar_expanded = !self.chrome.sidebar_expanded,
@@ -2603,6 +2620,10 @@ impl Browser {
             Command::ToggleGlass => {
                 // 유리 효과: 유리 카드 + 창 뒤로 바탕화면 비침(OS 흐림)을 함께 켜고 끈다
                 self.chrome.glass = !self.chrome.glass;
+                eve_ui::tokens::set_style(eve_ui::tokens::Style {
+                    glass: self.chrome.glass,
+                    ..eve_ui::tokens::style()
+                });
                 if self.chrome.glass && self.glass_ok && self.desk.is_none() {
                     self.load_desktop();
                 }
@@ -3147,7 +3168,7 @@ fn no_sandbox() -> bool {
 struct Wake;
 
 /// `--smoke`: 페이지 화면이 합성되는지 → 최소화하면 화면을 부르지 않는지 → 되돌리면 다시 그리는지 →
-/// 광고 차단·다크 (같은 폴더의 `ads.html`) → 탭 재우기·깨우기
+/// 광고 차단·다크 (같은 폴더의 `ads.html`) → 탭 재우기·깨우기 → … → 다운로드 → 꾸미기
 struct Smoke {
     /// 시험 페이지 주소 (`ads.html`은 그 옆)
     url: String,
@@ -3178,6 +3199,8 @@ enum SmokeStage {
     PipCount(u64, Instant),
     /// 스스로 파일을 내려받는 페이지를 열고 다 받길 기다린다
     Download(Instant),
+    /// 설정 창을 열고 한 장 그린 뒤 꾸미기를 확인한다
+    Customize(Instant),
 }
 
 impl Smoke {
@@ -3198,6 +3221,36 @@ const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
 const SMOKE_DOWNLOAD_BODY: &str = "eve download smoke\n";
 
 impl Browser {
+    /// 연기 시험 꾸미기: 둥글게 → 내보내기 → 기본값 → 가져오기로 둥글게 돌아오는지
+    fn smoke_customize(&mut self) -> Result<(), String> {
+        use eve_ui::tokens::{Corners, Style, radius, style};
+        if self.settings_open.is_none() || self.settings_view().is_none() {
+            return Err("설정 창이 열리지 않음".into());
+        }
+        let _ = self.command(Command::SetStyle(Style { corners: Corners::Round, ..style() }));
+        if radius::control() != 12 {
+            return Err(format!("둥글게 했는데 모서리 {}", radius::control()));
+        }
+        let path = self.theme_export().ok_or("내보내기 실패")?;
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("내보낸 파일 {path:?}: {e}"))?;
+        if crate::themefile::ThemeFile::from_text(&text).style.corners != Corners::Round {
+            return Err(format!("내보낸 파일에 모서리가 없음: {text}"));
+        }
+        let _ = self.command(Command::ResetLook);
+        if radius::control() != 8 {
+            return Err(format!("기본값인데 모서리 {}", radius::control()));
+        }
+        let _ = self.command(Command::ThemeImport(path.to_string_lossy().into_owned()));
+        if radius::control() != 12 {
+            return Err(format!("가져왔는데 모서리 {}", radius::control()));
+        }
+        let _ = self.command(Command::CloseSettings);
+        if self.settings_open.is_some() {
+            return Err("설정 창이 닫히지 않음".into());
+        }
+        Ok(())
+    }
+
     /// 연기 시험 모드면 그 결과 (끝나지 않았으면 실패로 본다)
     fn smoke_code(&self) -> Option<i32> {
         self.smoke.as_ref().map(|s| s.code.unwrap_or(1))
@@ -3384,12 +3437,27 @@ impl Browser {
                         return Flow::Exit;
                     }
                     println!("download ok ({})", it.name);
-                    sm.code = Some(0);
-                    return Flow::Exit;
+                    sm.stage = SmokeStage::Customize(Instant::now());
+                    let _ = self.command(Command::OpenSettings(Some(eve_ui::SettingsPage::Look)));
                 } else if t.elapsed() > Duration::from_secs(15) {
                     eprintln!("smoke: 15초 안에 다운로드가 끝나지 않음 ({:?})", self.dl.items);
                     return Flow::Exit;
                 }
+            }
+            SmokeStage::Customize(t) if t.elapsed() > Duration::from_millis(500) => {
+                return match self.smoke_customize() {
+                    Ok(()) => {
+                        println!("customize ok");
+                        if let Some(sm) = self.smoke.as_mut() {
+                            sm.code = Some(0);
+                        }
+                        Flow::Exit
+                    }
+                    Err(e) => {
+                        eprintln!("smoke: 꾸미기 — {e}");
+                        Flow::Exit
+                    }
+                };
             }
             _ => {}
         }

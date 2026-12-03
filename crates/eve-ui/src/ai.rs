@@ -257,7 +257,7 @@ fn field(ui: &mut Ui, lk: &Look, r: Rect, text: &mut String, id: &str, hint: &st
 }
 
 /// 둘 중 하나 고르기 (알약 모양)
-pub(crate) fn segmented(ui: &mut Ui, lk: &Look, r: Rect, labels: &[&str], sel: usize, key: &str) -> Option<usize> {
+fn segmented(ui: &mut Ui, lk: &Look, r: Rect, labels: &[&str], sel: usize, key: &str) -> Option<usize> {
     ui.painter().rect_filled(r, CornerRadius::same(radius::control()), lk.hover);
     let w = r.width() / labels.len() as f32;
     let mut out = None;

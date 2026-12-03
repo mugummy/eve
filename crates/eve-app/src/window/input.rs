@@ -242,6 +242,29 @@ pub fn downloads_key(code: KeyCode, cmd: bool, shift: bool) -> bool {
     code == KeyCode::KeyJ && cmd && shift
 }
 
+/// 설정 창: Ctrl+, (macOS ⌘,)
+pub fn settings_key(code: KeyCode, cmd: bool, shift: bool) -> bool {
+    code == KeyCode::Comma && cmd && !shift
+}
+
+/// 창에 끌어다 놓은 파일의 쓰임
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dropped {
+    /// `.evetheme` → 지금 공간의 테마로
+    Theme,
+    /// 그림 → 지금 공간의 배경으로
+    Wallpaper,
+}
+
+pub fn dropped_file_kind(path: &std::path::Path) -> Option<Dropped> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "evetheme" => Some(Dropped::Theme),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" => Some(Dropped::Wallpaper),
+        _ => None,
+    }
+}
+
 /// 영상 단축키: Ctrl(macOS는 Cmd)+Alt와 함께 Space 재생·멈춤, ←/→ 10초, `,`/`.` 속도 0.25배, ↑/↓ 음량 10%,
 /// P 화면 속 화면. 두 수식키가 다 있어야 해서 페이지의 글 쓰기·단축키와 겹치지 않는다
 pub fn media_key(code: KeyCode, cmd: bool, alt: bool, _shift: bool) -> Option<crate::media::MediaCommand> {
@@ -266,6 +289,26 @@ pub fn media_key(code: KeyCode, cmd: bool, alt: bool, _shift: bool) -> Option<cr
 mod tests {
     use super::*;
     use crate::media::MediaCommand;
+
+    #[test]
+    fn settings_key_is_cmd_comma() {
+        assert!(settings_key(KeyCode::Comma, true, false));
+        assert!(!settings_key(KeyCode::Comma, false, false));
+        assert!(!settings_key(KeyCode::Comma, true, true));
+        assert!(!settings_key(KeyCode::Period, true, false));
+    }
+
+    #[test]
+    fn dropped_file_kind_by_extension() {
+        use std::path::Path;
+        assert_eq!(dropped_file_kind(Path::new("/x/a.EVETHEME")), Some(Dropped::Theme));
+        assert_eq!(dropped_file_kind(Path::new("C:/사진/b.JPG")), Some(Dropped::Wallpaper));
+        for p in ["b.png", "b.jpeg", "b.webp", "b.gif"] {
+            assert_eq!(dropped_file_kind(Path::new(p)), Some(Dropped::Wallpaper), "{p}");
+        }
+        assert_eq!(dropped_file_kind(Path::new("c.txt")), None);
+        assert_eq!(dropped_file_kind(Path::new("evetheme")), None);
+    }
 
     #[test]
     fn downloads_key_is_cmd_shift_j() {

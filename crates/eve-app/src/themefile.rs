@@ -6,8 +6,6 @@
 use eve_theme::{Mode, ModeChoice, Oklch, ThemeSpec, builtin};
 use eve_ui::tokens::{Corners, Motion, Style, TextSize};
 
-use crate::settings::SpaceCfg;
-
 /// 파일 전체에서 읽는 최대 크기와 한 줄의 최대 길이 (손으로 고친 이상한 파일에도 멈추지 않게)
 const MAX_FILE: usize = 64 * 1024;
 const MAX_LINE: usize = 4096;
@@ -299,17 +297,16 @@ impl ThemeFile {
         t
     }
 
-    /// 공간에서 만든다. 그림 배경(`file`)은 그림에서 뽑은 색 재료(`picked`)로 바꿔 경로 없이 담는다
-    pub fn from_space(sp: &SpaceCfg, style: &Style, picked: Option<ThemeSpec>) -> ThemeFile {
-        let name: String = sp.name.chars().take(MAX_NAME).collect();
+    /// 공간의 모양에서 만든다. 그림 배경(`file`)은 그림에서 뽑은 색 재료(`picked`)로 바꿔 경로 없이 담는다
+    pub fn from_src(name: &str, src: &crate::look::Src, style: &Style, picked: Option<ThemeSpec>) -> ThemeFile {
         let mut t = ThemeFile {
-            name,
-            theme: sp.theme.clone(),
-            mode: sp.mode,
-            accent: sp.accent,
-            hue: sp.hue,
-            spec: sp.spec,
-            glow: sp.glow.clone(),
+            name: name.chars().take(MAX_NAME).collect(),
+            theme: src.theme.clone(),
+            mode: src.mode,
+            accent: src.accent,
+            hue: src.hue,
+            spec: src.spec,
+            glow: src.glow.clone(),
             style: *style,
         };
         if !known_theme(&t.theme) {
@@ -320,15 +317,17 @@ impl ThemeFile {
         t
     }
 
-    /// 지금 공간에 입힌다 (탭·이름은 그대로)
-    pub fn apply_to(&self, sp: &mut SpaceCfg) {
-        sp.theme = if known_theme(&self.theme) { self.theme.clone() } else { "ink".into() };
-        sp.file = None;
-        sp.mode = self.mode;
-        sp.accent = self.accent;
-        sp.hue = self.hue;
-        sp.spec = self.spec;
-        sp.glow = self.glow.clone();
+    /// 화면에 쓸 모양 (그림 경로 없음, 모르는 테마는 기본)
+    pub fn to_src(&self) -> crate::look::Src {
+        crate::look::Src {
+            theme: if known_theme(&self.theme) { self.theme.clone() } else { "ink".into() },
+            file: None,
+            mode: self.mode,
+            accent: self.accent,
+            hue: self.hue,
+            spec: self.spec,
+            glow: self.glow.clone(),
+        }
     }
 }
 
@@ -342,6 +341,29 @@ pub fn glow_of(s: &ThemeSpec) -> Vec<(u8, u8, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn src_round_trip_drops_picture_path() {
+        let src = crate::look::Src {
+            theme: "file".into(),
+            file: Some("/pics/사진.jpg".into()),
+            mode: ModeChoice::Force(eve_theme::Mode::Light),
+            accent: Some(20.0),
+            hue: 140.0,
+            spec: None,
+            glow: vec![],
+        };
+        let picked = eve_theme::builtin("dawn");
+        let t = ThemeFile::from_src("업무", &src, &Style::default(), picked);
+        assert_eq!(t.theme, "glow");
+        assert!(!t.to_text().contains("사진"));
+        let back = t.to_src();
+        assert_eq!((back.theme.as_str(), back.file.clone(), back.mode), ("glow", None, src.mode));
+        assert_eq!((back.accent, back.hue, back.spec), (Some(20.0), 140.0, picked));
+        // 모르는 테마 이름은 기본으로
+        let t = ThemeFile { theme: "../../x".into(), ..ThemeFile::default() };
+        assert_eq!(t.to_src().theme, "ink");
+    }
     use eve_theme::{Mode, ModeChoice, ThemeSpec};
     use eve_ui::tokens::{Corners, Motion, Style, TextSize};
 
@@ -404,8 +426,15 @@ mod tests {
 
     #[test]
     fn theme_file_has_no_paths() {
-        let mut sp = crate::settings::SpaceCfg::new("일 \\ 개인/집", "file");
-        sp.file = Some("/home/someone/Pictures/me.jpg".into());
+        let sp = crate::look::Src {
+            theme: "file".into(),
+            file: Some("/pics/Pictures/me.jpg".into()),
+            mode: ModeChoice::FollowBackground,
+            accent: None,
+            hue: 262.0,
+            spec: None,
+            glow: vec![],
+        };
         let picked = ThemeSpec {
             mode: Mode::Dark,
             neutral_hue: 200.0,
@@ -413,7 +442,7 @@ mod tests {
             accent_hue: 30.0,
             accent_chroma: 0.14,
         };
-        let t = ThemeFile::from_space(&sp, &Style::default(), Some(picked));
+        let t = ThemeFile::from_src("일 \\ 개인/집", &sp, &Style::default(), Some(picked));
         assert_eq!(t.theme, "glow");
         assert_eq!(t.spec, Some(picked));
         assert!(!t.glow.is_empty());
@@ -422,8 +451,7 @@ mod tests {
         // 공간 이름의 / \ 도 이름 줄에만 (경로 줄은 없다)
         assert!(!text.lines().any(|l| l.starts_with("file")), "{text}");
         // 공간으로 되돌리면 그림 없이 빛무리 테마
-        let mut back = crate::settings::SpaceCfg::new("x", "ink");
-        t.apply_to(&mut back);
+        let back = t.to_src();
         assert_eq!((back.theme.as_str(), back.file.as_deref()), ("glow", None));
         assert_eq!(back.glow, t.glow);
     }

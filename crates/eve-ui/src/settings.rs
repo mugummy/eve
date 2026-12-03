@@ -213,10 +213,30 @@ fn dimmed(ui: &mut Ui, r: Rect) -> Ui {
     c
 }
 
+/// 하나 고르기 (알약 모양). 고른 칸은 그림자 없이 떠 있는 면 + 테두리 (설정 창은 줄이 촘촘해 그림자가 번진다)
 fn seg<T: Copy + PartialEq>(ui: &mut Ui, lk: &Look, r: Rect, opts: &[(T, &str)], cur: T, key: &str) -> Option<T> {
-    let labels: Vec<&str> = opts.iter().map(|o| o.1).collect();
-    let sel = opts.iter().position(|o| o.0 == cur).unwrap_or(usize::MAX);
-    crate::ai::segmented(ui, lk, r, &labels, sel, key).map(|i| opts[i].0)
+    let cr = CornerRadius::same(radius::control());
+    let inner = CornerRadius::same(radius::control().saturating_sub(2));
+    ui.painter().rect_filled(r, cr, lk.hover);
+    let w = r.width() / opts.len() as f32;
+    let mut out = None;
+    for (i, (val, label)) in opts.iter().enumerate() {
+        let cell = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height())).shrink(3.0);
+        let resp = ui.interact(cell, Id::unique(("eve-set-seg", key, i)), Sense::click());
+        let on = *val == cur;
+        let p = ui.painter();
+        if on {
+            p.rect_filled(cell, inner, lk.float);
+            p.rect_stroke(cell, inner, Stroke::new(1.0_f32, lk.edge_strong), StrokeKind::Inside);
+        } else if resp.hovered() {
+            p.rect_filled(cell, inner, lk.selected);
+        }
+        p.text(cell.center(), Align2::CENTER_CENTER, *label, font(12.5), if on { lk.text } else { lk.text_dim });
+        if resp.clicked() && !on {
+            out = Some(*val);
+        }
+    }
+    out
 }
 
 /// 막대 바탕을 직접 그리는 함수 (색상 막대)
@@ -422,8 +442,10 @@ fn look_page(ui: &mut Ui, lk: &Look, st: &mut ChromeState, v: &SettingsView, out
         AiThemeState::Preview { .. } => "위에서 적용하거나 되돌리세요".to_string(),
         AiThemeState::Failed(e) => e.clone(),
     };
-    let r = row(ui, lk, ROW_H, "AI로 만들기", &desc, 300.0, !v.ai_ready);
-    let c = ctrl(r, 300.0, 30.0);
+    // AI가 꺼져 있으면 단추 하나뿐이라 설명 자리를 넓힌다
+    let cw = if v.ai_ready { 300.0 } else { 120.0 };
+    let r = row(ui, lk, ROW_H, "AI로 만들기", &desc, cw, !v.ai_ready);
+    let c = ctrl(r, cw, 30.0);
     let mut out_cmds = vec![];
     if v.ai_ready {
         let (go, br) = crate::ai::text_btn(
@@ -569,7 +591,9 @@ fn tabs_page(ui: &mut Ui, lk: &Look, v: &SettingsView, out: &mut Vec<Action>) {
         cmd(Command::SetLayout(l));
     }
     let vertical = v.layout == TabLayout::Vertical;
-    let r = row(ui, lk, ROW_H, "사이드바 펼치기", "세로 탭에서 탭 이름까지 보이게 (Ctrl+\\)", 36.0, !vertical);
+    let key = if cfg!(target_os = "macos") { "⌘\\" } else { "Ctrl+\\" };
+    let desc = format!("세로 탭에서 탭 이름까지 보이게 ({key})");
+    let r = row(ui, lk, ROW_H, "사이드바 펼치기", &desc, 36.0, !vertical);
     {
         let mut d;
         let ui = if vertical {

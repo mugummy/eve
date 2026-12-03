@@ -260,7 +260,7 @@ impl Browser {
         self.vault.as_ref().and_then(|v| v.secret(&Ai::secret_name(self.ai.cfg.kind))).map(str::to_string)
     }
 
-    fn ai_configured(&self) -> bool {
+    pub(super) fn ai_configured(&self) -> bool {
         self.ai_key().is_some() || self.ai.cfg.key_optional()
     }
 

@@ -947,6 +947,7 @@ name = "eve-ai"
 version = "0.2.0"
 dependencies = [
  "eve-net",
+ "eve-theme",
  "serde_json",
 ]
 
