@@ -534,7 +534,8 @@ fn download_can_be_paused_resumed_and_canceled(h: &mut H) {
     h.e.download_action(id, DownloadAction::Resume);
     let path = wait_download_done(h);
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 1_048_576);
-    assert!(h.events.iter().all(|(_, ev)| matches!(ev, PageEvent::Download { .. })), "{:?}", h.events);
+    // 앞 시험의 다른 페이지가 보낸 화면 소식은 섞일 수 있다 (Windows에서 확인). 닫은 페이지 p에서는 다운로드 소식만
+    assert!(h.events.iter().all(|(q, ev)| *q != p || matches!(ev, PageEvent::Download { .. })), "{:?}", h.events);
     h.events.clear();
 }
 

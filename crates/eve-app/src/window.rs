@@ -563,7 +563,7 @@ impl Browser {
         if smoke && let Some(d) = &dir {
             engine_cfg.download_dir = d.join("downloads");
         }
-        let dl_dir = engine_cfg.download_dir.clone();
+        let dl_dir = eve_engine::native_path(&engine_cfg.download_dir);
         let dl_history = dir
             .as_deref()
             .and_then(|d| settings::read(d, "downloads.txt"))

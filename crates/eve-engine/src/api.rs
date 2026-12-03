@@ -2,7 +2,7 @@
 //!
 //! 앱은 이 타입들로만 엔진과 이야기한다. 크롬 엔진(`cef_backend`)과 시험용 엔진(`fake`)이 이것을 구현한다.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// 엔진 안의 페이지(탭 하나의 웹 화면)
@@ -262,4 +262,24 @@ pub trait Engine {
     fn drain_evals(&mut self) -> Vec<(EvalTicket, Result<serde_json::Value, String>)>;
     /// 그 페이지의 가장 최근 화면 (가져가면 비워진다)
     fn take_frame(&mut self, id: PageId) -> Option<Frame>;
+}
+
+/// 경로를 OS의 구분자로 다시 쓴다. Windows 크롬 엔진은 `D:\a/b`처럼 `/`가 섞인 곳에 파일을 저장하지 못한다
+pub fn native_path(p: &Path) -> PathBuf {
+    p.components().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_path_uses_the_os_separator() {
+        // Windows 크롬 엔진은 `D:\a/b`처럼 섞인 경로에 저장하지 못한다 (FILE_FAILED, CI에서 확인)
+        if cfg!(windows) {
+            assert_eq!(native_path(Path::new(r"D:\a/prof\downloads")), PathBuf::from(r"D:\a\prof\downloads"));
+        } else {
+            assert_eq!(native_path(Path::new("/tmp/a//b/")), PathBuf::from("/tmp/a/b"));
+        }
+    }
 }

@@ -225,9 +225,6 @@ jobs:
         shell: bash
         run: |
           (cd tests/pages && exec python -m http.server 8765 --bind 127.0.0.1) & sleep 2
-          # 서버용 Windows는 영역 정책으로 파일 받기를 막을 수 있다 (크로미움은 저장할 때 첨부 파일 관리자에 묻는다).
-          # 이 CI 머신의 인트라넷·인터넷 영역에서만 파일 받기를 허용한다
-          for z in 1 3; do MSYS_NO_PATHCONV=1 reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\Zones\\$z" /v 1803 /t REG_DWORD /d 0 /f; done
           ./target/release/eve.exe --profile "$RUNNER_TEMP/prof" --smoke "http://127.0.0.1:8765/hello.html" | tee smoke.txt
           { echo '### 창 연기 시험'; echo '```'; cat smoke.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       # 설치 파일 (크롬 엔진 포함)을 만들고, 설치된 그대로 창 연기 시험

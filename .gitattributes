@@ -1,0 +1,2 @@
+# 연기 시험이 내용을 바이트 그대로 비교하므로 Windows에서도 줄 끝을 바꾸지 않는다
+tests/pages/download.txt -text

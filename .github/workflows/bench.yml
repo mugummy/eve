@@ -14,10 +14,6 @@ on:
         description: "측정 대신 macOS 엔진 진단만 (코덱/공식 CEF, 샌드박스 켜고 끄기, 충돌 보고서)"
         type: boolean
         default: false
-      win_dl_diag:
-        description: "임시: Windows 다운로드 끊김 원인 진단만"
-        type: boolean
-        default: false
   schedule:
     - cron: "17 3 * * 1"
 
@@ -31,7 +27,7 @@ env:
 jobs:
   bench:
     name: 측정 (${{ matrix.os }})
-    if: ${{ !inputs.mac_diag && !inputs.win_dl_diag }}
+    if: ${{ !inputs.mac_diag }}
     strategy:
       fail-fast: false
       matrix:
@@ -216,44 +212,3 @@ jobs:
           for h in "$APP/Contents/Frameworks/"*Helper*.app; do codesign --force --sign - "$h"; done
           codesign --force --sign - "$APP"; verify
           echo "== 화면 찍기 [안쪽부터 서명]: $(shot)"; grep -vE "network_service|^\s*$" "$RUNNER_TEMP/out.txt" | head -8
-
-  # 임시: Windows에서 다운로드가 FILE_FAILED로 끊기는 원인 가르기 (원인을 찾으면 지운다). 늘 성공으로 끝난다
-  win-dl-diag:
-    if: ${{ inputs.win_dl_diag }}
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: full-cef
-          save-if: false
-      - name: CEF 받기
-        run: |
-          url="https://github.com/${{ github.repository }}/releases/download/cef-158.0.6-codecs/cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_windows64_minimal.tar.bz2"
-          if curl -fsIL -o /dev/null "$url"; then off=0; else off=1; fi
-          EVE_CEF_OFFICIAL=$off bash tools/cef/fetch.sh windows64 "$RUNNER_TEMP/cef" | tee cef.txt
-          dir="$(tail -1 cef.txt | cut -d= -f2-)"
-          echo "CEF_PATH=$dir" >> "$GITHUB_ENV"
-          echo "$dir" >> "$GITHUB_PATH"
-      - name: A. 엔진 다운로드 시험 (임시 폴더, Windows 경로)
-        run: cargo test -p eve-engine --no-default-features --features cef --test cef_smoke 2>&1 | grep -E "download|끊김|test result|panicked" || true
-      - name: B. 앱 연기 시험 두 가지 프로필 경로
-        run: |
-          cargo build --release -p eve-app 2>&1 | tail -2
-          (cd tests/pages && exec python -m http.server 8765 --bind 127.0.0.1) & sleep 2
-          native="$(cygpath -w "$RUNNER_TEMP")\\prof-native"
-          echo "== native: $native"
-          ./target/release/eve.exe --profile "$native" --smoke "http://127.0.0.1:8765/hello.html" 2>&1 | grep -E "ok|smoke:|끊김" || true
-          ls -la "$RUNNER_TEMP/prof-native/downloads" || true
-          echo "== mixed: $RUNNER_TEMP/prof-mixed"
-          ./target/release/eve.exe --profile "$RUNNER_TEMP/prof-mixed" --smoke "http://127.0.0.1:8765/hello.html" 2>&1 | grep -E "ok|smoke:|끊김" || true
-          ls -la "$RUNNER_TEMP/prof-mixed/downloads" || true

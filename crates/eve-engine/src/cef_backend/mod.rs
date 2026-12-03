@@ -287,7 +287,7 @@ impl CefEngine {
             cfg_gpu: cfg.gpu,
             frame_rate: cfg.frame_rate,
             external_begin_frame: cfg.external_begin_frame,
-            download_dir: cfg.download_dir.clone(),
+            download_dir: crate::native_path(&cfg.download_dir),
             ..Default::default()
         };
         Ok(CefEngine {
