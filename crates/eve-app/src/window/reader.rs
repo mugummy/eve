@@ -6,9 +6,10 @@
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use eve_ai::read::Summary;
+use eve_ai::read::{Summary, Translation};
 use eve_ai::{AiError, Message, Stop};
 use eve_ui::Command;
+use eve_ui::translate::TranslateView;
 
 use super::Browser;
 use super::agent::{Job, JobMsg, Slot, js_slot, spawn_chat};
@@ -21,6 +22,22 @@ pub(super) enum SumJob {
     Reading { tab: TabId, slot: Slot },
     /// AI가 요약하는 중
     Working { tab: TabId, job: Job },
+}
+
+/// AI 번역 진행
+pub(super) enum TrJob {
+    /// 페이지에서 글을 받는 중 (`page`: 페이지 번역, 아니면 고른 글)
+    Collecting { tab: TabId, slot: Slot, page: bool },
+    /// AI가 옮기는 중. `idx`: 보낸 조각의 자리, `n`: 모은 조각 수, `source`: 고른 글
+    Working { tab: TabId, job: Job, page: bool, idx: Vec<usize>, n: usize, source: String },
+}
+
+impl TrJob {
+    fn tab(&self) -> TabId {
+        match self {
+            TrJob::Collecting { tab, .. } | TrJob::Working { tab, .. } => *tab,
+        }
+    }
 }
 
 impl SumJob {
@@ -68,9 +85,172 @@ impl Browser {
         }
     }
 
-    /// 고른 글 번역 (Task 5에서 채운다)
-    fn translate_pick(&mut self, _tab: TabId, _text: String) {
-        self.reader_note("AI 번역을 준비하고 있습니다");
+    /// 칩에서 고른 글을 번역한다
+    fn translate_pick(&mut self, tab: TabId, text: String) {
+        if self.translate_blocked(tab, false) {
+            return;
+        }
+        self.translate_send(tab, false, vec![text]);
+    }
+
+    /// AI를 부르기 전에 막는다: OS 엔진 탭·웹 페이지 아님·AI 금지 사이트·연결 없음·이미 번역 중. 막았으면 true
+    fn translate_blocked(&mut self, tab: TabId, page: bool) -> bool {
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return true };
+        let why = if t.os_live {
+            Some("OS 엔진 탭에서는 번역을 쓸 수 없습니다")
+        } else if !t.url.starts_with("http") {
+            Some("웹 페이지에서만 번역을 쓸 수 있습니다")
+        } else if self.tr.is_some() {
+            Some("이미 번역하는 중입니다")
+        } else {
+            let url = t.url.clone();
+            reader::ai_block(self.ai.perms.site_blocked(&url), self.ai_configured())
+        };
+        let Some(why) = why else { return false };
+        if page {
+            self.reader_note(why);
+        } else {
+            self.tr_card = Some((tab, TranslateView::Failed(why.into())));
+            self.window.request_redraw();
+        }
+        true
+    }
+
+    /// 지금 탭에서 번역을 시작한다 (페이지의 보이는 글, 또는 고른 글)
+    fn translate_start(&mut self, page: bool) {
+        let Some(tab) = self.tabs.get(self.active).map(|t| t.id) else { return };
+        if self.translate_blocked(tab, page) {
+            return;
+        }
+        let js = if page { reader::COLLECT_TEXT_JS } else { reader::SELECTION_TEXT_JS };
+        let slot = js_slot(&mut self.pages, tab, js);
+        self.tr = Some(TrJob::Collecting { tab, slot, page });
+        self.tr_card = Some((tab, TranslateView::Working));
+        self.window.request_redraw();
+    }
+
+    /// 조각을 AI에 보낸다 (개인정보 가리기를 켰으면 가려질 조각은 빼고)
+    fn translate_send(&mut self, tab: TabId, page: bool, pieces: Vec<String>) {
+        let (idx, send) = reader::split_private(&pieces, self.ai.perms.mask_private);
+        if send.is_empty() {
+            let why = if pieces.is_empty() {
+                "번역할 글이 없습니다"
+            } else {
+                "개인정보가 든 글이라 보내지 않았습니다"
+            };
+            return self.translate_fail(tab, page, why);
+        }
+        let source = if page { String::new() } else { pieces.join(" ") };
+        let body = serde_json::to_string(&send).unwrap_or_default();
+        let job = spawn_chat(
+            self.ai.cfg.clone(),
+            self.ai_key(),
+            eve_ai::read::TRANSLATE_SYSTEM,
+            vec![eve_ai::read::translate_tool()],
+            vec![Message::user(format!("글 조각 {}개:\n{body}", send.len()))],
+            self.egui_ctx.clone(),
+        );
+        self.tr = Some(TrJob::Working { tab, job, page, idx, n: pieces.len(), source });
+        self.tr_card = Some((tab, TranslateView::Working));
+        self.window.request_redraw();
+    }
+
+    fn translate_fail(&mut self, tab: TabId, page: bool, why: &str) {
+        self.tr = None;
+        if page {
+            self.tr_card = None;
+            self.reader_note(why);
+        } else {
+            self.tr_card = Some((tab, TranslateView::Failed(why.into())));
+        }
+        self.window.request_redraw();
+    }
+
+    /// 번역을 멈추고 카드를 닫는다
+    pub(super) fn translate_close(&mut self) {
+        if let Some(TrJob::Working { job, .. }) = self.tr.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        self.tr_card = None;
+        self.window.request_redraw();
+    }
+
+    /// 매 프레임: 글을 받으면 AI에 보내고, 번역을 받으면 페이지에 넣거나 카드에 보인다
+    fn translate_tick(&mut self) {
+        match &self.tr {
+            Some(TrJob::Collecting { tab, slot, page }) => {
+                let (tab, page) = (*tab, *page);
+                let Some(got) = slot.borrow_mut().take() else { return };
+                let got = got.unwrap_or_default();
+                let pieces = if page {
+                    reader::pieces_for_ai(&got)
+                } else {
+                    let t: String = got.trim().chars().take(reader::MAX_PICK).collect();
+                    if t.is_empty() { vec![] } else { vec![t] }
+                };
+                if pieces.is_empty() {
+                    let why =
+                        if page { "번역할 글이 없습니다" } else { "먼저 번역할 글을 고르세요" };
+                    return self.translate_fail(tab, page, why);
+                }
+                self.translate_send(tab, page, pieces);
+            }
+            Some(TrJob::Working { job, .. }) => {
+                let mut done = None;
+                while let Ok(m) = job.rx.try_recv() {
+                    if let JobMsg::Done(r) = m {
+                        done = Some(r);
+                    }
+                }
+                let Some(r) = done else { return };
+                let Some(TrJob::Working { tab, page, idx, n, source, .. }) = self.tr.take() else { return };
+                let items = match r {
+                    Ok(reply) if matches!(reply.stop, Stop::Refusal(_)) => {
+                        Err("AI가 이 글은 번역하지 않았습니다".into())
+                    }
+                    Ok(reply) => Translation::from_message(&reply.message, idx.len()).map(|t| t.items),
+                    Err(AiError::Cancelled) => return,
+                    Err(e) => Err(format!("번역하지 못했습니다: {e}")),
+                };
+                match items {
+                    Err(e) => self.translate_fail(tab, page, &e),
+                    Ok(items) if page => {
+                        let all = reader::spread(&idx, items, n);
+                        let p = self.pages.page(tab);
+                        self.run_js(p, &reader::apply_translation_js(&all));
+                        self.translated.insert(tab);
+                        self.tr_card = None;
+                        self.reader_note("번역했습니다 · 팔레트의 \"번역 원래대로\"로 되돌립니다");
+                    }
+                    Ok(items) => {
+                        let text = items.into_iter().next().unwrap_or_default();
+                        let view = if text.trim().is_empty() {
+                            TranslateView::Failed("AI가 번역하지 않았습니다".into())
+                        } else {
+                            TranslateView::Done { source, text: text.trim().to_string() }
+                        };
+                        self.tr_card = Some((tab, view));
+                    }
+                }
+                self.window.request_redraw();
+            }
+            None => {}
+        }
+    }
+
+    /// 지금 탭의 번역 카드
+    pub(super) fn tr_view(&self) -> Option<TranslateView> {
+        let id = self.tabs.get(self.active)?.id;
+        self.tr_card.as_ref().filter(|(t, _)| *t == id).map(|(_, v)| v.clone())
+    }
+
+    /// 페이지 번역을 원래대로
+    fn translate_restore(&mut self) {
+        let Some(id) = self.tabs.get(self.active).map(|t| t.id) else { return };
+        if self.translated.remove(&id) {
+            let p = self.pages.page(id);
+            self.run_js(p, reader::RESTORE_JS);
+        }
     }
 
     fn reader_note(&mut self, text: impl Into<String>) {
@@ -84,6 +264,16 @@ impl Browser {
             Command::ToggleReader => self.toggle_reader(),
             Command::ReadAloud => self.speak_start(),
             Command::ReadAloudStop => self.speak_stop(),
+            Command::TranslatePage => self.translate_start(true),
+            Command::TranslateSelection => self.translate_start(false),
+            Command::TranslateRestore => self.translate_restore(),
+            Command::TranslateClose => self.translate_close(),
+            Command::TranslateCopy => {
+                if let Some(TranslateView::Done { text, .. }) = self.tr_view() {
+                    self.egui_ctx.copy_text(text);
+                    self.reader_note("번역을 복사했습니다");
+                }
+            }
             Command::AiSummarize => {
                 if self.active_reading() {
                     let id = self.tabs[self.active].id;
@@ -127,6 +317,13 @@ impl Browser {
         self.reader_asked.remove(&tab);
         self.summary_after_open.remove(&tab);
         self.summary_stop(tab);
+        // 새 페이지에는 번역이 없다. 이 탭의 번역 일·카드도 그친다
+        self.translated.remove(&tab);
+        if self.tr.as_ref().is_some_and(|j| j.tab() == tab) {
+            self.translate_close();
+        } else if self.tr_card.as_ref().is_some_and(|(t, _)| *t == tab) {
+            self.tr_card = None;
+        }
         if self.speaking == Some(tab) {
             // 페이지가 바뀌면 크롬 엔진이 음성을 멈춘다
             self.speaking = None;
@@ -187,6 +384,7 @@ impl Browser {
 
     /// 매 프레임: 본문을 받으면 AI에 보내고, 답을 받으면 덮개에 넣는다
     pub(super) fn reader_tick(&mut self) {
+        self.translate_tick();
         let next = match &self.summary {
             Some(SumJob::Reading { tab, slot }) => {
                 let tab = *tab;

@@ -32,6 +32,7 @@ pub mod panes;
 pub mod settings;
 pub mod site;
 pub mod tokens;
+pub mod translate;
 pub mod wallpaper;
 
 pub use ai::{AiTab, AiView, ChatItem, ConfirmView, ExtDraft, ExtView, PermLevel, PermRow, ToolState};

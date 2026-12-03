@@ -408,6 +408,12 @@ struct Browser {
     reader_asked: HashSet<TabId>,
     /// 읽기 모드가 열리면 요약할 탭 / 요약 진행
     summary_after_open: HashSet<TabId>,
+    /// AI 번역 진행
+    tr: Option<reader::TrJob>,
+    /// 번역 카드 (탭, 보일 것)
+    tr_card: Option<(TabId, eve_ui::translate::TranslateView)>,
+    /// AI로 번역해 둔 탭 ("번역 원래대로")
+    translated: HashSet<TabId>,
     summary: Option<reader::SumJob>,
     /// 소리 내어 읽는 탭
     speaking: Option<TabId>,
@@ -793,6 +799,9 @@ impl Browser {
             reading: HashSet::new(),
             reader_asked: HashSet::new(),
             summary_after_open: HashSet::new(),
+            tr: None,
+            tr_card: None,
+            translated: HashSet::new(),
             summary: None,
             speaking: None,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
@@ -2519,6 +2528,8 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             clean: self.clean.view(self.tabs.get(self.active).map(|t| t.id)),
             reading: self.active_reading(),
             speaking: self.active_speaking(),
+            translate: self.tr_view(),
+            translated: self.tabs.get(self.active).is_some_and(|t| self.translated.contains(&t.id)),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2994,7 +3005,12 @@ impl Browser {
             | Command::ToggleReader
             | Command::AiSummarize
             | Command::ReadAloud
-            | Command::ReadAloudStop => {}
+            | Command::ReadAloudStop
+            | Command::TranslatePage
+            | Command::TranslateRestore
+            | Command::TranslateSelection
+            | Command::TranslateCopy
+            | Command::TranslateClose => {}
             // 다운로드 명령은 위의 `download_command`가 이미 처리했다
             Command::ToggleDownloads
             | Command::Download(..)

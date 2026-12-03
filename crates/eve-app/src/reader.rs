@@ -251,6 +251,96 @@ pub fn parse_pick(msg: &str) -> Option<(PickAct, String)> {
     (!text.trim().is_empty()).then(|| (act, text.trim().to_string()))
 }
 
+/// 한 번에 번역할 글 마디 최대 수
+pub const MAX_PIECES: usize = 200;
+/// 한 번에 번역할 글의 최대 글자 수 (모두 더해서)
+pub const MAX_TRANSLATE: usize = 8_000;
+
+/// 번역할 글 마디를 모은다 (읽기 모드면 덮개 본문, 아니면 페이지). 아직 번역하지 않은 보이는 마디만,
+/// 위에서부터 200개·8,000자까지. 마디는 `window.__eveTr.pending`에 두고 글의 JSON 배열을 돌려준다.
+/// 스크립트·스타일·입력칸·편집 영역·코드는 건너뛴다
+pub const COLLECT_TEXT_JS: &str = concat!(
+    "(function(){var W=window.__eveTr||(window.__eveTr={seen:new WeakMap(),done:[]});",
+    "var R=window.__eveReader,root=R?R.body:document.body;if(!root)return '[]';",
+    "var skip={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEXTAREA:1,INPUT:1,SELECT:1,OPTION:1,CODE:1,PRE:1,KBD:1,SAMP:1,SVG:1,MATH:1};",
+    "var out=[],nodes=[],total=0;",
+    "var tw=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:function(n){",
+    "var t=n.nodeValue.trim();if(t.length<2||!/[^\\s\\d\\p{P}\\p{S}]/u.test(t)||W.seen.has(n))return NodeFilter.FILTER_REJECT;",
+    "for(var e=n.parentElement;e&&e!==root.parentNode;e=e.parentElement){",
+    "if(skip[e.tagName.toUpperCase()]||e.isContentEditable||e.id==='eve-pick')return NodeFilter.FILTER_REJECT;}",
+    "var p=n.parentElement;if(!p||!p.getClientRects().length)return NodeFilter.FILTER_REJECT;",
+    "var cs=getComputedStyle(p);if(cs.visibility==='hidden'||cs.display==='none')return NodeFilter.FILTER_REJECT;",
+    "return NodeFilter.FILTER_ACCEPT;}});",
+    "for(var n=tw.nextNode();n&&nodes.length<200;n=tw.nextNode()){var t=n.nodeValue.trim();",
+    "if(total+t.length>8000)break;total+=t.length;nodes.push(n);out.push(t);}",
+    "W.pending=nodes;return JSON.stringify(out);})()"
+);
+
+/// 고른 글 (입력칸 안의 선택은 보내지 않는다)
+pub const SELECTION_TEXT_JS: &str = concat!(
+    "(function(){var a=document.activeElement;",
+    "if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.isContentEditable))return '';",
+    "var s=getSelection();return s?s.toString().trim().slice(0,2000):'';})()"
+);
+
+/// 받은 번역을 모아 둔 마디에 넣는다. 글 마디의 `nodeValue`만 바꾸고 원문은 기억한다.
+/// 앞뒤 공백은 원문 것을 둔다. 빈 항목은 원문 그대로. 수가 다르면 아무것도 바꾸지 않는다
+pub fn apply_translation_js(items: &[String]) -> String {
+    let list: Vec<String> = items.iter().map(|t| crate::site::js_string(t)).collect();
+    format!(
+        "(function(a){{var W=window.__eveTr;if(!W||!W.pending)return 0;var ns=W.pending;W.pending=null;\
+if(ns.length!==a.length)return 0;var k=0;for(var i=0;i<ns.length;i++){{var n=ns[i],o=n.nodeValue,t=a[i].trim();\
+if(!t||!n.isConnected)continue;var v=o.match(/^\\s*/)[0]+t+o.match(/\\s*$/)[0];\
+W.seen.set(n,1);W.done.push([n,o,v]);n.nodeValue=v;k++;}}return k;}})([{}])",
+        list.join(",")
+    )
+}
+
+/// 번역을 원래대로 (그 뒤 페이지가 바꾼 마디는 두고, 번역한 그대로인 마디만 되돌린다)
+pub const RESTORE_JS: &str = concat!(
+    "(function(){var W=window.__eveTr;if(!W)return 0;var k=0;",
+    "W.done.forEach(function(d){if(d[0].nodeValue===d[2]){d[0].nodeValue=d[1];k++;}});",
+    "window.__eveTr=null;return k;})()"
+);
+
+/// `COLLECT_TEXT_JS`가 돌려준 JSON을 읽는다. 페이지에서 온 글이니 수·길이를 여기서도 자른다
+pub fn pieces_for_ai(json: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Vec<String>>(json) else { return vec![] };
+    let mut total = 0;
+    let mut out = vec![];
+    for p in v.into_iter().take(MAX_PIECES) {
+        let n = p.chars().count();
+        if total + n > MAX_TRANSLATE {
+            break;
+        }
+        total += n;
+        out.push(p);
+    }
+    out
+}
+
+/// 개인정보 가리기를 켰으면 가려질 글이 든 조각은 보내지 않는다 (번역도 하지 않고 원문을 둔다).
+/// 돌려주는 것: 보낼 조각의 번호와 글
+pub fn split_private(pieces: &[String], mask: bool) -> (Vec<usize>, Vec<String>) {
+    pieces
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !mask || eve_ai::perm::mask_private(p) == **p)
+        .map(|(i, p)| (i, p.clone()))
+        .unzip()
+}
+
+/// 보낸 조각의 번역을 모든 조각 자리에 펼친다 (보내지 않은 자리는 빈 글 = 원문 그대로)
+pub fn spread(idx: &[usize], items: Vec<String>, n: usize) -> Vec<String> {
+    let mut out = vec![String::new(); n];
+    for (i, t) in idx.iter().zip(items) {
+        if let Some(slot) = out.get_mut(*i) {
+            *slot = t;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,5 +417,40 @@ mod tests {
         for part in ["isContentEditable", "INPUT", "TEXTAREA", "attachShadow", "encodeURIComponent", "__eve_pick__:"] {
             assert!(PICK_JS.contains(part), "{part}");
         }
+    }
+
+    #[test]
+    fn translation_js_only_touches_text_nodes() {
+        let js = apply_translation_js(&["<b>x</b>".into(), "'q'".into()]);
+        assert!(js.contains("nodeValue"));
+        assert!(!js.contains("innerHTML") && !js.contains("outerHTML"));
+        assert!(js.contains(r#""<b>x</b>""#) || js.contains(r#"\u003cb>"#), "글은 JS 문자열로: {js}");
+        assert!(RESTORE_JS.contains("nodeValue") && RESTORE_JS.contains("__eveTr"));
+        for skip in ["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "isContentEditable"] {
+            assert!(COLLECT_TEXT_JS.contains(skip), "{skip}");
+        }
+    }
+
+    #[test]
+    fn pieces_are_capped() {
+        let many: Vec<String> = (0..300).map(|i| format!("조각 {i}")).collect();
+        let p = pieces_for_ai(&serde_json::to_string(&many).unwrap());
+        assert_eq!(p.len(), MAX_PIECES);
+        let big = vec!["가".repeat(5000), "나".repeat(5000)];
+        let p = pieces_for_ai(&serde_json::to_string(&big).unwrap());
+        assert!(p.iter().map(|s| s.chars().count()).sum::<usize>() <= MAX_TRANSLATE, "{}", p.len());
+        assert!(pieces_for_ai("not json").is_empty());
+    }
+
+    #[test]
+    fn masked_pieces_stay_as_they_are() {
+        let pieces = vec!["hello".to_string(), "카드 4111 1111 1111 1111".to_string(), "bye".to_string()];
+        let (idx, send) = split_private(&pieces, true);
+        assert_eq!(idx, [0, 2]);
+        assert_eq!(send, ["hello", "bye"]);
+        let back = spread(&idx, vec!["안녕".into(), "잘 가".into()], 3);
+        assert_eq!(back, ["안녕", "", "잘 가"], "가린 조각은 빈 글 = 원문 그대로");
+        let (idx, _) = split_private(&pieces, false);
+        assert_eq!(idx, [0, 1, 2]);
     }
 }

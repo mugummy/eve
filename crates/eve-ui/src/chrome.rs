@@ -155,6 +155,10 @@ pub struct Frame<'a> {
     pub reading: bool,
     /// 지금 탭에서 소리 내어 읽는 중
     pub speaking: bool,
+    /// 번역 카드 (고른 글 번역)
+    pub translate: Option<crate::translate::TranslateView>,
+    /// 지금 탭을 AI로 번역해 두었다 ("원래대로"를 보인다)
+    pub translated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -498,6 +502,10 @@ pub fn draw(
         && f.settings.is_none()
     {
         covers.push(crate::boost::clean_card(ui, lk, content, c, &mut out));
+    } else if let Some(t) = &f.translate
+        && f.settings.is_none()
+    {
+        covers.push(crate::translate::card(ui, lk, content, t, &mut out));
     }
     // 설정 창: 열려 있는 동안 아래 페이지는 누를 수 없다. Esc·바깥 클릭으로 닫는다 (팔레트가 떠 있으면 팔레트 먼저)
     st.settings_card = Rect::NOTHING;
@@ -1634,6 +1642,8 @@ pub(crate) mod tests {
             clean: None,
             reading: false,
             speaking: false,
+            translate: None,
+            translated: false,
         };
         let mut f = f;
         tweak(&mut f);

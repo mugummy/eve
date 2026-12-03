@@ -79,6 +79,16 @@ pub enum Command {
     /// 소리 내어 읽기 시작 / 멈추기
     ReadAloud,
     ReadAloudStop,
+    /// AI로 지금 페이지의 보이는 글을 번역한다
+    TranslatePage,
+    /// 페이지 번역을 원래대로
+    TranslateRestore,
+    /// AI로 고른 글을 번역한다 (카드에 보인다)
+    TranslateSelection,
+    /// 번역 카드의 글을 복사
+    TranslateCopy,
+    /// 번역 카드를 닫는다 (번역 중이면 멈춘다)
+    TranslateClose,
     /// 제안한 로그인을 저장 / 안 함
     SaveLogin,
     DismissLogin,
@@ -926,6 +936,31 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             ));
         }
     }
+    if f.url.starts_with("http") && f.os_engine.is_none() {
+        cmds.push(c(
+            "AI로 이 페이지 번역",
+            "translate page ai 번역 페이지 한국어 영어 옮기기",
+            "",
+            Icon::Sparkle,
+            cmd(Command::TranslatePage),
+        ));
+        cmds.push(c(
+            "AI로 고른 글 번역",
+            "translate selection ai 번역 고른 글 선택 옮기기",
+            "",
+            Icon::Sparkle,
+            cmd(Command::TranslateSelection),
+        ));
+    }
+    if f.translated {
+        cmds.push(c(
+            "번역 원래대로",
+            "translate restore original 번역 원래대로 원문 되돌리기",
+            "",
+            Icon::Sparkle,
+            cmd(Command::TranslateRestore),
+        ));
+    }
     if f.speaking {
         cmds.push(c(
             "소리 내어 읽기 멈추기",
@@ -1264,6 +1299,8 @@ mod tests {
             clean: None,
             reading: false,
             speaking: false,
+            translate: None,
+            translated: false,
         }
     }
 
@@ -1312,6 +1349,13 @@ mod tests {
         let r = build(&f, TabLayout::Vertical, false, false, true, "소리 내어");
         assert!(find(&r, &Command::ReadAloud).is_none(), "읽는 중이면 멈추기만");
         assert_eq!(find(&r, &Command::ReadAloudStop).as_deref(), Some("소리 내어 읽기 멈추기"));
+        let r = build(&f, TabLayout::Vertical, false, false, true, "번역");
+        assert!(find(&r, &Command::TranslatePage).is_some());
+        assert!(find(&r, &Command::TranslateSelection).is_some());
+        assert!(find(&r, &Command::TranslateRestore).is_none(), "번역하지 않았으면 원래대로는 없다");
+        f.translated = true;
+        let r = build(&f, TabLayout::Vertical, false, false, true, "번역");
+        assert_eq!(find(&r, &Command::TranslateRestore).as_deref(), Some("번역 원래대로"));
     }
 
     #[test]
