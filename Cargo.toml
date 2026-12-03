@@ -12,6 +12,7 @@ repository = "https://github.com/mugummy/eve"
 [workspace.dependencies]
 eve-ai = { path = "crates/eve-ai" }
 eve-engine = { path = "crates/eve-engine" }
+eve-ext = { path = "crates/eve-ext" }
 eve-lifecycle = { path = "crates/eve-lifecycle" }
 eve-memory = { path = "crates/eve-memory" }
 eve-net = { path = "crates/eve-net" }
@@ -32,6 +33,8 @@ jiff = "0.2"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 url = "2.5"
+# 확장 실행기 (QuickJS-NG, MIT)
+rquickjs = "0.15.0"
 rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12", "aws_lc_rs"] }
 
 [profile.release]
@@ -42,4 +45,8 @@ strip = true
 
 # 개발 빌드도 Servo는 최적화해야 쓸 만한 속도가 나온다
 [profile.dev.package."*"]
+opt-level = 2
+
+# 확장 실행기는 사건마다 50 ms 한도 안에서 JSON을 다룬다: 개발 빌드에서도 최적화해야 한도가 실제와 같다
+[profile.dev.package.eve-ext]
 opt-level = 2

@@ -1,0 +1,12 @@
+[package]
+name = "eve-ext"
+description = "Eve 확장 실행기: QuickJS로 브라우저 전체 확장을 돌린다 (탭·버튼·패널·명령·단축키·알림·예약·저장, 확장별 한도)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rquickjs = { workspace = true }
+serde_json = "1"

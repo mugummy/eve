@@ -9,14 +9,14 @@ Eve는 웹 엔진으로 Chromium Embedded Framework(CEF, BSD-3-Clause)와 그 �
 라이선스)을 함께 배포합니다. 설치 파일에 CEF의 `LICENSE.txt`와 Chromium의 라이선스 목록(`CREDITS.html`)을 넣습니다.
 H.264·AAC 코덱이 든 빌드는 코덱 특허 조건이 따로 있습니다 (`docs/superpowers/specs/2026-12-01-eve-next-design.md` 8).
 
-크레이트 462개
+크레이트 466개
 
 ## 라이선스별 개수
 
 | 라이선스 | 개수 |
 |---|---|
-| MIT OR Apache-2.0 | 212 |
-| MIT | 90 |
+| MIT OR Apache-2.0 | 213 |
+| MIT | 93 |
 | Apache-2.0 OR MIT | 35 |
 | MIT/Apache-2.0 | 19 |
 | Unicode-3.0 | 18 |
@@ -325,8 +325,12 @@ H.264·AAC 코덱이 든 빌드는 코덱 특허 조건이 따로 있습니다 (
 | regex | 1.13.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
+| relative-path | 2.0.4 | MIT OR Apache-2.0 | https://github.com/udoprog/relative-path |
 | renderdoc-sys | 1.1.0 | MIT OR Apache-2.0 | https://github.com/ebkalderon/renderdoc-rs |
 | ring | 0.17.14 | Apache-2.0 AND ISC | https://github.com/briansmith/ring |
+| rquickjs | 0.15.0 | MIT | https://github.com/DelSkayn/rquickjs.git |
+| rquickjs-core | 0.15.0 | MIT | https://github.com/DelSkayn/rquickjs.git |
+| rquickjs-sys | 0.15.0 | MIT | https://github.com/DelSkayn/rquickjs.git |
 | rustc-hash | 1.1.0 | Apache-2.0/MIT | https://github.com/rust-lang-nursery/rustc-hash |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | https://github.com/djc/rustc-version-rs |
