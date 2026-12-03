@@ -42,6 +42,10 @@ pub(crate) struct Shared {
     pub adopted: Vec<(PageId, cef::Browser)>,
     /// 받는 중인 다운로드가 쓸 경로 (같은 이름이 겹치지 않게)
     pub reserved: HashSet<PathBuf>,
+    /// 받는 중인 다운로드의 조작 콜백 (다운로드 번호별, 끝나면 지운다). 페이지를 닫아도 남는다
+    pub download_callbacks: HashMap<u32, DownloadItemCallback>,
+    /// 받는 중인 다운로드 → 그것을 시작한 페이지 (그 페이지를 닫을 때 다운로드가 끝날 때까지 남겨 둔다)
+    pub download_pages: HashMap<u32, PageId>,
 }
 
 impl Shared {
@@ -496,6 +500,27 @@ fn first_string(list: &mut CefStringList) -> Option<String> {
     }
 }
 
+/// CEF 다운로드 상태 → 엔진 상태. 끝난 상태가 먼저다 (완료와 취소가 같이 오면 완료)
+pub(crate) fn download_state(
+    complete: bool,
+    canceled: bool,
+    interrupted: bool,
+    paused: bool,
+    path: &Path,
+) -> DownloadState {
+    if complete {
+        DownloadState::Done(path.to_path_buf())
+    } else if canceled {
+        DownloadState::Canceled
+    } else if interrupted {
+        DownloadState::Failed
+    } else if paused {
+        DownloadState::Paused
+    } else {
+        DownloadState::InProgress
+    }
+}
+
 wrap_download_handler! {
     struct Downloads {
         page: PageId,
@@ -534,7 +559,7 @@ wrap_download_handler! {
             &self,
             _browser: Option<&mut Browser>,
             download_item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
+            callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = download_item else { return };
             let path = PathBuf::from(CefString::from(&item.full_path()).to_string());
@@ -542,23 +567,34 @@ wrap_download_handler! {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| CefString::from(&item.suggested_file_name()).to_string());
-            let state = if item.is_complete() == 1 {
-                DownloadState::Done(path.clone())
-            } else if item.is_canceled() == 1 || item.is_interrupted() == 1 {
-                DownloadState::Failed
-            } else {
-                DownloadState::InProgress
-            };
+            let state = download_state(
+                item.is_complete() == 1,
+                item.is_canceled() == 1,
+                item.is_interrupted() == 1,
+                item.is_paused() == 1,
+                &path,
+            );
             let total = item.total_bytes();
+            let id = item.id();
             let ev = PageEvent::Download {
-                id: item.id(),
+                id,
                 name,
+                url: CefString::from(&item.url()).to_string(),
                 received: item.received_bytes().max(0) as u64,
                 total: (total > 0).then_some(total as u64),
+                speed: item.current_speed().max(0) as u64,
                 state: state.clone(),
             };
             let mut s = self.shared.lock().unwrap();
-            if state != DownloadState::InProgress {
+            let live = matches!(state, DownloadState::InProgress | DownloadState::Paused);
+            if live {
+                if let Some(cb) = callback {
+                    s.download_callbacks.insert(id, cb.clone());
+                }
+                s.download_pages.insert(id, self.page);
+            } else {
+                s.download_callbacks.remove(&id);
+                s.download_pages.remove(&id);
                 s.reserved.remove(&path);
             }
             s.events.push((self.page, ev));
@@ -614,6 +650,17 @@ pub(crate) fn client(page: PageId, shared: Arc<Mutex<Shared>>, filter: Arc<RwLoc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_state_prefers_finished_states() {
+        let p = Path::new("/d/a.txt");
+        assert_eq!(download_state(true, false, false, false, p), DownloadState::Done(p.into()));
+        assert_eq!(download_state(true, true, false, false, p), DownloadState::Done(p.into()));
+        assert_eq!(download_state(false, true, false, false, p), DownloadState::Canceled);
+        assert_eq!(download_state(false, false, true, false, p), DownloadState::Failed);
+        assert_eq!(download_state(false, false, false, true, p), DownloadState::Paused);
+        assert_eq!(download_state(false, false, false, false, p), DownloadState::InProgress);
+    }
 
     #[test]
     fn unique_path_numbers_taken_names_and_drops_folders() {

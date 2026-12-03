@@ -2064,15 +2064,15 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                     eprintln!("팝업을 막았습니다: {url}");
                 }
             }
-            PageEvent::Download { id, name, received, total, state } => match state {
-                eve_engine::DownloadState::InProgress => {
+            PageEvent::Download { id, name, received, total, state, .. } => match state {
+                eve_engine::DownloadState::InProgress | eve_engine::DownloadState::Paused => {
                     self.downloads.insert(id, (name, received, total));
                 }
                 eve_engine::DownloadState::Done(path) => {
                     self.downloads.remove(&id);
                     self.note = Some((format!("받음: {}", path.display()), Instant::now()));
                 }
-                eve_engine::DownloadState::Failed => {
+                eve_engine::DownloadState::Failed | eve_engine::DownloadState::Canceled => {
                     self.downloads.remove(&id);
                     self.note = Some((format!("받지 못함: {name}"), Instant::now()));
                 }

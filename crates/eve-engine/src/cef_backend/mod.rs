@@ -15,7 +15,7 @@ mod render;
 
 pub use render::{FrameStats, MAX_IMPORT_FAILURES, read_rgba};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -245,6 +245,9 @@ pub struct CefEngine {
     shared: Arc<Mutex<Shared>>,
     filter: Arc<RwLock<Option<RequestFilter>>>,
     pages: HashMap<PageId, Page>,
+    /// 앱이 닫았지만 받는 중인 다운로드가 있어 숨겨 둔 페이지 (CEF는 페이지를 닫으면 그 다운로드 소식을 더 주지 않는다).
+    /// 다운로드가 모두 끝나면 정말 닫는다. 한 번 들어간 번호는 지우지 않는다 (늦게 온 이벤트를 거르려고)
+    parked: HashSet<PageId>,
     next_ticket: u64,
     cfg: CefConfig,
 }
@@ -291,6 +294,7 @@ impl CefEngine {
             shared: Arc::new(Mutex::new(shared)),
             filter: Arc::new(RwLock::new(None)),
             pages: HashMap::new(),
+            parked: HashSet::new(),
             next_ticket: 0,
             cfg,
         })
@@ -361,6 +365,18 @@ impl CefEngine {
     }
 }
 
+/// 숨겨 둔 페이지 중 받는 중인 다운로드가 없어 이제 닫을 것 (아직 열려 있는 것만 의미가 있다)
+fn parked_ready_to_close(parked: &HashSet<PageId>, download_pages: &HashMap<u32, PageId>) -> Vec<PageId> {
+    let mut v: Vec<PageId> = parked.iter().copied().filter(|p| !download_pages.values().any(|d| d == p)).collect();
+    v.sort_by_key(|p| p.0);
+    v
+}
+
+/// 앱에 넘길 이벤트인가: 앱이 닫은(숨겨 둔) 페이지는 다운로드 소식만 넘긴다
+fn keep_event(parked: &HashSet<PageId>, page: PageId, ev: &PageEvent) -> bool {
+    !parked.contains(&page) || matches!(ev, PageEvent::Download { .. })
+}
+
 impl Engine for CefEngine {
     fn create_page(&mut self, url: &str, size: (u32, u32), scale: f32) -> PageId {
         let (id, gpu) = {
@@ -401,6 +417,17 @@ impl Engine for CefEngine {
     }
 
     fn close_page(&mut self, id: PageId) {
+        let downloading = self.shared.lock().unwrap().download_pages.values().any(|p| *p == id);
+        if downloading && self.pages.contains_key(&id) {
+            // 숨기고 소리를 끈 채 남긴다. 다운로드는 탐색과 상관없이 계속되므로 빈 페이지로 바꿔 메모리를 돌려준다
+            if let Some(h) = self.host(id) {
+                h.was_hidden(1);
+                h.set_audio_muted(1);
+            }
+            self.load(id, "about:blank");
+            self.parked.insert(id);
+            return;
+        }
         if let Some(p) = self.pages.remove(&id)
             && let Some(h) = p.browser.host()
         {
@@ -517,13 +544,40 @@ impl Engine for CefEngine {
         }
     }
 
+    fn download_action(&mut self, id: u32, action: DownloadAction) {
+        let cb = self.shared.lock().unwrap().download_callbacks.get(&id).cloned();
+        if let Some(cb) = cb {
+            match action {
+                DownloadAction::Pause => cb.pause(),
+                DownloadAction::Resume => cb.resume(),
+                DownloadAction::Cancel => cb.cancel(),
+            }
+        }
+    }
+
+    fn start_download(&mut self, page: PageId, url: &str) {
+        if let Some(h) = self.host(page) {
+            h.start_download(Some(&CefString::from(url)));
+        }
+    }
+
     fn pump(&mut self) {
         do_message_loop_work();
         self.adopt_popups();
+        let ready = parked_ready_to_close(&self.parked, &self.shared.lock().unwrap().download_pages);
+        for id in ready {
+            if let Some(p) = self.pages.remove(&id)
+                && let Some(h) = p.browser.host()
+            {
+                h.close_browser(1);
+            }
+        }
     }
 
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)> {
-        std::mem::take(&mut self.shared.lock().unwrap().events)
+        let mut events = std::mem::take(&mut self.shared.lock().unwrap().events);
+        events.retain(|(p, ev)| keep_event(&self.parked, *p, ev));
+        events
     }
 
     fn drain_evals(&mut self) -> Vec<(EvalTicket, Result<serde_json::Value, String>)> {
@@ -538,6 +592,28 @@ impl Engine for CefEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parked_pages_close_after_their_downloads_and_only_report_downloads() {
+        let (a, b) = (PageId(1), PageId(2));
+        let parked: HashSet<PageId> = [a, b].into();
+        let live: HashMap<u32, PageId> = [(9, a)].into();
+        // a는 받는 중이라 남고, b는 받을 것이 없어 닫는다
+        assert_eq!(parked_ready_to_close(&parked, &live), vec![b]);
+        let dl = PageEvent::Download {
+            id: 9,
+            name: "x".into(),
+            url: "u".into(),
+            received: 0,
+            total: None,
+            speed: 0,
+            state: DownloadState::InProgress,
+        };
+        assert!(keep_event(&parked, a, &dl));
+        assert!(!keep_event(&parked, a, &PageEvent::Closed));
+        assert!(!keep_event(&parked, a, &PageEvent::TitleChanged("about:blank".into())));
+        assert!(keep_event(&parked, PageId(3), &PageEvent::Closed));
+    }
 
     #[test]
     fn macos_defaults_include_the_faster_compositor() {

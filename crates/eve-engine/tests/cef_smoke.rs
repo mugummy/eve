@@ -111,6 +111,22 @@ fn start_server() -> String {
             let req = String::from_utf8_lossy(&buf[..n]);
             let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
             let mut extra = "";
+            if path == "/slow.bin" {
+                // 느린 다운로드: 1MB라고 알리고 64KB씩 0.2초마다 보낸다 (일시정지·취소 시험). 다른 요청을 막지 않게 따로
+                std::thread::spawn(move || {
+                    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"slow.bin\"\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n";
+                    if s.write_all(head.as_bytes()).is_err() {
+                        return;
+                    }
+                    for _ in 0..16 {
+                        if s.write_all(&[7u8; 65536]).is_err() {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                });
+                continue;
+            }
             let (ctype, body): (&str, Vec<u8>) = if path.ends_with(".png") {
                 ("image/png", png.to_vec())
             } else if path == "/icon.html" {
@@ -450,21 +466,90 @@ fn download_link_saves_to_download_dir(h: &mut H) {
         let p = h.open_loaded(&format!("{}/dl.html", h.server));
         settle(h, p);
         click(h, p, 50.0, 50.0);
-        let mut path = None;
-        h.pump_until("download done", |h| {
-            path = h.events.iter().find_map(|(_, ev)| match ev {
-                PageEvent::Download { state: DownloadState::Done(path), .. } => Some(path.clone()),
-                _ => None,
-            });
-            path.is_some()
-        });
-        let path = path.unwrap();
+        let path = wait_download_done(h);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), DOWNLOAD_BODY);
+        let url = h.events.iter().find_map(|(_, ev)| match ev {
+            PageEvent::Download { url, .. } => Some(url.clone()),
+            _ => None,
+        });
+        assert!(url.as_deref().is_some_and(|u| u.ends_with("/dl.bin")), "{url:?}");
         names.push(path.file_name().unwrap().to_string_lossy().to_string());
         h.events.clear();
         h.e.close_page(p);
     }
     assert_eq!(names, ["eve-dl.txt", "eve-dl (1).txt"]);
+}
+
+/// 다운로드가 끝날 때까지 펌프하고 저장된 경로를 돌려준다
+fn wait_download_done(h: &mut H) -> std::path::PathBuf {
+    let mut path = None;
+    h.pump_until("download done", |h| {
+        path = h.events.iter().find_map(|(_, ev)| match ev {
+            PageEvent::Download { state: DownloadState::Done(path), .. } => Some(path.clone()),
+            _ => None,
+        });
+        path.is_some()
+    });
+    path.unwrap()
+}
+
+/// 다시 받기: 받은 주소를 페이지에서 다시 내려받는다 (계획 4 Task 1)
+fn download_can_be_retried_from_page(h: &mut H) {
+    let p = h.open_loaded(&format!("{}/dl.html", h.server));
+    settle(h, p);
+    h.events.clear();
+    h.e.start_download(p, &format!("{}/dl.bin", h.server));
+    let first = wait_download_done(h);
+    h.events.clear();
+    h.e.start_download(p, &format!("{}/dl.bin", h.server));
+    let second = wait_download_done(h);
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), DOWNLOAD_BODY);
+    h.events.clear();
+    h.e.close_page(p);
+}
+
+/// 받는 중인 다운로드를 일시정지했다가 계속하고, 다른 것은 취소한다. 탭을 닫아도 조작된다 (계획 4 Task 1)
+fn download_can_be_paused_resumed_and_canceled(h: &mut H) {
+    let p = h.open_loaded(&format!("{}/dl.html", h.server));
+    settle(h, p);
+    h.events.clear();
+    h.e.start_download(p, &format!("{}/slow.bin", h.server));
+    let id = wait_download_state(h, |s| *s == DownloadState::InProgress);
+    h.e.download_action(id, DownloadAction::Pause);
+    wait_download_state(h, |s| *s == DownloadState::Paused);
+    h.e.download_action(id, DownloadAction::Resume);
+    wait_download_state(h, |s| *s == DownloadState::InProgress);
+    h.e.download_action(id, DownloadAction::Cancel);
+    wait_download_state(h, |s| *s == DownloadState::Canceled);
+    // 끝난 번호에 또 보내도 아무 일 없다
+    h.e.download_action(id, DownloadAction::Resume);
+    h.events.clear();
+    // 받는 중에 탭을 닫아도 다운로드는 계속되고 조작된다. 앱에는 다운로드 소식만 오고, 끝나면 페이지가 정말 닫힌다
+    h.e.start_download(p, &format!("{}/slow.bin", h.server));
+    let id = wait_download_state(h, |s| *s == DownloadState::InProgress);
+    h.e.close_page(p);
+    h.e.download_action(id, DownloadAction::Pause);
+    wait_download_state(h, |s| *s == DownloadState::Paused);
+    h.e.download_action(id, DownloadAction::Resume);
+    let path = wait_download_done(h);
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 1_048_576);
+    assert!(h.events.iter().all(|(_, ev)| matches!(ev, PageEvent::Download { .. })), "{:?}", h.events);
+    h.events.clear();
+}
+
+/// 이 상태의 다운로드 이벤트가 올 때까지 펌프하고 다운로드 번호를 돌려준다 (본 이벤트는 지운다)
+fn wait_download_state(h: &mut H, want: impl Fn(&DownloadState) -> bool) -> u32 {
+    let mut found = None;
+    h.pump_until("download state", |h| {
+        found = h.events.iter().find_map(|(_, ev)| match ev {
+            PageEvent::Download { id, state, .. } if want(state) => Some(*id),
+            _ => None,
+        });
+        found.is_some()
+    });
+    h.events.clear();
+    found.unwrap()
 }
 
 // --- 계획 2 Task 3: 다크·외부 화면 박자 ---
@@ -566,6 +651,8 @@ fn cases() -> Vec<Case> {
         ("popup_without_gesture_is_blocked", popup_without_gesture_is_blocked),
         ("request_info_names_its_page", request_info_names_its_page),
         ("download_link_saves_to_download_dir", download_link_saves_to_download_dir),
+        ("download_can_be_retried_from_page", download_can_be_retried_from_page),
+        ("download_can_be_paused_resumed_and_canceled", download_can_be_paused_resumed_and_canceled),
         ("set_dark_changes_prefers_color_scheme", set_dark_changes_prefers_color_scheme),
         ("set_dark_darkens_light_pages_like_chrome", set_dark_darkens_light_pages_like_chrome),
         ("favicon_arrives_as_rgba", favicon_arrives_as_rgba),

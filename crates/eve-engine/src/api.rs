@@ -117,12 +117,14 @@ pub enum PageEvent {
     PopupBlocked {
         url: String,
     },
-    /// 다운로드 진행 (묻지 않고 다운로드 폴더에 저장한다)
+    /// 다운로드 진행 (묻지 않고 다운로드 폴더에 저장한다). `url`은 다시 받기용, `speed`는 초당 바이트
     Download {
         id: u32,
         name: String,
+        url: String,
         received: u64,
         total: Option<u64>,
+        speed: u64,
         state: DownloadState,
     },
     AudioPlaying(bool),
@@ -149,8 +151,20 @@ pub enum OpenKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DownloadState {
     InProgress,
+    Paused,
     Done(PathBuf),
+    /// 사용자가 취소했다
+    Canceled,
+    /// 네트워크·디스크 오류로 끊겼다
     Failed,
+}
+
+/// 받는 중인 다운로드에 할 일 (`Engine::download_action`)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadAction {
+    Pause,
+    Resume,
+    Cancel,
 }
 
 /// 페이지 화면 한 장
@@ -237,6 +251,11 @@ pub trait Engine {
     fn invalidate(&mut self, id: PageId);
     /// 페이지의 전체 화면(requestFullscreen)을 끝낸다 (Esc·탭 바꾸기)
     fn exit_fullscreen(&mut self, id: PageId);
+    /// 받는 중인 다운로드를 일시정지·계속·취소한다 (끝났거나 모르는 번호면 아무것도 하지 않는다).
+    /// 다운로드는 페이지와 따로 산다: 탭을 닫아도 계속 받고 조작할 수 있다
+    fn download_action(&mut self, id: u32, action: DownloadAction);
+    /// 이 페이지에서 주소를 내려받기 시작한다 (다시 받기). 결과는 `PageEvent::Download`로 온다
+    fn start_download(&mut self, page: PageId, url: &str);
     /// 엔진이 할 일을 처리한다 (엔진이 깨워 달라고 할 때와 매 프레임)
     fn pump(&mut self);
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)>;
