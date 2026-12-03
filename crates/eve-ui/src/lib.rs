@@ -37,6 +37,7 @@ pub mod wallpaper;
 pub use ai::{AiTab, AiView, ChatItem, ConfirmView, ExtDraft, ExtView, PermLevel, PermRow, ToolState};
 pub use backdrop::Look;
 pub use backdrop::{Backdrop, Desk};
+pub use boost::CleanView;
 pub use chrome::{Action, ChromeState, ControlsSide, Drawn, Frame, Lamp, Painted, TabLayout, TabView, WindowAction};
 pub use command::{AiChoice, AiSetup, Command, HistoryView};
 pub use downloads::{DlOp, DlStatus, DownloadView, DownloadsView};

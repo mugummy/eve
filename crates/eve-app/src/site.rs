@@ -397,20 +397,30 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// 요소 고르기: 마우스 아래 요소를 테두리로 보이고, 누르면 숨기고 선택자를 콘솔로 알린다
-/// (`__eve_zap__:<선택자>`). 고르는 동안 페이지의 클릭은 캡처 단계에서 막는다. Esc는 끝 (`__eve_zap_end__`)
-pub const ZAP_JS: &str = r#"(function(){if(window.__eveZap)return;
-var box=document.createElement('div');
-box.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #4f8cff;background:rgba(79,140,255,.18);border-radius:3px;display:none;box-sizing:border-box';
-document.documentElement.appendChild(box);
-function good(c){return /^[A-Za-z_][\w-]{0,40}$/.test(c)&&!/\d{3}/.test(c)&&!/^(is-|has-)?(active|hover|focus|focused|open|selected|visible|show|hidden|current)$/.test(c);}
+/// 요소의 선택자를 만드는 JS 함수들 (`sel(el)`): 좋은 id, 아니면 태그·class·순서로 5단계까지 올라가며 하나만 맞을 때까지
+macro_rules! sel_js {
+    () => {
+        r#"function good(c){return /^[A-Za-z_][\w-]{0,40}$/.test(c)&&!/\d{3}/.test(c)&&!/^(is-|has-)?(active|hover|focus|focused|open|selected|visible|show|hidden|current)$/.test(c);}
 function one(s){try{return document.querySelectorAll(s).length===1;}catch(e){return false;}}
 function part(el){var t=el.tagName.toLowerCase();var s=t+Array.prototype.filter.call(el.classList,good).slice(0,2).map(function(c){return '.'+c;}).join('');
 var p=el.parentElement;if(p){var same=Array.prototype.filter.call(p.children,function(x){return x.tagName===el.tagName;});if(same.length>1)s+=':nth-of-type('+(same.indexOf(el)+1)+')';}return s;}
 function sel(el){if(el.id&&good(el.id)&&one('#'+el.id))return '#'+el.id;var path=[];var e=el;
 for(var i=0;i<5&&e&&e!==document.body&&e!==document.documentElement;i++){path.unshift(part(e));var s=path.join(' > ');if(one(s))return s;
 var up=e.parentElement;if(up&&up.id&&good(up.id)&&one('#'+up.id+' > '+s))return '#'+up.id+' > '+s;e=up;}return path.join(' > ');}
-function target(e){var el=e.target;return el&&el.nodeType===1&&el!==document.body&&el!==document.documentElement?el:null;}
+"#
+    };
+}
+
+/// 요소 고르기: 마우스 아래 요소를 테두리로 보이고, 누르면 숨기고 선택자를 콘솔로 알린다
+/// (`__eve_zap__:<선택자>`). 고르는 동안 페이지의 클릭은 캡처 단계에서 막는다. Esc는 끝 (`__eve_zap_end__`)
+pub const ZAP_JS: &str = concat!(
+    r#"(function(){if(window.__eveZap)return;
+var box=document.createElement('div');
+box.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #4f8cff;background:rgba(79,140,255,.18);border-radius:3px;display:none;box-sizing:border-box';
+document.documentElement.appendChild(box);
+"#,
+    sel_js!(),
+    r#"function target(e){var el=e.target;return el&&el.nodeType===1&&el!==document.body&&el!==document.documentElement?el:null;}
 function move(e){var el=target(e);if(!el){box.style.display='none';return;}var r=el.getBoundingClientRect();
 box.style.display='block';box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';}
 function block(e){e.preventDefault();e.stopImmediatePropagation();}
@@ -420,7 +430,30 @@ var evs=['mousedown','mouseup','pointerdown','pointerup','auxclick','dblclick','
 function stop(){window.removeEventListener('mousemove',move,true);window.removeEventListener('click',click,true);window.removeEventListener('keydown',key,true);
 evs.forEach(function(n){window.removeEventListener(n,block,true);});box.remove();window.__eveZap=null;}
 window.addEventListener('mousemove',move,true);window.addEventListener('click',click,true);window.addEventListener('keydown',key,true);
-evs.forEach(function(n){window.addEventListener(n,block,true);});window.__eveZap={stop:stop};})()"#;
+evs.forEach(function(n){window.addEventListener(n,block,true);});window.__eveZap={stop:stop};})()"#
+);
+
+/// AI 정리에 보낼 페이지 구조 요약의 최대 줄 수
+pub const MAX_OUTLINE: usize = 300;
+
+/// 페이지 구조 요약: 보이는 큰 요소마다 `선택자 | 역할 | 너비x높이 | 짧은 글` 한 줄 (들여쓰기가 깊이).
+/// 입력칸·글상자·고르기 상자는 건너뛰고 그 값은 읽지 않는다. 편집 가능한 영역의 글도 보내지 않는다
+pub const OUTLINE_JS: &str = concat!(
+    "(function(){",
+    sel_js!(),
+    r#"var out=[],max=300,seen=0;
+var skip={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEMPLATE:1,svg:1,SVG:1,INPUT:1,TEXTAREA:1,SELECT:1,OPTION:1,BR:1,HR:1,LINK:1,META:1};
+function txt(el){if(el.isContentEditable)return '';var t='';for(var n=el.firstChild;n;n=n.nextSibling){if(n.nodeType===3)t+=n.nodeValue;}
+return t.replace(/\s+/g,' ').trim().slice(0,40);}
+function walk(el,d){if(out.length>=max||seen>6000||d>12||skip[el.tagName])return;seen++;
+var cs=getComputedStyle(el);if(cs.display==='none'||cs.visibility==='hidden')return;
+var r=el.getBoundingClientRect();var big=r.width>=40&&r.height>=16;
+if(big){var role=el.getAttribute('role')||(cs.position==='fixed'||cs.position==='sticky'?cs.position:'');
+out.push(new Array(d+1).join('  ')+sel(el)+' | '+role+' | '+Math.round(r.width)+'x'+Math.round(r.height)+' | '+txt(el));}
+for(var c=el.firstElementChild;c;c=c.nextElementSibling)walk(c,big?d+1:d);}
+if(document.body)for(var c=document.body.firstElementChild;c;c=c.nextElementSibling)walk(c,0);
+return out.join('\n');})()"#
+);
 
 /// 요소 고르기를 끝낸다 (고르는 중이 아니면 아무 일도 없다)
 pub const ZAP_STOP_JS: &str = "window.__eveZap&&window.__eveZap.stop()";
@@ -606,5 +639,15 @@ mod tests {
         }
         assert_eq!(back, sites);
         assert!(!apply_line(&mut back, "tab", "x"));
+    }
+
+    #[test]
+    fn outline_sends_structure_not_input_values() {
+        assert!(OUTLINE_JS.contains("getBoundingClientRect"));
+        assert!(!OUTLINE_JS.contains(".value"), "입력칸 값은 읽지 않는다");
+        for skip in ["INPUT", "TEXTAREA", "SELECT", "SCRIPT", "STYLE"] {
+            assert!(OUTLINE_JS.contains(skip), "{skip}는 건너뛴다");
+        }
+        assert!(OUTLINE_JS.contains(&MAX_OUTLINE.to_string()), "줄 수 제한");
     }
 }

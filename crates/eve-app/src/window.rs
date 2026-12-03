@@ -396,6 +396,8 @@ struct Browser {
     os_pending: Vec<TabId>,
     /// 요소를 고르는 중인 탭 (사이트 부스트)
     zapping: Option<TabId>,
+    /// AI 정리 진행
+    clean: boost::Clean,
     /// `EVE_DEBUG`: Eve 스크립트의 진단 메시지를 출력
     debug: bool,
     /// 연기 시험 (`--smoke`): 단계와 결과
@@ -772,6 +774,7 @@ impl Browser {
             os_auto: cfg.os_engine_auto,
             os_pending: vec![],
             zapping: None,
+            clean: boost::Clean::Idle,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
@@ -1387,6 +1390,7 @@ impl Browser {
         let index = index.min(self.tabs.len() - 1);
         if index != self.active {
             self.zap_end();
+            self.clean_left(None);
             self.capture_thumb(self.active);
             let leaving = self.tabs.get(self.active).and_then(|t| t.page);
             self.focus_page(leaving, false);
@@ -2186,6 +2190,7 @@ impl Browser {
                 }
                 self.inject(page, &url, LoadPhase::Started);
                 self.zap_navigated(tab);
+                self.clean_left(Some(tab));
                 self.os_check_url(tab, &url);
                 if let Some(js) = self.os_watch_js() {
                     self.pages.engine.eval(page, js);
@@ -2322,6 +2327,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         self.loop_stats.span("timers", t.elapsed());
         let t = Instant::now();
         self.ai_tick();
+        self.clean_tick();
         self.loop_stats.span("ai", t.elapsed());
         let t = Instant::now();
         if self.update_tick() == Flow::Exit {
@@ -2470,6 +2476,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             os_engine: self.tabs[self.active].os_live.then(eve_osweb::engine_name),
             os_capable: eve_osweb::supported(),
             zapping: self.zapping.is_some_and(|z| self.tabs.get(self.active).is_some_and(|t| t.id == z)),
+            clean: self.clean.view(self.tabs.get(self.active).map(|t| t.id)),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2936,7 +2943,10 @@ impl Browser {
             | Command::ZapEnd
             | Command::UnhideAll
             | Command::SetSiteFont(_)
-            | Command::SetSiteHue(_) => {}
+            | Command::SetSiteHue(_)
+            | Command::AiCleanSite
+            | Command::AiCleanApply
+            | Command::AiCleanUndo => {}
             // 다운로드 명령은 위의 `download_command`가 이미 처리했다
             Command::ToggleDownloads
             | Command::Download(..)

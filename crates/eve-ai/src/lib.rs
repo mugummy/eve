@@ -16,6 +16,7 @@ use eve_net::NetError;
 pub use serde_json::{self, Value, json};
 
 pub mod agent;
+pub mod boost;
 mod claude;
 pub mod ext;
 mod openai;

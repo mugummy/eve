@@ -35,14 +35,14 @@ const JS_TIMEOUT: Duration = Duration::from_secs(15);
 /// 페이지를 다 불러오기를 기다리는 최대 시간
 const LOAD_WAIT: Duration = Duration::from_secs(12);
 
-enum JobMsg {
+pub(super) enum JobMsg {
     Event(Event),
     Done(Result<Reply, AiError>),
 }
 
-struct Job {
-    rx: Receiver<JobMsg>,
-    cancel: Arc<AtomicBool>,
+pub(super) struct Job {
+    pub(super) rx: Receiver<JobMsg>,
+    pub(super) cancel: Arc<AtomicBool>,
 }
 
 pub(crate) type Slot = Rc<RefCell<Option<Result<String, String>>>>;
@@ -179,7 +179,7 @@ impl Ai {
     }
 }
 
-fn spawn_chat(
+pub(super) fn spawn_chat(
     cfg: Config,
     key: Option<String>,
     system: &'static str,
@@ -205,7 +205,11 @@ fn spawn_chat(
 }
 
 /// 페이지 스크립트 결과를 기다리는 자리. 결과는 `fill_slot`이 넣는다 (`Reply::Slot`)
-fn js_slot(pages: &mut super::Pages<eve_engine::cef_backend::CefEngine, super::Reply>, tab: u64, js: &str) -> Slot {
+pub(super) fn js_slot(
+    pages: &mut super::Pages<eve_engine::cef_backend::CefEngine, super::Reply>,
+    tab: u64,
+    js: &str,
+) -> Slot {
     let slot: Slot = Rc::default();
     if !pages.eval(tab, js, super::Reply::Slot(slot.clone())) {
         *slot.borrow_mut() = Some(Err("탭이 닫혔습니다".into()));
@@ -256,7 +260,7 @@ fn model_label(cfg: &Config) -> String {
 }
 
 impl Browser {
-    fn ai_key(&self) -> Option<String> {
+    pub(super) fn ai_key(&self) -> Option<String> {
         self.vault.as_ref().and_then(|v| v.secret(&Ai::secret_name(self.ai.cfg.kind))).map(str::to_string)
     }
 

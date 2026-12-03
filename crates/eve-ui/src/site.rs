@@ -123,7 +123,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     let screen = lk.screen;
     let w = 320.0f32.min(screen.width() - 32.0);
     let css_open = st.css_draft.is_some();
-    let h = 444.0 + if css_open { 150.0 } else { 0.0 };
+    let h = 492.0 + if css_open { 150.0 } else { 0.0 };
     let anchor = st.site_anchor;
     let x = anchor.min.x.clamp(screen.min.x + 8.0, screen.max.x - 8.0 - w);
     let y = (anchor.max.y + 8.0).clamp(screen.min.y + 8.0, screen.max.y - 8.0 - h);
@@ -230,6 +230,28 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     }
     if on && s.hidden > 0 && pill(ui, lk, &mut right, yy + 5.0, "모두 보이기", false, "unhide") {
         out.push(Action::Command(Command::UnhideAll));
+    }
+    yy += 48.0;
+
+    // AI로 깔끔하게: 광고·팝업 같은 군더더기를 AI가 골라 미리 숨긴다
+    p.text(
+        pos2(card.min.x + pad, yy + 2.0),
+        Align2::LEFT_TOP,
+        "AI로 깔끔하게",
+        crate::tokens::font(13.0),
+        if on { lk.text } else { lk.text_faint },
+    );
+    p.text(
+        pos2(card.min.x + pad, yy + 20.0),
+        Align2::LEFT_TOP,
+        "광고·팝업을 골라 미리 보여 줍니다",
+        crate::tokens::font(11.0),
+        lk.text_faint,
+    );
+    let mut right = card.max.x - pad;
+    if on && pill(ui, lk, &mut right, yy + 5.0, "정리하기", false, "ai-clean") {
+        out.push(Action::Command(Command::AiCleanSite));
+        return None;
     }
     yy += 48.0;
 
@@ -388,7 +410,7 @@ fn swatch_color(hue: u16) -> Color32 {
 }
 
 /// 패널 줄 오른쪽의 작은 버튼. `right`에서 왼쪽으로 놓고 `right`를 옮긴다
-fn pill(ui: &mut Ui, lk: &Look, right: &mut f32, y: f32, text: &str, primary: bool, key: &str) -> bool {
+pub(crate) fn pill(ui: &mut Ui, lk: &Look, right: &mut f32, y: f32, text: &str, primary: bool, key: &str) -> bool {
     let p = ui.painter().clone();
     let fg = if primary { lk.on_accent } else { lk.text_dim };
     let g = p.layout_no_wrap(text.to_string(), crate::tokens::font(12.0), fg);

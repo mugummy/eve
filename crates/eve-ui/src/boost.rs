@@ -5,6 +5,7 @@ use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 use crate::backdrop::{Depth, Look};
 use crate::chrome::Action;
 use crate::command::Command;
+use crate::icons::{self, Icon};
 
 /// 배너 글
 pub const BANNER: &str = "숨길 부분을 누르세요 · Esc로 끝내기";
@@ -33,8 +34,72 @@ pub(crate) fn banner(ui: &mut Ui, lk: &Look, page: Rect, out: &mut Vec<Action>) 
     r
 }
 
+/// AI 정리 카드에 보일 것
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CleanView {
+    /// 페이지를 읽고 AI가 고르는 중
+    Working,
+    /// 고른 것을 미리 숨겼다
+    Preview {
+        summary: String,
+        count: usize,
+    },
+    Failed(String),
+}
+
+/// AI 정리 카드 (페이지 위 가운데). 돌려준 자리는 덮개
+pub(crate) fn clean_card(ui: &mut Ui, lk: &Look, page: Rect, v: &CleanView, out: &mut Vec<Action>) -> Rect {
+    let p = ui.painter().clone();
+    let w = 420.0f32.min(page.width() - 16.0);
+    let h = if matches!(v, CleanView::Preview { .. }) { 78.0 } else { 48.0 };
+    let r = Rect::from_min_size(pos2(page.center().x - w / 2.0, page.min.y + 12.0), vec2(w, h));
+    lk.card(&p, r, 16, Depth::Float);
+    let _ = ui.interact(r, Id::unique("eve-clean-card"), Sense::click());
+    icons::paint(
+        &p,
+        Rect::from_min_size(pos2(r.min.x + 14.0, r.min.y + 15.0), vec2(16.0, 16.0)),
+        Icon::Sparkle,
+        lk.accent,
+    );
+    let mut right = r.max.x - 10.0;
+    let (title, detail) = match v {
+        CleanView::Working => {
+            if crate::site::pill(ui, lk, &mut right, r.min.y + 11.0, "멈추기", false, "clean-stop") {
+                out.push(Action::Command(Command::AiCleanUndo));
+            }
+            ("AI가 페이지를 살펴보는 중…".to_string(), None)
+        }
+        CleanView::Failed(msg) => {
+            if crate::site::pill(ui, lk, &mut right, r.min.y + 11.0, "닫기", false, "clean-close") {
+                out.push(Action::Command(Command::AiCleanUndo));
+            }
+            (msg.clone(), None)
+        }
+        CleanView::Preview { summary, count } => {
+            let mut br = r.max.x - 10.0;
+            if crate::site::pill(ui, lk, &mut br, r.max.y - 34.0, "적용", true, "clean-apply") {
+                out.push(Action::Command(Command::AiCleanApply));
+            }
+            if crate::site::pill(ui, lk, &mut br, r.max.y - 34.0, "되돌리기", false, "clean-undo") {
+                out.push(Action::Command(Command::AiCleanUndo));
+            }
+            (summary.clone(), Some((format!("요소 {count}개를 미리 숨겼습니다"), br)))
+        }
+    };
+    let tr = Rect::from_min_max(pos2(r.min.x + 38.0, r.min.y + 8.0), pos2(right - 8.0, r.min.y + 38.0));
+    let g = p.layout_no_wrap(title, crate::tokens::font(13.0), lk.text);
+    p.with_clip_rect(tr).galley(pos2(tr.min.x, tr.center().y - g.size().y / 2.0), g, lk.text);
+    if let Some((d, br)) = detail {
+        let dr = Rect::from_min_max(pos2(r.min.x + 38.0, r.max.y - 34.0), pos2(br - 8.0, r.max.y - 10.0));
+        let g = p.layout_no_wrap(d, crate::tokens::font(11.0), lk.text_faint);
+        p.with_clip_rect(dr).galley(pos2(dr.min.x, dr.center().y - g.size().y / 2.0), g, lk.text_faint);
+    }
+    r
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::CleanView;
     use crate::chrome::tests::{click_at, frames_tweak};
     use crate::chrome::{Action, ChromeState, TabLayout};
     use crate::command::Command;
@@ -170,5 +235,62 @@ pub(crate) mod tests {
             frames_tweak(SIZE, &mut st, None, None, None, None, click_at(r.center()), &|f| f.site = Some(s.clone()));
         assert!(hue > 0);
         assert!(commands(&shots).contains(&Command::SetSiteHue(hue)));
+    }
+
+    #[test]
+    fn clean_card_previews_applies_and_undoes() {
+        let preview = CleanView::Preview { summary: "광고 3곳을 숨깁니다".into(), count: 3 };
+        for (layout, expanded) in layouts() {
+            let mut st = state(layout, expanded);
+            let p2 = preview.clone();
+            let set = move |f: &mut crate::chrome::Frame<'_>| f.clean = Some(p2.clone());
+            let shots = frames_tweak(SIZE, &mut st, None, None, None, None, vec![vec![]; 2], &set);
+            let last = shots.last().expect("한 장");
+            assert!(last.visible("광고 3곳을 숨깁니다").is_some(), "{layout:?} {expanded}");
+            let apply = last.visible("적용").expect("적용");
+            let undo = last.visible("되돌리기").expect("되돌리기");
+            assert!(last.content.contains_rect(apply) && last.content.contains_rect(undo), "{layout:?} {expanded}");
+            assert!(last.covers.iter().any(|c| c.contains(apply.center())), "카드는 덮개");
+            let shots = frames_tweak(SIZE, &mut st, None, None, None, None, click_at(apply.center()), &set);
+            assert!(commands(&shots).contains(&Command::AiCleanApply));
+            let shots = frames_tweak(SIZE, &mut st, None, None, None, None, click_at(undo.center()), &set);
+            assert!(commands(&shots).contains(&Command::AiCleanUndo));
+        }
+    }
+
+    #[test]
+    fn clean_card_working_and_failed_can_be_dismissed() {
+        let mut st = state(TabLayout::Top, false);
+        let set = |f: &mut crate::chrome::Frame<'_>| f.clean = Some(CleanView::Working);
+        let shots = frames_tweak(SIZE, &mut st, None, None, None, None, vec![vec![]; 2], &set);
+        let stop = shots.last().and_then(|s| s.visible("멈추기")).expect("멈추기");
+        let shots = frames_tweak(SIZE, &mut st, None, None, None, None, click_at(stop.center()), &set);
+        assert!(commands(&shots).contains(&Command::AiCleanUndo));
+
+        let set =
+            |f: &mut crate::chrome::Frame<'_>| f.clean = Some(CleanView::Failed("먼저 AI를 연결해 주세요".into()));
+        let shots = frames_tweak(SIZE, &mut st, None, None, None, None, vec![vec![]; 2], &set);
+        let last = shots.last().expect("한 장");
+        assert!(last.visible("먼저 AI를 연결해 주세요").is_some());
+        let close = last.visible("닫기").expect("닫기");
+        let shots = frames_tweak(SIZE, &mut st, None, None, None, None, click_at(close.center()), &set);
+        assert!(commands(&shots).contains(&Command::AiCleanUndo));
+    }
+
+    #[test]
+    fn site_panel_starts_ai_clean() {
+        let mut st = state(TabLayout::Vertical, true);
+        st.site_panel = true;
+        st.site_anchor = Rect::from_min_size(pos2(200.0, 60.0), egui::vec2(38.0, 28.0));
+        let s0 = site(0);
+        let shots =
+            frames_tweak(SIZE, &mut st, None, None, None, None, vec![vec![]; 2], &|f| f.site = Some(s0.clone()));
+        let last = shots.last().expect("한 장");
+        let go = last.visible("정리하기").expect("정리하기");
+        let card = last.covers.iter().find(|c| c.contains(go.center())).copied().expect("패널");
+        assert!(Rect::from_min_size(pos2(0.0, 0.0), SIZE).contains_rect(card), "{card:?}");
+        let shots =
+            frames_tweak(SIZE, &mut st, None, None, None, None, click_at(go.center()), &|f| f.site = Some(s0.clone()));
+        assert!(commands(&shots).contains(&Command::AiCleanSite));
     }
 }

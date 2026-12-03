@@ -68,6 +68,10 @@ pub enum Command {
     SetSiteFont(String),
     /// 이 사이트의 색 돌리기 (0이면 원래 색)
     SetSiteHue(u16),
+    /// AI에게 이 사이트를 깔끔하게 (숨길 요소를 골라 미리 보기) / 미리 본 것을 저장 / 되돌리기·멈추기·닫기
+    AiCleanSite,
+    AiCleanApply,
+    AiCleanUndo,
     /// 제안한 로그인을 저장 / 안 함
     SaveLogin,
     DismissLogin,
@@ -842,6 +846,13 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
                 cmd(Command::ZapStart),
             ));
         }
+        cmds.push(c(
+            "AI로 이 사이트 깔끔하게",
+            "ai clean declutter boost 깔끔하게 정리 광고 팝업 숨기기",
+            "",
+            Icon::Sparkle,
+            cmd(Command::AiCleanSite),
+        ));
         if s.hidden > 0 {
             cmds.push(c(
                 "숨긴 요소 모두 다시 보이기",
@@ -1207,6 +1218,7 @@ mod tests {
             os_engine: None,
             os_capable: false,
             zapping: false,
+            clean: None,
         }
     }
 
@@ -1223,6 +1235,20 @@ mod tests {
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "다시 보이기"), &Command::UnhideAll));
         f.zapping = true;
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "숨기기 끝내기"), &Command::ZapEnd));
+    }
+
+    #[test]
+    fn palette_offers_ai_clean_on_sites() {
+        let spaces = ["개인".to_string()];
+        let has =
+            |r: &[Item], want: &Command| r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(c)) if c == want));
+        let mut f = frame(&[], &[], &spaces);
+        assert!(
+            !has(&build(&f, TabLayout::Vertical, false, false, true, "깔끔하게"), &Command::AiCleanSite),
+            "사이트가 없으면 없다"
+        );
+        f.site = Some(crate::boost::tests::site(0));
+        assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "깔끔하게"), &Command::AiCleanSite));
     }
 
     #[test]

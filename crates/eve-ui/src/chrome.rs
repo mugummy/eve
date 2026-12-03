@@ -149,6 +149,8 @@ pub struct Frame<'a> {
     pub os_capable: bool,
     /// 페이지에서 숨길 요소를 고르는 중 (페이지 위 배너)
     pub zapping: bool,
+    /// AI 정리 진행·미리보기 카드 (페이지 위 가운데)
+    pub clean: Option<crate::boost::CleanView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -488,6 +490,10 @@ pub fn draw(
     // 요소 고르기 배너 (페이지 위 가운데)
     if f.zapping && f.settings.is_none() {
         covers.push(crate::boost::banner(ui, lk, content, &mut out));
+    } else if let Some(c) = &f.clean
+        && f.settings.is_none()
+    {
+        covers.push(crate::boost::clean_card(ui, lk, content, c, &mut out));
     }
     // 설정 창: 열려 있는 동안 아래 페이지는 누를 수 없다. Esc·바깥 클릭으로 닫는다 (팔레트가 떠 있으면 팔레트 먼저)
     st.settings_card = Rect::NOTHING;
@@ -1621,6 +1627,7 @@ pub(crate) mod tests {
             os_engine,
             os_capable: true,
             zapping: false,
+            clean: None,
         };
         let mut f = f;
         tweak(&mut f);
