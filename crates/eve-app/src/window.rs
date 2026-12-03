@@ -336,6 +336,8 @@ struct Browser {
     maximized: bool,
     /// 소리를 끈 탭
     muted: HashSet<TabId>,
+    /// 전체 화면인 페이지 (창도 전체 화면, UI 없이 이 페이지만)
+    fullscreen: Option<PageId>,
     /// 탭별 사이트 아이콘 텍스처 (잠든 탭도 마지막 아이콘을 쓴다)
     favicons: HashMap<TabId, (Arc<pages::Favicon>, egui::TextureHandle)>,
     /// 영상 측정 때 보이는 반복 루프 통계 (화면을 부른 수, 창을 다시 그린 수와 시간)
@@ -660,6 +662,7 @@ impl Browser {
             maximized,
             favicons: HashMap::new(),
             muted: HashSet::new(),
+            fullscreen: None,
             loop_stats: LoopStats::default(),
             palette,
             chrome,
@@ -1597,6 +1600,12 @@ impl Browser {
         let cmd = if cfg!(target_os = "macos") { m.super_key() } else { m.control_key() };
         let back_fwd_mod = if cfg!(target_os = "macos") { m.super_key() } else { m.alt_key() };
         let page = self.active_page();
+        if code == KeyCode::Escape
+            && let Some(p) = self.fullscreen
+        {
+            self.pages.engine.exit_fullscreen(p);
+            return Some(Flow::Continue);
+        }
         if let Some(cmd) = input::media_key(code, cmd, m.alt_key(), m.shift_key()) {
             self.run_media(cmd);
             return Some(Flow::Continue);
@@ -1756,6 +1765,16 @@ impl Browser {
         }
         let now = Instant::now();
         let shown: Vec<PageId> = self.shown.iter().copied().collect();
+        // 페이지가 전체 화면을 원하면 창도 전체 화면으로. 그 페이지가 안 보이게 되면(탭 바꾸기·닫기) 끝낸다
+        let fs = self.pages.fullscreen_page(&shown);
+        if fs != self.fullscreen {
+            if let Some(old) = self.fullscreen.filter(|old| Some(*old) != fs) {
+                self.pages.engine.exit_fullscreen(old);
+            }
+            self.window.set_fullscreen(fs.map(|_| winit::window::Fullscreen::Borderless(None)));
+            self.fullscreen = fs;
+            redraw = true;
+        }
         if let Some(rs) = self.painter.render_state() {
             for &p in &shown {
                 if let Some(f) = self.pages.engine.take_frame(p) {
@@ -2124,7 +2143,17 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let ui_started = Instant::now();
         let raw = self.egui_state.take_egui_input(&self.window);
         let ctx = self.egui_ctx.clone();
+        let fullscreen = self.fullscreen;
         let mut out = ctx.run_ui(raw, |ui| {
+            // 전체 화면: UI를 합치지 않고 페이지만 창 가득 (검은 바탕, 둥근 모서리 없이)
+            if let Some(p) = fullscreen {
+                let rect = ui.max_rect();
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+                paint_page_tex(ui, compose.texture(p), rect, 0.0);
+                hits.push((rect, p));
+                content = rect;
+                return;
+            }
             let mut paint_page = |ui: &mut egui::Ui, lk: &Look, rect: egui::Rect| -> Painted {
                 let mut painted = Painted::default();
                 match &view {
@@ -2881,6 +2910,8 @@ enum SmokeStage {
     Dark(TabId, agent::Slot),
     /// 새 탭을 열고 광고 탭을 재운 뒤, 다시 깨워 다 불러오길 기다린다
     Wake(TabId, Instant),
+    /// 전체 화면을 요청하고 들어갔는지, 끝낸 뒤 돌아왔는지 (true: 들어갔음)
+    Fullscreen(TabId, bool),
 }
 
 impl Smoke {
@@ -3019,9 +3050,22 @@ impl Browser {
                 let woke = self.pages.state(tab).is_some_and(|s| !s.loading && s.url.ends_with("ads.html"));
                 if woke {
                     println!("wake ok");
-                    sm.code = Some(0);
-                    return Flow::Exit;
+                    // 전체 화면: 페이지가 요청하면 창이 전체 화면이 되고 UI 없이 그 페이지만, Esc와 같은 끝내기로 돌아온다
+                    sm.stage = SmokeStage::Fullscreen(tab, false);
+                    self.run_js(self.pages.page(tab), "document.documentElement.requestFullscreen()");
                 }
+            }
+            SmokeStage::Fullscreen(tab, false) => {
+                if let Some(p) = self.fullscreen.filter(|p| Some(*p) == self.pages.page(tab)) {
+                    println!("fullscreen ok");
+                    sm.stage = SmokeStage::Fullscreen(tab, true);
+                    self.pages.engine.exit_fullscreen(p);
+                }
+            }
+            SmokeStage::Fullscreen(_, true) if self.fullscreen.is_none() => {
+                println!("fullscreen exit ok");
+                sm.code = Some(0);
+                return Flow::Exit;
             }
             _ => {}
         }

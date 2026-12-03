@@ -92,6 +92,9 @@ impl Engine for FakeEngine {
     fn invalidate(&mut self, _id: PageId) {
         self.calls.push("invalidate".into());
     }
+    fn exit_fullscreen(&mut self, _id: PageId) {
+        self.calls.push("exit_fullscreen".into());
+    }
     fn pump(&mut self) {}
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)> {
         std::mem::take(&mut self.events)
@@ -120,6 +123,14 @@ mod tests {
     fn resize_clamps_zero_to_one() {
         assert_eq!(clamp_size(0, 0), (1, 1));
         assert_eq!(clamp_size(1280, 0), (1280, 1));
+    }
+
+    #[test]
+    fn exit_fullscreen_is_recorded() {
+        let mut e = FakeEngine::default();
+        let p = e.create_page("x", (1, 1), 1.0);
+        e.exit_fullscreen(p);
+        assert!(e.calls.iter().any(|c| c == "exit_fullscreen"));
     }
 
     #[test]

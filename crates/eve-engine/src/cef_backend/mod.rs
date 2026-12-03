@@ -478,6 +478,12 @@ impl Engine for CefEngine {
         }
     }
 
+    fn exit_fullscreen(&mut self, id: PageId) {
+        if let Some(h) = self.host(id) {
+            h.exit_fullscreen(1);
+        }
+    }
+
     fn pump(&mut self) {
         do_message_loop_work();
         self.adopt_popups();

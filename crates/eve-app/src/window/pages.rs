@@ -185,6 +185,11 @@ impl<E: Engine, R> Pages<E, R> {
         self.by_page.get(&page).copied()
     }
 
+    /// 보이는 페이지 중 전체 화면인 것 (영상 전체 화면: 창을 전체 화면으로 바꾸고 UI 없이 그 페이지만)
+    pub fn fullscreen_page(&self, shown: &[PageId]) -> Option<PageId> {
+        shown.iter().copied().find(|p| self.tab_of(*p).and_then(|t| self.state(t)).is_some_and(|s| s.fullscreen))
+    }
+
     pub fn state(&self, tab: TabId) -> Option<&PageState> {
         self.states.get(&tab)
     }
@@ -259,6 +264,18 @@ mod tests {
         let mut p = P::new(FakeEngine::default());
         let id = p.open(1, "https://a.example/", (800, 600), 1.0);
         (p, id)
+    }
+
+    #[test]
+    fn fullscreen_ends_when_its_page_is_not_shown() {
+        let (mut p, id) = opened();
+        p.engine.push_event(id, PageEvent::Fullscreen(true));
+        p.update();
+        assert_eq!(p.fullscreen_page(&[id]), Some(id));
+        assert_eq!(p.fullscreen_page(&[]), None, "다른 탭으로 바뀌면 전체 화면이 아니다");
+        p.engine.push_event(id, PageEvent::Fullscreen(false));
+        p.update();
+        assert_eq!(p.fullscreen_page(&[id]), None);
     }
 
     #[test]
