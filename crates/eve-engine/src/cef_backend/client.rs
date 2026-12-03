@@ -593,6 +593,10 @@ wrap_download_handler! {
                 }
                 s.download_pages.insert(id, self.page);
             } else {
+                if item.is_interrupted() == 1 {
+                    // 왜 끊겼는지는 사용자 화면에 없으니 로그로 남긴다 (OS 보안 검사·디스크 등)
+                    eprintln!("다운로드 {id} 끊김: {:?}", item.interrupt_reason());
+                }
                 s.download_callbacks.remove(&id);
                 s.download_pages.remove(&id);
                 s.reserved.remove(&path);

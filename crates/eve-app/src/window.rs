@@ -3280,13 +3280,14 @@ impl Browser {
                     return Flow::Exit;
                 }
             }
-            SmokeStage::PipCount(n0, t) if t.elapsed() >= Duration::from_secs(1) => {
+            // 탭을 바꿔도 PiP가 멈추지 않는지만 본다. 몇 장인지는 GPU 없는 CI 가상 머신에서 들쭉날쭉해(2~30장) 따지지 않는다
+            SmokeStage::PipCount(n0, t) if t.elapsed() >= Duration::from_secs(2) => {
                 let n = self.pip.as_ref().map_or(0, |p| p.painted) - n0;
-                if n <= 3 {
-                    eprintln!("smoke: 탭을 바꾼 뒤 1초 동안 화면 속 화면이 {n}장만 그렸다");
+                if n == 0 {
+                    eprintln!("smoke: 탭을 바꾼 뒤 2초 동안 화면 속 화면이 한 장도 그리지 않았다");
                     return Flow::Exit;
                 }
-                println!("pip ok ({n} frames in 1s)");
+                println!("pip ok ({n} frames in 2s)");
                 sm.stage = SmokeStage::Download(Instant::now());
                 let page = sm.sibling("download.html");
                 self.close_pip();
