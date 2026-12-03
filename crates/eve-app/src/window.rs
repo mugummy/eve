@@ -3236,6 +3236,8 @@ enum SmokeStage {
     Download(Instant),
     /// 설정 창을 열고 한 장 그린 뒤 꾸미기를 확인한다
     Customize(Instant),
+    /// 시험 확장의 명령을 보내고 탭이 늘길 기다린다 (보낸 시각, 그때의 탭 수)
+    Extensions(Instant, usize),
 }
 
 impl Smoke {
@@ -3252,6 +3254,8 @@ impl Smoke {
 }
 
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
+/// 연기 시험 확장 id
+const SMOKE_EXT: &str = "smoke-ext";
 /// `tests/pages/download.txt`의 내용
 const SMOKE_DOWNLOAD_BODY: &str = "eve download smoke\n";
 
@@ -3480,19 +3484,58 @@ impl Browser {
                 }
             }
             SmokeStage::Customize(t) if t.elapsed() > Duration::from_millis(500) => {
-                return match self.smoke_customize() {
-                    Ok(()) => {
-                        println!("customize ok");
-                        if let Some(sm) = self.smoke.as_mut() {
-                            sm.code = Some(0);
-                        }
-                        Flow::Exit
-                    }
-                    Err(e) => {
-                        eprintln!("smoke: 꾸미기 — {e}");
-                        Flow::Exit
-                    }
+                if let Err(e) = self.smoke_customize() {
+                    eprintln!("smoke: 꾸미기 — {e}");
+                    return Flow::Exit;
+                }
+                println!("customize ok");
+                let page = self.smoke.as_ref().map(|sm| sm.sibling("hello.html")).unwrap_or_default();
+                let code = format!(
+                    "eve.on('start', () => {{ eve.commands.add('t', '시험'); eve.storage.set('n', 1); }});\n\
+                     eve.on('command', () => eve.tabs.open({}));",
+                    serde_json::Value::String(page)
+                );
+                let spec = eve_ext::Spec {
+                    id: SMOKE_EXT.into(),
+                    name: "연기 시험".into(),
+                    code,
+                    perms: vec!["ui".into(), "storage".into(), "tabs.write".into()],
                 };
+                if let Err(e) = self.ext_host.load(spec, serde_json::Value::Null) {
+                    eprintln!("smoke: 확장을 올리지 못함 — {e}");
+                    return Flow::Exit;
+                }
+                if !self.ext_bar().is_some_and(|v| v.commands.iter().any(|(x, id, _)| x == SMOKE_EXT && id == "t")) {
+                    eprintln!("smoke: 확장 명령이 팔레트에 없음");
+                    return Flow::Exit;
+                }
+                let n = self.tabs.len();
+                let _ = self.command(Command::ExtCommand { ext: SMOKE_EXT.into(), id: "t".into() });
+                if let Some(sm) = self.smoke.as_mut() {
+                    sm.stage = SmokeStage::Extensions(Instant::now(), n);
+                }
+            }
+            SmokeStage::Extensions(t, n) => {
+                let stored = self
+                    .dir
+                    .as_deref()
+                    .map(|d| exts::read_data(&exts::data_path(d, SMOKE_EXT)))
+                    .is_some_and(|v| v == serde_json::json!({ "n": 1 }));
+                if self.tabs.len() > n && stored {
+                    self.ext_forget(SMOKE_EXT);
+                    if self.ext_bar().is_some() {
+                        eprintln!("smoke: 내린 확장의 UI가 남음");
+                        return Flow::Exit;
+                    }
+                    println!("extensions ok");
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.code = Some(0);
+                    }
+                    return Flow::Exit;
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 확장이 탭을 열지 않음 (탭 {} → {}, 저장 {stored})", n, self.tabs.len());
+                    return Flow::Exit;
+                }
             }
             _ => {}
         }

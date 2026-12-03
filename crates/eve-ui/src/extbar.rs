@@ -298,6 +298,8 @@ fn node(
                 .text_color(lk.text)
                 .desired_width(field.width() - 20.0);
             let resp = ui.put(field.shrink2(vec2(10.0, 6.0)), edit);
+            // `put`은 커서를 글칸 아래로 되돌린다: 다음 노드가 칸에 붙지 않게 이 줄 아래로 다시 옮긴다
+            ui.advance_cursor_after_rect(r);
             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 send(out, id, Some(text.clone()));
                 st.ext_inputs.remove(&k);
