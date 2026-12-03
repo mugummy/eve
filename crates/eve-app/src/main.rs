@@ -14,6 +14,7 @@ mod downloads;
 mod glass;
 mod look;
 mod media;
+mod reveal;
 mod sandbox;
 mod settings;
 mod site;
