@@ -153,6 +153,8 @@ pub struct Frame<'a> {
     pub clean: Option<crate::boost::CleanView>,
     /// 지금 탭이 읽기 모드인가
     pub reading: bool,
+    /// 지금 탭에서 소리 내어 읽는 중
+    pub speaking: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1631,6 +1633,7 @@ pub(crate) mod tests {
             zapping: false,
             clean: None,
             reading: false,
+            speaking: false,
         };
         let mut f = f;
         tweak(&mut f);

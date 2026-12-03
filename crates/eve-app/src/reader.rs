@@ -77,6 +77,38 @@ sum.className='sum on';}};
 (document.body||document.documentElement).appendChild(host);wrap.focus&&wrap.focus();
 console.log('__eve_read__:open');})()"#;
 
+/// 소리 내어 읽기: 읽기 모드면 본문, 아니면 고른 글, 그것도 없으면 페이지 문단을 문단마다 읽고 읽는 문단을 칠한다.
+/// 끝나면 `__eve_read__:speakend`, 음성이 없거나 3초 안에 시작하지 않으면 `__eve_read__:novoice`
+pub const SPEAK_JS: &str = r#"(function(){var ss=window.speechSynthesis;
+if(!ss||!window.SpeechSynthesisUtterance){console.log('__eve_read__:novoice');return;}
+speechSynthesis.cancel();var R=window.__eveReader,blocks;
+if(R){blocks=[].slice.call(R.body.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,figcaption'));}
+else{var sel=String(window.getSelection()||'').trim();
+if(sel){blocks=[{textContent:sel}];}else{blocks=[].slice.call(document.querySelectorAll('article p,main p'));
+if(!blocks.length)blocks=[].slice.call(document.querySelectorAll('p'));}}
+blocks=blocks.filter(function(b){return b.textContent.trim().length>1&&!blocks.some(function(o){return o!==b&&b.contains&&b.contains(o);});});
+var token={};window.__eveSpeak=token;var i=0,cur=null,started=false;
+var lang=document.documentElement.lang||navigator.language;
+function mark(b,on){if(b&&b.classList)b.classList.toggle('speaking',on);}
+function done(){mark(cur,false);if(window.__eveSpeak===token){window.__eveSpeak=null;
+if(R&&R.speakButton)R.speakButton.textContent='소리 내어 읽기';console.log('__eve_read__:speakend');}}
+function next(){mark(cur,false);if(i>=blocks.length||window.__eveSpeak!==token){done();return;}
+cur=blocks[i++];mark(cur,true);if(cur.scrollIntoView)cur.scrollIntoView({block:'center',behavior:'smooth'});
+var u=new SpeechSynthesisUtterance(cur.textContent.trim().slice(0,4000));u.lang=lang;
+u.onstart=function(){started=true;};u.onend=next;
+u.onerror=function(e){if(e.error==='interrupted'||e.error==='canceled')return;
+if(/unavailable|not-allowed/.test(e.error)){console.log('__eve_read__:novoice');window.__eveSpeak=token;done();return;}next();};
+ss.speak(u);}
+if(!blocks.length){done();return;}
+if(R&&R.speakButton)R.speakButton.textContent='멈추기';
+setTimeout(function(){if(!started&&window.__eveSpeak===token){ss.cancel();console.log('__eve_read__:novoice');done();}},3000);
+next();})()"#;
+
+/// 소리 내어 읽기를 멈춘다
+pub const SPEAK_STOP_JS: &str = "(function(){window.__eveSpeak=null;window.speechSynthesis&&speechSynthesis.cancel();\
+var R=window.__eveReader;if(R){if(R.speakButton)R.speakButton.textContent='소리 내어 읽기';\
+[].forEach.call(R.body.querySelectorAll('.speaking'),function(b){b.classList.remove('speaking');});}})()";
+
 /// 읽기 모드의 본문 글 (덮개가 없으면 빈 글)
 pub const ARTICLE_TEXT_JS: &str = "window.__eveReader?window.__eveReader.body.innerText:''";
 
@@ -114,8 +146,12 @@ pub enum ReadSignal {
     Close,
     /// 덮개의 "AI 요약"
     Summary,
-    /// 덮개의 "소리 내어 읽기"
+    /// 덮개의 "소리 내어 읽기" (읽는 중이면 멈추기)
     Speak,
+    /// 다 읽었다 (또는 멈췄다)
+    SpeakEnd,
+    /// 쓸 수 있는 음성이 없다
+    NoVoice,
 }
 
 pub fn parse_read(msg: &str) -> Option<ReadSignal> {
@@ -125,6 +161,8 @@ pub fn parse_read(msg: &str) -> Option<ReadSignal> {
         "close" => ReadSignal::Close,
         "summary" => ReadSignal::Summary,
         "speak" => ReadSignal::Speak,
+        "speakend" => ReadSignal::SpeakEnd,
+        "novoice" => ReadSignal::NoVoice,
         _ => return None,
     })
 }
@@ -140,6 +178,8 @@ mod tests {
         assert_eq!(parse_read("__eve_read__:close"), Some(ReadSignal::Close));
         assert_eq!(parse_read("__eve_read__:summary"), Some(ReadSignal::Summary));
         assert_eq!(parse_read("__eve_read__:speak"), Some(ReadSignal::Speak));
+        assert_eq!(parse_read("__eve_read__:speakend"), Some(ReadSignal::SpeakEnd));
+        assert_eq!(parse_read("__eve_read__:novoice"), Some(ReadSignal::NoVoice));
         assert_eq!(parse_read("__eve_read__:other"), None);
         assert_eq!(parse_read("hello"), None);
     }
@@ -174,5 +214,16 @@ mod tests {
     fn article_text_is_capped() {
         let t = article_for_ai(&"가".repeat(MAX_ARTICLE + 50));
         assert_eq!(t.chars().count(), MAX_ARTICLE);
+    }
+
+    #[test]
+    fn speech_reads_paragraph_by_paragraph() {
+        assert!(SPEAK_JS.contains("speechSynthesis.cancel()"), "앞서 읽던 것을 멈추고 시작");
+        for part in
+            ["SpeechSynthesisUtterance", "onend=next", "__eve_read__:novoice", "__eve_read__:speakend", "onstart"]
+        {
+            assert!(SPEAK_JS.contains(part), "{part}");
+        }
+        assert!(SPEAK_STOP_JS.contains("cancel()") && SPEAK_STOP_JS.contains("__eveSpeak=null"));
     }
 }

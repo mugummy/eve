@@ -405,6 +405,8 @@ struct Browser {
     /// 읽기 모드가 열리면 요약할 탭 / 요약 진행
     summary_after_open: HashSet<TabId>,
     summary: Option<reader::SumJob>,
+    /// 소리 내어 읽는 탭
+    speaking: Option<TabId>,
     /// `EVE_DEBUG`: Eve 스크립트의 진단 메시지를 출력
     debug: bool,
     /// 연기 시험 (`--smoke`): 단계와 결과
@@ -786,6 +788,7 @@ impl Browser {
             reader_asked: HashSet::new(),
             summary_after_open: HashSet::new(),
             summary: None,
+            speaking: None,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
@@ -1402,6 +1405,7 @@ impl Browser {
         if index != self.active {
             self.zap_end();
             self.clean_left(None);
+            self.speak_stop();
             self.capture_thumb(self.active);
             let leaving = self.tabs.get(self.active).and_then(|t| t.page);
             self.focus_page(leaving, false);
@@ -2499,6 +2503,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             zapping: self.zapping.is_some_and(|z| self.tabs.get(self.active).is_some_and(|t| t.id == z)),
             clean: self.clean.view(self.tabs.get(self.active).map(|t| t.id)),
             reading: self.active_reading(),
+            speaking: self.active_speaking(),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2971,7 +2976,9 @@ impl Browser {
             | Command::AiCleanApply
             | Command::AiCleanUndo
             | Command::ToggleReader
-            | Command::AiSummarize => {}
+            | Command::AiSummarize
+            | Command::ReadAloud
+            | Command::ReadAloudStop => {}
             // 다운로드 명령은 위의 `download_command`가 이미 처리했다
             Command::ToggleDownloads
             | Command::Download(..)

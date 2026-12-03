@@ -76,6 +76,9 @@ pub enum Command {
     ToggleReader,
     /// AI로 이 페이지 요약 (읽기 모드 맨 위에)
     AiSummarize,
+    /// 소리 내어 읽기 시작 / 멈추기
+    ReadAloud,
+    ReadAloudStop,
     /// 제안한 로그인을 저장 / 안 함
     SaveLogin,
     DismissLogin,
@@ -911,6 +914,24 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             Icon::Sparkle,
             cmd(Command::AiSummarize),
         ));
+        if !f.speaking {
+            cmds.push(c(
+                "소리 내어 읽기",
+                "read aloud speak tts 소리 내어 읽기 음성 듣기",
+                "",
+                Icon::Speaker,
+                cmd(Command::ReadAloud),
+            ));
+        }
+    }
+    if f.speaking {
+        cmds.push(c(
+            "소리 내어 읽기 멈추기",
+            "stop speaking tts 소리 내어 읽기 멈추기 그만",
+            "",
+            Icon::Muted,
+            cmd(Command::ReadAloudStop),
+        ));
     }
     if f.url.starts_with("http") {
         if f.os_engine.is_some() {
@@ -1240,6 +1261,7 @@ mod tests {
             zapping: false,
             clean: None,
             reading: false,
+            speaking: false,
         }
     }
 
@@ -1280,6 +1302,14 @@ mod tests {
             Some("읽기 모드 닫기")
         );
         assert!(find(&build(&f, TabLayout::Vertical, false, false, true, "요약"), &Command::AiSummarize).is_some());
+        assert!(find(&build(&f, TabLayout::Vertical, false, false, true, "소리 내어"), &Command::ReadAloud).is_some());
+        assert!(
+            find(&build(&f, TabLayout::Vertical, false, false, true, "소리 내어"), &Command::ReadAloudStop).is_none()
+        );
+        f.speaking = true;
+        let r = build(&f, TabLayout::Vertical, false, false, true, "소리 내어");
+        assert!(find(&r, &Command::ReadAloud).is_none(), "읽는 중이면 멈추기만");
+        assert_eq!(find(&r, &Command::ReadAloudStop).as_deref(), Some("소리 내어 읽기 멈추기"));
     }
 
     #[test]

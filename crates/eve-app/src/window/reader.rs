@@ -41,6 +41,8 @@ impl Browser {
     pub(super) fn reader_command(&mut self, c: &Command) -> bool {
         match c {
             Command::ToggleReader => self.toggle_reader(),
+            Command::ReadAloud => self.speak_start(),
+            Command::ReadAloudStop => self.speak_stop(),
             Command::AiSummarize => {
                 if self.active_reading() {
                     let id = self.tabs[self.active].id;
@@ -84,6 +86,38 @@ impl Browser {
         self.reader_asked.remove(&tab);
         self.summary_after_open.remove(&tab);
         self.summary_stop(tab);
+        if self.speaking == Some(tab) {
+            // 페이지가 바뀌면 크롬 엔진이 음성을 멈춘다
+            self.speaking = None;
+        }
+    }
+
+    fn speak_start(&mut self) {
+        let Some(t) = self.tabs.get(self.active) else { return };
+        if t.os_live {
+            return self.reader_note("OS 엔진 탭에서는 소리 내어 읽기를 쓸 수 없습니다");
+        }
+        let id = t.id;
+        let Some(p) = self.active_page() else { return };
+        self.speak_stop();
+        self.run_js(Some(p), reader::SPEAK_JS);
+        self.speaking = Some(id);
+        self.window.request_redraw();
+    }
+
+    /// 소리 내어 읽기를 멈춘다 (읽는 중이 아니면 아무 일도 없다). 탭 전환·이동·읽기 모드 닫기에서도 부른다
+    pub(super) fn speak_stop(&mut self) {
+        if let Some(id) = self.speaking.take() {
+            if let Some(p) = self.pages.page(id) {
+                self.run_js(Some(p), reader::SPEAK_STOP_JS);
+            }
+            self.window.request_redraw();
+        }
+    }
+
+    /// 지금 탭에서 읽는 중인가
+    pub(super) fn active_speaking(&self) -> bool {
+        self.tabs.get(self.active).is_some_and(|t| self.speaking == Some(t.id))
     }
 
     /// 그 탭의 요약을 멈춘다
@@ -181,10 +215,23 @@ impl Browser {
             ReadSignal::Close if open => {
                 self.reading.remove(&tab);
                 self.summary_stop(tab);
+                if self.speaking == Some(tab) {
+                    self.speak_stop();
+                }
             }
             ReadSignal::Summary if open => self.start_summary(tab),
-            // 소리 내어 읽기는 다음 작업에서 잇는다
-            ReadSignal::Speak => {}
+            ReadSignal::Speak if open => {
+                if self.speaking == Some(tab) {
+                    self.speak_stop();
+                } else if self.tabs.get(self.active).is_some_and(|t| t.id == tab) {
+                    self.speak_start();
+                }
+            }
+            ReadSignal::SpeakEnd if self.speaking == Some(tab) => self.speaking = None,
+            ReadSignal::NoVoice if self.speaking == Some(tab) => {
+                self.speaking = None;
+                self.reader_note("이 컴퓨터에 쓸 수 있는 음성이 없습니다");
+            }
             _ => {}
         }
         self.window.request_redraw();
