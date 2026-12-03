@@ -922,7 +922,7 @@ impl Browser {
         self.ai.theme_state = eve_ui::AiThemeState::Idle;
     }
 
-    fn save_extensions(&self) {
+    pub(super) fn save_extensions(&self) {
         let Some(p) = &self.ai.ext_path else { return };
         let text = ext::save_all(&self.exts);
         if let Err(e) = std::fs::write(p, text) {
@@ -1063,17 +1063,25 @@ impl Browser {
                     }
                     self.exts.push(e);
                     self.save_extensions();
+                    self.ext_load(self.exts.len() - 1);
                 }
             }
             C::ExtToggle(i) => {
                 if let Some(e) = self.exts.get_mut(*i) {
                     e.enabled = !e.enabled;
+                    let (id, on) = (e.id.clone(), e.enabled);
+                    if on {
+                        self.ext_load(*i);
+                    } else {
+                        self.ext_unload(&id);
+                    }
                 }
                 self.save_extensions();
             }
             C::ExtDelete(i) => {
                 if *i < self.exts.len() {
-                    self.exts.remove(*i);
+                    let e = self.exts.remove(*i);
+                    self.ext_forget(&e.id);
                 }
                 self.save_extensions();
             }

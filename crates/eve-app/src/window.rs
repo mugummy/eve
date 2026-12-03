@@ -54,6 +54,7 @@ mod agent;
 mod compose;
 mod custom;
 mod dl;
+mod exts;
 mod hooks;
 mod input;
 mod pages;
@@ -373,6 +374,12 @@ struct Browser {
     web_dark: bool,
     watch_logins: bool,
     exts: Vec<eve_ai::ext::Extension>,
+    /// 확장 브라우저 코드 실행기
+    ext_host: eve_ext::Host,
+    /// 확장에 보낼 사건 (대상 확장, 사건). `None`은 모두에게
+    ext_queue: std::collections::VecDeque<(Option<String>, eve_ext::Event)>,
+    /// 첫 루프에서 확장들을 올렸는가
+    ext_started: bool,
     /// `EVE_DEBUG`: Eve 스크립트의 진단 메시지를 출력
     debug: bool,
     /// 연기 시험 (`--smoke`): 단계와 결과
@@ -737,6 +744,9 @@ impl Browser {
             web_dark: cfg.web_dark,
             watch_logins,
             exts,
+            ext_host: eve_ext::Host::new(),
+            ext_queue: std::collections::VecDeque::new(),
+            ext_started: false,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
@@ -1120,8 +1130,10 @@ impl Browser {
 
     fn new_tab(&mut self, url: Url) {
         let tab = self.make_tab(url);
+        let id = tab.id;
         self.tabs.push(tab);
         self.activate(self.tabs.len() - 1);
+        self.ext_tab_created(id);
     }
 
     fn index_of(&self, id: TabId) -> Option<usize> {
@@ -1636,6 +1648,7 @@ impl Browser {
             self.tiles.clear();
         }
         self.close_page_of(gone.id);
+        self.ext_event(None, eve_ext::Event::TabClosed(gone.id));
         if self.tabs.is_empty() {
             if self.spaces.len() == 1 {
                 return Flow::Exit;
@@ -1848,6 +1861,14 @@ impl Browser {
             self.run_media(cmd);
             return Some(Flow::Continue);
         }
+        if cmd
+            && m.shift_key()
+            && !m.alt_key()
+            && let Some(c) = exts::key_char(code)
+            && self.ext_key(c)
+        {
+            return Some(Flow::Continue);
+        }
         match code {
             KeyCode::Escape if self.peek.is_some() && !self.chrome.address_open() => self.close_peek(),
             KeyCode::KeyD if cmd && !m.shift_key() => {
@@ -1972,6 +1993,7 @@ impl Browser {
             self.frames.activity(Instant::now());
         }
         let events = self.pages.update();
+        self.ext_pump();
         let mut redraw = false;
         let mut logins = Vec::new();
         for (tab, ev) in events {
@@ -2128,6 +2150,7 @@ impl Browser {
             }
             PageEvent::LoadFinished { .. } => {
                 self.inject(page, &url, LoadPhase::Finished);
+                self.ext_tab_updated(tab);
                 if url.starts_with("http") {
                     let title = self.pages.state(tab).map(|s| s.title.clone()).unwrap_or_default();
                     settings::remember(&mut self.history, &url, &title);
@@ -2215,6 +2238,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         if kind != OpenKind::BackgroundTab {
             self.activate(self.tabs.len() - 1);
         }
+        self.ext_tab_created(id);
         self.window.request_redraw();
     }
 
@@ -2341,6 +2365,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         });
         let ext_views = self.ext_views();
         let settings_view = self.settings_view();
+        let ext_bar = self.ext_bar();
         let perm_rows = self.perm_rows();
         let ai_base = self.chrome.ai.open.then(|| self.ai_view_base());
         let ai_view = ai_base.map(|mut v| {
@@ -2384,7 +2409,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             passwords: &passwords,
             downloads: Some(&dl_view),
             settings: settings_view.as_ref(),
-            ext: None,
+            ext: ext_bar.as_ref(),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2597,14 +2622,21 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
 
 impl Browser {
     fn command(&mut self, c: Command) -> Flow {
-        if self.ai_command(&c) || self.update_command(&c) || self.download_command(&c) || self.custom_command(&c) {
+        if self.ai_command(&c)
+            || self.ext_command(&c)
+            || self.update_command(&c)
+            || self.download_command(&c)
+            || self.custom_command(&c)
+        {
             return Flow::Continue;
         }
         match c {
-            // 확장 UI 명령: 확장 실행기 연결(다음 작업)에서 처리한다
-            Command::ToggleExtPanel | Command::ExtButton(_) | Command::ExtUi { .. } | Command::ExtCommand { .. } => {}
-            // 꾸미기·AI 테마 명령은 위의 `custom_command`·`ai_command`가 이미 처리했다
-            Command::OpenSettings(_)
+            // 꾸미기·AI 테마·확장 명령은 위의 `custom_command`·`ai_command`·`ext_command`가 이미 처리했다
+            Command::ToggleExtPanel
+            | Command::ExtButton(_)
+            | Command::ExtUi { .. }
+            | Command::ExtCommand { .. }
+            | Command::OpenSettings(_)
             | Command::CloseSettings
             | Command::SetStyle(_)
             | Command::SetMode(_)
