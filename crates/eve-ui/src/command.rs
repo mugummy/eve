@@ -122,10 +122,26 @@ pub enum Command {
     AiSetup(AiSetup),
     /// 말로 설명한 확장을 만든다
     AiMakeExtension(String),
-    /// 검토한 확장을 설치 (사용자가 고친 JS·CSS)
+    /// 검토한 확장을 설치 (사용자가 고친 JS·CSS·브라우저 코드)
     ExtInstall {
         js: String,
         css: String,
+        background: String,
+    },
+    /// 확장 패널 열기·닫기 (팔레트 "확장 패널")
+    ToggleExtPanel,
+    /// 확장 버튼 패널에서 이 확장을 열었다 (`button` 사건)
+    ExtButton(String),
+    /// 확장 패널의 조작 (버튼·항목은 value 없음, 토글은 "true"/"false", 입력은 글)
+    ExtUi {
+        ext: String,
+        id: String,
+        value: Option<String>,
+    },
+    /// 확장이 팔레트에 더한 명령
+    ExtCommand {
+        ext: String,
+        id: String,
     },
     /// 만든 확장을 버린다 / 다시 만든다
     ExtDiscard,
@@ -738,6 +754,18 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         Run::Prefill("확장 만들기 "),
     ));
     cmds.push(c("확장 관리", "extensions manage 확장 목록", "", Icon::Puzzle, cmd(Command::ShowExtensions)));
+    if f.ext.is_some_and(|e| !e.entries.is_empty()) {
+        cmds.push(c("확장 패널", "extensions panel 확장 버튼 패널", "", Icon::Puzzle, cmd(Command::ToggleExtPanel)));
+    }
+    for (ext, id, title) in f.ext.map(|e| e.commands.as_slice()).unwrap_or(&[]) {
+        cmds.push(c(
+            title,
+            "extension command 확장 명령",
+            "",
+            Icon::Puzzle,
+            cmd(Command::ExtCommand { ext: ext.clone(), id: id.clone() }),
+        ));
+    }
     cmds.push(c("업데이트 확인", "update 업데이트 새 버전", "", Icon::Reload, cmd(Command::UpdateCheckNow)));
     cmds.push(c("Eve 정보", "about version license 버전 라이선스 정보", "", Icon::Sparkle, cmd(Command::ShowAbout)));
     cmds.push(c(
@@ -1081,7 +1109,35 @@ mod tests {
             see_through: false,
             desk: None,
             info: None,
+            ext: None,
         }
+    }
+
+    #[test]
+    fn palette_lists_extension_commands() {
+        let spaces = ["개인".to_string()];
+        let ext = crate::extbar::ExtBarView {
+            entries: vec![crate::extbar::ExtEntryView {
+                ext: "memo".into(),
+                name: "메모".into(),
+                title: "메모".into(),
+                icon: Icon::Note,
+                panel: vec![],
+            }],
+            commands: vec![("memo".into(), "new".into(), "메모: 새 메모".into())],
+        };
+        let mut f = frame(&[], &[], &spaces);
+        f.ext = Some(&ext);
+        let run = |q: &str| build(&f, TabLayout::Vertical, false, false, true, q);
+        let r = run("새 메모");
+        assert!(
+            matches!(&r[0].run, Run::Act(Action::Command(Command::ExtCommand { ext, id })) if ext == "memo" && id == "new"),
+            "{}",
+            r[0].title
+        );
+        assert_eq!(r[0].title, "메모: 새 메모");
+        let r = run("확장 패널");
+        assert!(matches!(r[0].run, Run::Act(Action::Command(Command::ToggleExtPanel))), "{}", r[0].title);
     }
 
     #[test]

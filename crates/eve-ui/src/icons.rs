@@ -55,6 +55,16 @@ pub enum Icon {
     Pause,
     /// 재생·계속: 세모
     Play,
+    /// 별 (확장 아이콘)
+    Star,
+    /// 번개 (확장 아이콘)
+    Bolt,
+    /// 목록: 세 줄과 점 (확장 아이콘)
+    List,
+    /// 시계 (확장 아이콘)
+    Clock,
+    /// 메모: 접힌 종이 (확장 아이콘)
+    Note,
 }
 
 /// 24×24 좌표를 `rect` 안으로 옮긴다.
@@ -290,6 +300,40 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Play => {
             poly(p, rect, &[(8.0, 5.5), (18.5, 12.0), (8.0, 18.5), (8.0, 5.5)], stroke);
+        }
+        Icon::Star => {
+            let pts: Vec<(f32, f32)> = (0..=10)
+                .map(|k| {
+                    let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
+                    let r = if k % 2 == 0 { 8.5 } else { 3.8 };
+                    (12.0 + r * a.cos(), 12.8 + r * a.sin())
+                })
+                .collect();
+            poly(p, rect, &pts, stroke);
+        }
+        Icon::Bolt => {
+            poly(
+                p,
+                rect,
+                &[(13.5, 3.5), (6.5, 13.5), (11.5, 13.5), (10.5, 20.5), (17.5, 10.5), (12.5, 10.5), (13.5, 3.5)],
+                stroke,
+            );
+        }
+        Icon::List => {
+            for y in [7.0, 12.0, 17.0] {
+                p.circle_filled(map(rect, 5.5, y), 1.1 * s, color);
+                poly(p, rect, &[(9.0, y), (19.5, y)], stroke);
+            }
+        }
+        Icon::Clock => {
+            p.circle_stroke(map(rect, 12.0, 12.0), 8.0 * s, stroke);
+            poly(p, rect, &[(12.0, 7.5), (12.0, 12.0), (15.5, 14.0)], stroke);
+        }
+        Icon::Note => {
+            poly(p, rect, &[(6.0, 4.5), (14.5, 4.5), (18.5, 8.5), (18.5, 19.5), (6.0, 19.5), (6.0, 4.5)], stroke);
+            poly(p, rect, &[(14.5, 4.5), (14.5, 8.5), (18.5, 8.5)], stroke);
+            poly(p, rect, &[(9.0, 12.5), (15.5, 12.5)], stroke);
+            poly(p, rect, &[(9.0, 15.5), (13.5, 15.5)], stroke);
         }
         Icon::Puzzle => {
             // 사각형 몸통 + 위·오른쪽 혹

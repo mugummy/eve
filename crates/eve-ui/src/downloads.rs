@@ -195,7 +195,7 @@ pub(crate) fn button(ui: &mut Ui, lk: &Look, r: Rect, v: &DownloadsView, open: b
 }
 
 /// 패널 자리: 레일 버튼이면 오른쪽에, 위쪽이면 아래에, 아래쪽이면 위에 붙인다. 화면 밖으로 나가지 않는다
-fn place(screen: Rect, anchor: Rect, w: f32, h: f32) -> Rect {
+pub(crate) fn place(screen: Rect, anchor: Rect, w: f32, h: f32) -> Rect {
     let gap = 6.0;
     let anchor = if anchor.is_positive() {
         anchor
@@ -412,7 +412,20 @@ pub(crate) fn panel(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// 버튼이 보이는 다운로드 정보 (다른 모듈의 시험에서도 쓴다)
+    pub(crate) fn shown_view() -> DownloadsView {
+        DownloadsView {
+            items: vec![],
+            more: 0,
+            progress: None,
+            running: 0,
+            show_button: true,
+            unseen: false,
+            folder: String::new(),
+        }
+    }
+
     use super::*;
 
     fn view(status: DlStatus) -> DownloadView {

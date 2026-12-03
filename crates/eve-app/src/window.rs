@@ -2384,6 +2384,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             passwords: &passwords,
             downloads: Some(&dl_view),
             settings: settings_view.as_ref(),
+            ext: None,
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2600,6 +2601,8 @@ impl Browser {
             return Flow::Continue;
         }
         match c {
+            // 확장 UI 명령: 확장 실행기 연결(다음 작업)에서 처리한다
+            Command::ToggleExtPanel | Command::ExtButton(_) | Command::ExtUi { .. } | Command::ExtCommand { .. } => {}
             // 꾸미기·AI 테마 명령은 위의 `custom_command`·`ai_command`가 이미 처리했다
             Command::OpenSettings(_)
             | Command::CloseSettings

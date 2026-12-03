@@ -62,6 +62,8 @@ pub struct ExtDraft {
     pub perms: Vec<(PermLevel, String)>,
     pub js: String,
     pub css: String,
+    /// 브라우저 코드 (확장 실행기에서 돈다). 없으면 빈 글
+    pub background: String,
     /// 새로 만들 때마다 바뀐다 (고치던 코드를 새 것으로 바꿀 때 쓴다)
     pub rev: u64,
 }
@@ -135,8 +137,8 @@ pub struct AiUi {
     /// 다음 프레임에 권한 설정을 연다
     want_perms: bool,
     code_open: bool,
-    /// 고치는 중인 확장 코드 (rev, js, css)
-    code: Option<(u64, String, String)>,
+    /// 고치는 중인 확장 코드 (rev, js, css, 브라우저 코드)
+    code: Option<(u64, String, String, String)>,
     focus_input: bool,
 }
 
@@ -1193,7 +1195,7 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
 fn draft_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, d: &ExtDraft, body: Rect, out: &mut Vec<Action>) {
     let pad = 14.0;
     if st.code.as_ref().is_none_or(|c| c.0 != d.rev) {
-        st.code = Some((d.rev, d.js.clone(), d.css.clone()));
+        st.code = Some((d.rev, d.js.clone(), d.css.clone(), d.background.clone()));
         st.code_open = false;
     }
     // 아래 버튼
@@ -1202,8 +1204,12 @@ fn draft_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, d: &ExtDraft, body: Rect, o
     let (install, r) = text_btn(ui, lk, pos2(body.max.x - pad, by), "설치", true, true, "install");
     let (retry, r2) = text_btn(ui, lk, pos2(r.min.x - 8.0, by), "다시 만들기", false, true, "retry");
     let (discard, _) = text_btn(ui, lk, pos2(r2.min.x - 8.0, by), "버리기", false, true, "discard");
-    if install && let Some((_, js, css)) = &st.code {
-        out.push(Action::Command(Command::ExtInstall { js: js.clone(), css: css.clone() }));
+    if install && let Some((_, js, css, background)) = &st.code {
+        out.push(Action::Command(Command::ExtInstall {
+            js: js.clone(),
+            css: css.clone(),
+            background: background.clone(),
+        }));
         st.code = None;
         st.ext_input.clear();
     }
@@ -1269,10 +1275,21 @@ fn draft_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, d: &ExtDraft, body: Rect, o
                     st.code_open = !st.code_open;
                 }
                 if st.code_open
-                    && let Some((_, js, css)) = st.code.as_mut()
+                    && let Some((_, js, css, background)) = st.code.as_mut()
                 {
-                    ui.add_space(6.0);
-                    code_box(ui, lk, js, "js", w, 240.0);
+                    let has_bg = !background.trim().is_empty();
+                    if !js.trim().is_empty() || !has_bg {
+                        ui.add_space(6.0);
+                        if has_bg {
+                            ui.label(egui::RichText::new("페이지 코드").size(11.5).color(lk.text_faint));
+                        }
+                        code_box(ui, lk, js, "js", w, 240.0);
+                    }
+                    if has_bg {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("브라우저 코드").size(11.5).color(lk.text_faint));
+                        code_box(ui, lk, background, "bg", w, 240.0);
+                    }
                     if !css.trim().is_empty() {
                         ui.add_space(6.0);
                         ui.label(egui::RichText::new("CSS").size(11.5).color(lk.text_faint));

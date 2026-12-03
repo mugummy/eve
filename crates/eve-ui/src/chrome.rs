@@ -16,6 +16,7 @@ use crate::ai::{self, AiUi, AiView};
 use crate::backdrop::{Backdrop, Depth, Look};
 use crate::command::{self, Command, HistoryView, PaletteState};
 use crate::downloads::{self, DownloadsView};
+use crate::extbar;
 use crate::icons::{self, Icon};
 use crate::memory::{self, MemoryView};
 use crate::settings;
@@ -139,6 +140,8 @@ pub struct Frame<'a> {
     pub downloads: Option<&'a DownloadsView>,
     /// 설정 창 (열려 있을 때만)
     pub settings: Option<&'a crate::settings::SettingsView>,
+    /// 확장 버튼·패널·팔레트 명령 (버튼·패널을 선언한 켜진 확장이 있을 때)
+    pub ext: Option<&'a crate::extbar::ExtBarView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +221,14 @@ pub struct ChromeState {
     pub downloads_panel: bool,
     /// 다운로드 버튼 자리 (패널을 붙일 곳, 버튼이 없으면 `Rect::NOTHING`)
     pub dl_anchor: Rect,
+    /// 확장 패널이 열려 있는가
+    pub ext_panel: bool,
+    /// 확장 패널에서 보고 있는 확장 (None이면 목록)
+    pub ext_open: Option<String>,
+    /// 확장 버튼 자리 (버튼이 없으면 `Rect::NOTHING`)
+    pub ext_anchor: Rect,
+    /// 확장 패널 입력칸에 쓰는 중인 글 ((확장, 입력 id) → 글)
+    pub(crate) ext_inputs: std::collections::HashMap<(String, String), String>,
     /// 설정 창의 AI 테마 입력칸
     pub settings_draft: String,
     /// 설정 창 자리 (그렸을 때)
@@ -244,6 +255,10 @@ impl Default for ChromeState {
             site_panel: false,
             downloads_panel: false,
             dl_anchor: Rect::NOTHING,
+            ext_panel: false,
+            ext_open: None,
+            ext_anchor: Rect::NOTHING,
+            ext_inputs: Default::default(),
             settings_draft: String::new(),
             settings_card: Rect::NOTHING,
             settings_scroll: None,
@@ -432,6 +447,25 @@ pub fn draw(
                 None => st.downloads_panel = false,
             },
             _ => st.downloads_panel = false,
+        }
+    }
+    if st.ext_panel {
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        match f.ext.filter(|v| !v.entries.is_empty()) {
+            Some(v) if !esc => match extbar::panel(ui, lk, st, v, &mut out) {
+                Some(card) => {
+                    covers.push(card);
+                    let clicked_out = ui.input(|i| i.pointer.primary_clicked())
+                        && ui
+                            .input(|i| i.pointer.interact_pos())
+                            .is_some_and(|p| !card.contains(p) && !st.ext_anchor.contains(p));
+                    if clicked_out {
+                        st.ext_panel = false;
+                    }
+                }
+                None => st.ext_panel = false,
+            },
+            _ => st.ext_panel = false,
         }
     }
     if let (Some(r), Some(v)) = (ai_rect, f.ai.as_ref()) {
@@ -793,6 +827,14 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
             st.downloads_panel = !st.downloads_panel;
         }
     }
+    st.ext_anchor = Rect::NOTHING;
+    if let Some(v) = f.ext.filter(|v| !v.entries.is_empty()) {
+        y += 32.0 + space::XS;
+        st.ext_anchor = row(y);
+        if extbar::button(ui, pal, row(y), st.ext_panel) {
+            extbar::toggle(st, v, out);
+        }
+    }
     y += 32.0 + space::L;
 
     // 탭 타일 (40×40). 선택 강조는 이전 탭에서 미끄러져 온다.
@@ -1101,6 +1143,15 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     ) {
         out.push(Action::Command(Command::ToggleAiPanel));
     }
+    // 확장: 도구 줄의 AI 왼쪽 (맨 위 줄은 창 버튼·탐색 버튼·다운로드로 차 있다)
+    st.ext_anchor = Rect::NOTHING;
+    if let Some(v) = f.ext.filter(|v| !v.entries.is_empty()) {
+        let r = Rect::from_min_size(pos2(inner.max.x - 160.0 - 4.0 * space::XS, b), vec2(32.0, 32.0));
+        st.ext_anchor = r;
+        if extbar::button(ui, pal, r, st.ext_panel) {
+            extbar::toggle(st, v, out);
+        }
+    }
     if let Some(m) = &f.memory {
         let (r, clicked) = memory::total_label(ui, pal, m, pos2(inner.min.x - 6.0, b + 16.0), Align2::LEFT_CENTER);
         st.mem_anchor = r;
@@ -1284,6 +1335,14 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
             st.downloads_panel = !st.downloads_panel;
         }
     }
+    st.ext_anchor = Rect::NOTHING;
+    if let Some(v) = f.ext.filter(|v| !v.entries.is_empty()) {
+        right -= 32.0;
+        st.ext_anchor = btn(right);
+        if extbar::button(ui, pal, btn(right), st.ext_panel) {
+            extbar::toggle(st, v, out);
+        }
+    }
     right -= 32.0;
     if ai::button(ui, pal, btn(right), st.ai.open) {
         out.push(Action::Command(Command::ToggleAiPanel));
@@ -1438,6 +1497,18 @@ pub(crate) mod tests {
         settings: Option<&crate::settings::SettingsView>,
         inputs: Vec<Vec<egui::Event>>,
     ) -> Vec<Shot> {
+        frames_ext(size, st, downloads, settings, None, inputs)
+    }
+
+    /// `frames`에 확장 UI까지
+    pub(crate) fn frames_ext(
+        size: egui::Vec2,
+        st: &mut ChromeState,
+        downloads: Option<&DownloadsView>,
+        settings: Option<&crate::settings::SettingsView>,
+        ext: Option<&crate::extbar::ExtBarView>,
+        inputs: Vec<Vec<egui::Event>>,
+    ) -> Vec<Shot> {
         // 디자인 값은 전역이다: 그것을 바꾸는 시험과 겹치지 않게 (기본값으로 그린다)
         let _g = crate::tokens::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
@@ -1473,6 +1544,7 @@ pub(crate) mod tests {
             ai: None,
             downloads,
             settings,
+            ext,
         };
         let mut shots = Vec::new();
         for (n, events) in inputs.into_iter().enumerate() {

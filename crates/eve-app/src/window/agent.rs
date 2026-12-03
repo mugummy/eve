@@ -843,6 +843,7 @@ impl Browser {
                     perms: ext::permissions(&e).into_iter().map(|p| (level(p.level), p.label)).collect(),
                     js: e.js.clone(),
                     css: e.css.clone(),
+                    background: e.background.clone(),
                     rev: self.ai.rev,
                 };
                 self.ai.draft = Some((e, d));
@@ -1048,10 +1049,11 @@ impl Browser {
                 self.ai_make_extension(req);
             }
             C::ExtDiscard => self.ai.draft = None,
-            C::ExtInstall { js, css } => {
+            C::ExtInstall { js, css, background } => {
                 if let Some((mut e, _)) = self.ai.draft.take() {
                     e.js = js.clone();
                     e.css = css.clone();
+                    e.background = background.clone();
                     // 지금 페이지에 맞으면 바로 넣는다
                     if let Some(p) = self.active_page()
                         && let Some(u) = self.page_url(p)
