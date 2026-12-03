@@ -54,6 +54,8 @@ pub struct SettingsView {
     pub controls_right: bool,
     pub focus: bool,
     pub window_wallpaper: bool,
+    /// 글자를 고르면 검색 칩
+    pub pick_chip: bool,
     pub ai: AiThemeState,
     /// AI를 쓸 수 있게 설정했는가
     pub ai_ready: bool,
@@ -620,6 +622,10 @@ fn tabs_page(ui: &mut Ui, lk: &Look, v: &SettingsView, out: &mut Vec<Action>) {
     if crate::site::switch(ui, lk, ctrl(r, 36.0, 20.0), v.window_wallpaper, Id::unique("eve-set-wall")) {
         cmd(Command::ToggleWindowWallpaper);
     }
+    let r = row(ui, lk, ROW_H, "글자를 고르면 검색 칩", "페이지에서 고른 글을 검색·번역·AI에게 묻기", 36.0, false);
+    if crate::site::switch(ui, lk, ctrl(r, 36.0, 20.0), v.pick_chip, Id::unique("eve-set-pick")) {
+        cmd(Command::TogglePickChip);
+    }
 }
 
 #[cfg(test)]
@@ -646,6 +652,7 @@ mod tests {
             controls_right: false,
             focus: false,
             window_wallpaper: false,
+            pick_chip: true,
             ai: AiThemeState::Idle,
             ai_ready: true,
         }
@@ -680,6 +687,22 @@ mod tests {
         let mut s = st();
         s.settings_scroll = scroll;
         commands(&frames(BIG, &mut s, None, Some(v), click_at(r.center())))
+    }
+
+    /// 이름이 `text`인 줄의 오른쪽 끝 스위치를 누른 명령 (스위치 자리를 오른쪽부터 찾는다)
+    fn click_switch(v: &SettingsView, text: &str) -> Vec<Command> {
+        let mut s = st();
+        let first = frames(BIG, &mut s, None, Some(v), vec![vec![], vec![]]);
+        let y = first[1].visible(text).unwrap_or_else(|| panic!("'{text}'이 보이지 않음")).center().y + 9.0;
+        let card = s.settings_card;
+        for dx in (20..80).step_by(6) {
+            let mut s = st();
+            let c = commands(&frames(BIG, &mut s, None, Some(v), click_at(egui::pos2(card.max.x - dx as f32, y))));
+            if !c.is_empty() {
+                return c;
+            }
+        }
+        vec![]
     }
 
     #[test]
@@ -734,6 +757,8 @@ mod tests {
         assert_eq!(c, [Command::SetLayout(TabLayout::Top)]);
         let c = click_text(&tabs, None, "오른쪽");
         assert_eq!(c, [Command::ToggleControlsSide]);
+        let c = click_switch(&tabs, "글자를 고르면 검색 칩");
+        assert_eq!(c, [Command::TogglePickChip]);
     }
 
     /// 흐림 줄의 오른쪽 절반을 이곳저곳 누른 명령

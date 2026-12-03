@@ -380,7 +380,7 @@ pub fn parse_login_signal(msg: &str) -> Option<LoginSignal> {
     (!p.is_empty()).then_some(LoginSignal::Submitted(u, p))
 }
 
-fn percent_decode(s: &str) -> Option<String> {
+pub(crate) fn percent_decode(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

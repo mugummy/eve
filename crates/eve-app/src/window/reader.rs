@@ -12,7 +12,7 @@ use eve_ui::Command;
 
 use super::Browser;
 use super::agent::{Job, JobMsg, Slot, js_slot, spawn_chat};
-use crate::reader::{self, ReadSignal};
+use crate::reader::{self, PickAct, ReadSignal};
 use crate::tabs::TabId;
 
 /// AI 요약 진행
@@ -32,6 +32,47 @@ impl SumJob {
 }
 
 impl Browser {
+    /// 글자 고르기 칩을 켜고 끈다. 열려 있는 웹 페이지에도 바로 적용한다
+    pub(super) fn toggle_pick_chip(&mut self) {
+        self.pick_chip = !self.pick_chip;
+        let js = if self.pick_chip { reader::PICK_JS } else { reader::PICK_OFF_JS };
+        let pages: Vec<_> =
+            self.tabs.iter().filter(|t| t.url.starts_with("http")).filter_map(|t| self.pages.page(t.id)).collect();
+        for p in pages {
+            self.run_js(Some(p), js);
+        }
+    }
+
+    /// 칩에서 누른 동작. 지금 보는 탭에서, 칩이 켜져 있을 때만, 0.5초에 한 번만 받는다
+    pub(super) fn pick_signal(&mut self, tab: TabId, act: PickAct, text: String) {
+        if !self.pick_chip || self.tabs.get(self.active).map(|t| t.id) != Some(tab) {
+            return;
+        }
+        let now = Instant::now();
+        if self.pick_last.is_some_and(|t| now.duration_since(t).as_millis() < 500) {
+            return;
+        }
+        self.pick_last = Some(now);
+        match act {
+            PickAct::Search => {
+                if let Ok(u) = url::Url::parse(&eve_engine::search_url(&text)) {
+                    self.new_tab(u);
+                }
+            }
+            PickAct::Ask => {
+                self.chrome.ai.ask_about(&text);
+                self.focus_page(self.active_page(), false);
+                self.window.request_redraw();
+            }
+            PickAct::Translate => self.translate_pick(tab, text),
+        }
+    }
+
+    /// 고른 글 번역 (Task 5에서 채운다)
+    fn translate_pick(&mut self, _tab: TabId, _text: String) {
+        self.reader_note("AI 번역을 준비하고 있습니다");
+    }
+
     fn reader_note(&mut self, text: impl Into<String>) {
         self.note = Some((text.into(), Instant::now()));
         self.window.request_redraw();

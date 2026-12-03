@@ -63,6 +63,7 @@ impl Browser {
             controls_right: self.chrome.controls == eve_ui::ControlsSide::Right,
             focus: self.chrome.focus,
             window_wallpaper: self.window_wallpaper,
+            pick_chip: self.pick_chip,
             ai: self.ai.theme_state.clone(),
             ai_ready: self.ai_configured(),
         })

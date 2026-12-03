@@ -150,6 +150,12 @@ impl AiUi {
         self.focus_input = true;
     }
 
+    /// 패널을 열고 고른 글을 물을 준비를 한다 (보내지는 않는다)
+    pub fn ask_about(&mut self, text: &str) {
+        self.show(AiTab::Chat);
+        self.input = format!("이 글에 대해: «{}»\n", text.trim());
+    }
+
     /// 패널을 열고 권한 설정을 보여 준다
     pub fn show_permissions(&mut self) {
         self.open = true;
@@ -1324,6 +1330,14 @@ fn code_box(ui: &mut Ui, lk: &Look, text: &mut String, key: &str, w: f32, h: f32
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn ask_about_fills_input_without_sending() {
+        let mut a = AiUi::default();
+        a.ask_about("  고른 글 ");
+        assert!(a.open && a.tab == AiTab::Chat && a.focus_input);
+        assert_eq!(a.input, "이 글에 대해: «고른 글»\n");
+    }
     use super::*;
 
     #[test]

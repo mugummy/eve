@@ -81,6 +81,11 @@ pub fn resolve_input(input: &str) -> String {
     format!("{SEARCH_URL}{}", encode_query(t))
 }
 
+/// 글을 늘 검색한다 (주소처럼 보여도 열지 않는다: 페이지에서 고른 글)
+pub fn search_url(q: &str) -> String {
+    format!("{SEARCH_URL}{}", encode_query(q.trim()))
+}
+
 /// 검색어를 URL 쿼리에 넣을 수 있게 퍼센트 인코딩한다 (공백은 +).
 fn encode_query(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
@@ -106,6 +111,8 @@ mod tests {
             "https://duckduckgo.com/?q=%EB%9F%AC%EC%8A%A4%ED%8A%B8+%EB%B8%8C%EB%9D%BC%EC%9A%B0%EC%A0%80"
         );
         assert_eq!(resolve_input("rust"), "https://duckduckgo.com/?q=rust");
+        assert_eq!(search_url("example.com"), "https://duckduckgo.com/?q=example.com", "주소처럼 보여도 검색");
+        assert_eq!(search_url("javascript:alert(1)"), "https://duckduckgo.com/?q=javascript%3Aalert%281%29");
         assert_eq!(resolve_input("a.b c"), "https://duckduckgo.com/?q=a.b+c");
     }
 

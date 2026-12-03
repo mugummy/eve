@@ -97,6 +97,8 @@ pub enum Command {
     NeverSaveSite,
     /// 배경 그림을 창 전체에도 깔기 / 새 탭에만
     ToggleWindowWallpaper,
+    /// 글자를 고르면 검색 칩 켜고 끄기 (설정)
+    TogglePickChip,
     /// 업데이트: 지금 확인 / 설치 / 바뀐 점 보기 / 나중에 / 이 버전 건너뛰기 / 자동 확인 켬·끔
     UpdateCheckNow,
     UpdateInstall,

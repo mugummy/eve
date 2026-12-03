@@ -151,6 +151,8 @@ pub struct Settings {
     pub update_skip: String,
     /// 저작권 보호 영상 사이트를 OS 엔진 탭으로 자동으로 연다 (Windows·macOS)
     pub os_engine_auto: bool,
+    /// 페이지에서 글자를 고르면 검색·번역·AI 칩을 띄운다
+    pub pick_chip: bool,
     /// AI가 할 수 있는 일의 범위
     pub ai_perms: eve_ai::perm::Permissions,
     /// 화면 속 화면을 마지막으로 둔 자리 (실제 픽셀, 모니터 좌표)
@@ -202,6 +204,7 @@ impl Default for Settings {
             update_last: 0,
             update_skip: String::new(),
             os_engine_auto: true,
+            pick_chip: true,
             ai_perms: eve_ai::perm::Permissions::default(),
             pip: None,
         }
@@ -268,6 +271,7 @@ impl Settings {
                 (None, "engine_notice") => s.engine_notice_shown = flag(v),
                 (None, "update_check") => s.update_check = flag(v),
                 (None, "os_engine_auto") => s.os_engine_auto = flag(v),
+                (None, "pick_chip") => s.pick_chip = flag(v),
                 (None, "update_last") => s.update_last = v.trim().parse().unwrap_or(0),
                 (None, "pip") => s.pip = PipPlace::parse(v),
                 (None, "update_skip") => s.update_skip = v.trim().to_string(),
@@ -344,11 +348,12 @@ impl Settings {
             b(self.engine_notice_shown)
         );
         o += &format!(
-            "update_check={}\nupdate_last={}\nupdate_skip={}\nos_engine_auto={}\n",
+            "update_check={}\nupdate_last={}\nupdate_skip={}\nos_engine_auto={}\npick_chip={}\n",
             b(self.update_check),
             self.update_last,
             self.update_skip,
-            b(self.os_engine_auto)
+            b(self.os_engine_auto),
+            b(self.pick_chip)
         );
         o += &format!(
             "ai_kind={}\nai_model={}\nai_base={}\nai_effort={}\n",
@@ -487,6 +492,14 @@ mod tests {
         assert_eq!(Settings::parse(&s.to_text()).pip, s.pip);
         assert_eq!(Settings::parse("pip=1,2,x,4\n").pip, None, "깨진 값은 버린다");
         assert_eq!(Settings::parse("").pip, None);
+    }
+
+    #[test]
+    fn pick_chip_defaults_on_and_round_trips() {
+        assert!(Settings::default().pick_chip, "기본은 켬");
+        assert!(Settings::parse("").pick_chip, "옛 설정 파일도 켬");
+        let s = Settings { pick_chip: false, ..Settings::default() };
+        assert!(!Settings::parse(&s.to_text()).pick_chip);
     }
 
     #[test]

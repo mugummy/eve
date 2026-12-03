@@ -167,6 +167,90 @@ pub fn parse_read(msg: &str) -> Option<ReadSignal> {
     })
 }
 
+/// 고른 글로 할 일 (글자 고르기 칩)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickAct {
+    Search,
+    Translate,
+    Ask,
+}
+
+/// 칩이 보내는 글의 최대 길이 (글자)
+pub const MAX_PICK: usize = 2_000;
+
+/// 글자를 고르면 아래에 "검색 · 번역 · AI에게" 칩을 띄운다 (Shadow DOM).
+/// 입력칸·편집 영역 안의 선택에는 뜨지 않는다. 스크롤·다른 곳 클릭·Esc면 사라진다.
+/// `window.__evePick.off()`로 끈다 (설정)
+pub const PICK_JS: &str = concat!(
+    "(function(){if(window.__evePick){window.__evePick.on();return;}",
+    "var host=null,last='',off=false;",
+    "function hide(){if(host){host.remove();host=null;}}",
+    "function field(n){for(;n;n=n.parentNode||n.host){if(n.nodeType===1){var t=n.tagName;",
+    "if(t==='INPUT'||t==='TEXTAREA'||t==='SELECT'||n.isContentEditable)return true;}}return false;}",
+    "function send(a){var t=last.slice(0,2000);hide();var s=getSelection();s&&s.removeAllRanges();",
+    "console.log('__eve_pick__:'+a+':'+encodeURIComponent(t));}",
+    "function show(r){hide();host=document.createElement('div');host.id='eve-pick';",
+    "host.style.cssText='all:initial;position:fixed;z-index:2147483647;left:0;top:0';",
+    "var root=host.attachShadow({mode:'closed'});",
+    "var st=document.createElement('style');st.textContent=",
+    "'.c{display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:#fff;color:#1d1d22;",
+    "font:500 13px/1 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.08)}",
+    "button{all:unset;cursor:pointer;padding:7px 10px;border-radius:7px}",
+    "button:hover,button:focus-visible{background:rgba(90,110,200,.16)}",
+    ".d{opacity:.35}",
+    "@media (prefers-color-scheme:dark){.c{background:#2a2a31;color:#eceef4;",
+    "box-shadow:0 4px 16px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.1)}}';",
+    "root.appendChild(st);var c=document.createElement('div');c.className='c';",
+    "[['search','검색'],['translate','번역'],['ask','AI에게']].forEach(function(b,i){",
+    "if(i){var d=document.createElement('span');d.className='d';d.textContent='·';c.appendChild(d);}",
+    "var e=document.createElement('button');e.textContent=b[1];",
+    "e.addEventListener('mousedown',function(ev){ev.preventDefault();ev.stopPropagation();});",
+    "e.addEventListener('click',function(ev){ev.stopPropagation();send(b[0]);});c.appendChild(e);});",
+    "root.appendChild(c);document.documentElement.appendChild(host);",
+    "var w=c.offsetWidth,h=c.offsetHeight,W=innerWidth,H=innerHeight;",
+    "var x=Math.max(8,Math.min(r.left,W-w-8)),y=r.bottom+8;",
+    "if(y+h>H-8)y=r.top-h-8;y=Math.max(8,Math.min(y,H-h-8));",
+    "host.style.left=x+'px';host.style.top=y+'px';}",
+    "document.addEventListener('mousedown',function(e){if(host&&e.composedPath().indexOf(host)<0)hide();},true);",
+    "document.addEventListener('mouseup',function(e){if(off||e.button!==0)return;",
+    "if(host&&e.composedPath().indexOf(host)>=0)return;",
+    "setTimeout(function(){var s=getSelection();",
+    "if(!s||s.isCollapsed||!s.rangeCount){hide();return;}",
+    "var t=s.toString().trim(),a=document.activeElement;",
+    "if(!t||field(s.anchorNode)||field(s.focusNode)||(a&&a!==document.body&&field(a))){hide();return;}",
+    "var r=s.getRangeAt(0).getBoundingClientRect();if(!r.width&&!r.height){hide();return;}",
+    "last=t;show(r);},0);},true);",
+    "addEventListener('scroll',hide,true);",
+    "document.addEventListener('keydown',function(e){if(e.key==='Escape')hide();},true);",
+    "window.__evePick={off:function(){off=true;hide();},on:function(){off=false;}};})()"
+);
+
+/// 칩 끄기 (설정에서 껐을 때 열린 페이지들)
+pub const PICK_OFF_JS: &str = "window.__evePick&&window.__evePick.off()";
+
+/// `__eve_pick__:<동작>:<글>` → (동작, 글). 글은 디코드하고 `MAX_PICK`자로 자른다. 빈 글·모르는 동작은 None
+pub fn parse_pick(msg: &str) -> Option<(PickAct, String)> {
+    let rest = msg.strip_prefix("__eve_pick__:")?;
+    let (act_s, text) = rest.split_once(':')?;
+    let act = match act_s {
+        "search" => PickAct::Search,
+        "translate" => PickAct::Translate,
+        "ask" => PickAct::Ask,
+        _ => return None,
+    };
+    // 페이지가 보낸 글이니 너무 길면 디코드하지 않는다 (한 글자는 %XX 최대 4개)
+    if text.len() > MAX_PICK * 12 {
+        let cut = text.char_indices().nth(MAX_PICK).map_or(text.len(), |(i, _)| i);
+        if text[..cut].contains('%') {
+            return None;
+        }
+        return parse_pick(&format!("__eve_pick__:{act_s}:{}", &text[..cut]));
+    }
+    let text = crate::site::percent_decode(text)?;
+    let text: String = text.trim().chars().take(MAX_PICK).collect();
+    (!text.trim().is_empty()).then(|| (act, text.trim().to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +309,23 @@ mod tests {
             assert!(SPEAK_JS.contains(part), "{part}");
         }
         assert!(SPEAK_STOP_JS.contains("cancel()") && SPEAK_STOP_JS.contains("__eveSpeak=null"));
+    }
+
+    #[test]
+    fn pick_signals() {
+        assert_eq!(parse_pick("__eve_pick__:search:hello%20world"), Some((PickAct::Search, "hello world".into())));
+        assert_eq!(parse_pick("__eve_pick__:translate:%EC%95%88%EB%85%95"), Some((PickAct::Translate, "안녕".into())));
+        assert_eq!(parse_pick("__eve_pick__:ask:x"), Some((PickAct::Ask, "x".into())));
+        assert_eq!(parse_pick("__eve_pick__:delete:x"), None);
+        assert_eq!(parse_pick("__eve_pick__:search:%20%20"), None, "빈 글");
+        let long = parse_pick(&format!("__eve_pick__:search:{}", "a".repeat(5000))).unwrap();
+        assert_eq!(long.1.chars().count(), MAX_PICK);
+    }
+
+    #[test]
+    fn pick_chip_skips_inputs() {
+        for part in ["isContentEditable", "INPUT", "TEXTAREA", "attachShadow", "encodeURIComponent", "__eve_pick__:"] {
+            assert!(PICK_JS.contains(part), "{part}");
+        }
     }
 }

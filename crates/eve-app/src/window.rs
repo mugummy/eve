@@ -393,6 +393,10 @@ struct Browser {
     os_shown: HashMap<TabId, eve_osweb::Rect>,
     /// 저작권 보호 영상 사이트를 자동으로 OS 엔진으로
     os_auto: bool,
+    /// 글자를 고르면 검색 칩 (설정)
+    pick_chip: bool,
+    /// 마지막으로 받은 칩 신호 (페이지가 신호를 쏟아내도 탭을 마구 열지 않게)
+    pick_last: Option<Instant>,
     /// 페이지 소식을 다 본 뒤 OS 엔진으로 바꿀 탭
     os_pending: Vec<TabId>,
     /// 요소를 고르는 중인 탭 (사이트 부스트)
@@ -781,6 +785,8 @@ impl Browser {
             os_views: HashMap::new(),
             os_shown: HashMap::new(),
             os_auto: cfg.os_engine_auto,
+            pick_chip: cfg.pick_chip,
+            pick_last: None,
             os_pending: vec![],
             zapping: None,
             clean: boost::Clean::Idle,
@@ -1372,6 +1378,7 @@ impl Browser {
             update_last: self.upd.last,
             update_skip: self.upd.skip.clone(),
             os_engine_auto: self.os_auto,
+            pick_chip: self.pick_chip,
             window_wallpaper: self.window_wallpaper,
             pip: self.pip_place,
         }
@@ -2217,6 +2224,9 @@ impl Browser {
             }
             PageEvent::LoadFinished { .. } => {
                 self.inject(page, &url, LoadPhase::Finished);
+                if self.pick_chip && url.starts_with("http") {
+                    self.pages.engine.eval(page, crate::reader::PICK_JS);
+                }
                 self.ext_tab_updated(tab);
                 if url.starts_with("http") {
                     let title = self.pages.state(tab).map(|s| s.title.clone()).unwrap_or_default();
@@ -2239,6 +2249,11 @@ impl Browser {
             PageEvent::Console { text, .. } if text.starts_with("__eve_read__:") => {
                 if let Some(sig) = crate::reader::parse_read(&text) {
                     self.reader_signal(tab, sig);
+                }
+            }
+            PageEvent::Console { text, .. } if text.starts_with("__eve_pick__:") => {
+                if let Some((act, text)) = crate::reader::parse_pick(&text) {
+                    self.pick_signal(tab, act, text);
                 }
             }
             PageEvent::Console { text, .. } if text.starts_with("__eve_zap") => {
@@ -2955,6 +2970,7 @@ impl Browser {
             | Command::ExtDelete(_)
             | Command::ShowExtensions => {}
             Command::ToggleWindowWallpaper => self.window_wallpaper = !self.window_wallpaper,
+            Command::TogglePickChip => self.toggle_pick_chip(),
             // 업데이트·정보 명령은 위의 `update_command`가 이미 처리했다
             Command::UpdateCheckNow
             | Command::UpdateInstall
