@@ -75,6 +75,8 @@ pub(crate) enum Reply {
     Slot(agent::Slot),
     /// 영상 조작 결과 (상태 줄에 띄울 글)
     Media,
+    /// 화면 속 화면에 쓸 영상 자리 (`media::VIDEO_RECT_JS`). `open`: 열려고 물었다 (아니면 열린 창의 자리 고치기)
+    PipRect { tab: TabId, open: bool },
 }
 
 /// `smoke`: 창을 열어 그 주소의 화면이 그려지는지 보고 끝낸다 (CI용, `--smoke`)
@@ -200,6 +202,8 @@ impl ApplicationHandler<Wake> for App {
             self.finish(event_loop);
             return;
         }
+        // 창은 이벤트 루프가 있어야 만들 수 있다: 영상 자리를 받은 뒤 여기서 연다
+        b.open_pending_pip(event_loop);
         let now = Instant::now();
         let egui_due = *b.repaint_at.lock().unwrap_or_else(|e| e.into_inner());
         if egui_due.is_some_and(|t| t <= now) {
@@ -214,8 +218,15 @@ impl ApplicationHandler<Wake> for App {
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake.max(now)));
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let App::Running(b) = self else { return };
+        if b.pip.as_ref().is_some_and(|p| p.window_id() == id) {
+            b.on_pip_event(&event);
+            return;
+        }
+        if id != b.window.id() {
+            return; // 닫은 PiP 창이 남긴 이벤트
+        }
         if b.on_window_event(event) == Flow::Exit {
             self.finish(event_loop);
         }
@@ -339,6 +350,10 @@ struct Browser {
     muted: HashSet<TabId>,
     /// 전체 화면인 페이지 (창도 전체 화면, UI 없이 이 페이지만)
     fullscreen: Option<PageId>,
+    /// 화면 속 화면 창
+    pip: Option<pip::Pip>,
+    /// 열 PiP: (탭, 페이지, 영상 자리, 페이지 크기). 다음 `about_to_wait`에서 창을 만든다
+    pip_pending: Option<(TabId, PageId, [f32; 4], [f32; 2])>,
     /// 탭별 사이트 아이콘 텍스처 (잠든 탭도 마지막 아이콘을 쓴다)
     favicons: HashMap<TabId, (Arc<pages::Favicon>, egui::TextureHandle)>,
     /// 영상 측정 때 보이는 반복 루프 통계 (화면을 부른 수, 창을 다시 그린 수와 시간)
@@ -666,6 +681,8 @@ impl Browser {
             favicons: HashMap::new(),
             muted: HashSet::new(),
             fullscreen: None,
+            pip: None,
+            pip_pending: None,
             loop_stats: LoopStats::default(),
             palette,
             chrome,
@@ -883,9 +900,125 @@ impl Browser {
                 let tab = self.tabs[self.active].id;
                 self.pages.eval(tab, &js, Reply::Media);
             }
-            // 화면 속 화면은 다음 작업에서 (계획 3 Task 7)
-            None => self.note = Some(("화면 속 화면은 준비 중입니다".into(), Instant::now())),
+            None => self.toggle_pip(),
         }
+    }
+
+    /// 화면 속 화면: 열려 있으면 닫고, 아니면 지금 탭의 영상 자리를 물어 연다 (답은 `Reply::PipRect`)
+    fn toggle_pip(&mut self) {
+        if self.pip.is_some() {
+            self.close_pip();
+            return;
+        }
+        let Some(t) = self.tabs.get(self.active) else { return };
+        let tab = t.id;
+        if self.pages.page(tab).is_none() {
+            return;
+        }
+        self.pages.eval(tab, crate::media::VIDEO_RECT_JS, Reply::PipRect { tab, open: true });
+    }
+
+    fn close_pip(&mut self) {
+        self.pip_pending = None;
+        let Some(p) = self.pip.take() else { return };
+        if let Some(at) = p.place_now() {
+            self.pip_place = Some(at);
+        }
+        p.close(&mut self.painter);
+        self.window.request_redraw();
+    }
+
+    /// 영상 자리 답: 열려고 물었으면 열 준비, 열린 창이면 자리만 고친다
+    fn on_pip_rect(&mut self, tab: TabId, open: bool, text: &str) {
+        let got = pip::parse_video_rect(text);
+        if !open {
+            if let (Some(p), Some((rect, size))) = (self.pip.as_mut(), got)
+                && p.tab == tab
+            {
+                p.set_rect(rect, size);
+            }
+            return;
+        }
+        match (got, self.pages.page(tab)) {
+            (Some((rect, size)), Some(page)) if self.pip.is_none() => {
+                self.pip_pending = Some((tab, page, rect, size));
+            }
+            (None, _) => self.note = Some(("이 탭에는 영상이 없습니다".into(), Instant::now())),
+            _ => {}
+        }
+    }
+
+    /// 열 PiP가 있으면 창을 만든다 (메인 창이 있는 모니터에)
+    fn open_pending_pip(&mut self, event_loop: &ActiveEventLoop) {
+        let Some((tab, page, rect, size)) = self.pip_pending.take() else { return };
+        let monitor = self
+            .window
+            .current_monitor()
+            .map(|m| (m.position().x, m.position().y, m.size().width, m.size().height))
+            .unwrap_or((0, 0, 1920, 1080));
+        match pip::Pip::open(event_loop, &mut self.painter, tab, page, rect, size, self.pip_place, monitor) {
+            Ok(p) => {
+                self.pip_place = p.place_now().or(self.pip_place);
+                self.pip = Some(p);
+                // 이 페이지는 이제 다른 탭으로 가도 보이는 페이지로 남는다
+                self.frames.activity(Instant::now());
+            }
+            Err(e) => self.note = Some((format!("화면 속 화면을 열지 못했습니다: {e}"), Instant::now())),
+        }
+    }
+
+    fn on_pip_event(&mut self, event: &WindowEvent) {
+        let Some(p) = self.pip.as_mut() else { return };
+        match p.on_event(&mut self.painter, event) {
+            pip::PipAction::None => {}
+            pip::PipAction::Close => self.close_pip(),
+            pip::PipAction::GoBack => {
+                let tab = p.tab;
+                self.close_pip();
+                self.go_to_tab(tab);
+            }
+            pip::PipAction::TogglePlay => {
+                let tab = p.tab;
+                if let Some(js) = crate::media::script(&crate::media::MediaCommand::TogglePlay) {
+                    self.pages.eval(tab, &js, Reply::Media);
+                }
+            }
+            pip::PipAction::Placed(at) => self.pip_place = Some(at),
+            pip::PipAction::Redraw => {
+                let tex = self.compose.texture(p.page).map(|(id, _)| id);
+                p.paint(&mut self.painter, tex);
+            }
+        }
+    }
+
+    /// PiP의 탭이 닫히거나 잠들었으면 닫고, 2초마다 영상 자리를 다시 묻는다 (스크롤을 따라가게)
+    fn pip_tick(&mut self) {
+        let Some(p) = self.pip.as_ref() else { return };
+        let (tab, page) = (p.tab, p.page);
+        let open: Vec<TabId> =
+            self.tabs.iter().chain(self.spaces.iter().flat_map(|s| s.tabs.iter())).map(|t| t.id).collect();
+        if pip::pip_should_close(Some(tab), &open) || self.pages.page(tab) != Some(page) {
+            self.close_pip();
+            return;
+        }
+        if p.rect_asked.elapsed() >= pip::RECT_EVERY {
+            if let Some(p) = self.pip.as_mut() {
+                p.rect_asked = Instant::now();
+            }
+            self.pages.eval(tab, crate::media::VIDEO_RECT_JS, Reply::PipRect { tab, open: false });
+        }
+    }
+
+    /// 어느 공간에 있든 그 탭으로 간다
+    fn go_to_tab(&mut self, tab: TabId) {
+        if let Some(s) = self.spaces.iter().position(|sp| sp.tabs.iter().any(|t| t.id == tab)) {
+            self.switch_space(s);
+        }
+        if let Some(i) = self.index_of(tab) {
+            self.activate(i);
+        }
+        self.window.focus_window();
+        self.window.request_redraw();
     }
 
     fn run_js(&mut self, page: Option<PageId>, js: &str) {
@@ -976,10 +1109,11 @@ impl Browser {
         }
         self.close_peek();
         self.capture_thumb(self.active);
+        let pip_page = self.pip.as_ref().map(|x| x.page);
         let pages: Vec<PageId> = self.tabs.iter().filter_map(|t| t.page).collect();
         for p in pages {
             self.focus_page(Some(p), false);
-            if self.shown.remove(&p) {
+            if Some(p) != pip_page && self.shown.remove(&p) {
                 self.pages.engine.set_visible(p, false);
             }
         }
@@ -1344,7 +1478,9 @@ impl Browser {
                 t.guard = p;
             }
             let state = self.pages.state(id).cloned().unwrap_or_default();
-            self.life.set_guards(id, tabs::guards_of(&state, &p, false));
+            // 화면 속 화면의 탭은 재우지 않는다
+            let pinned = self.pip.as_ref().is_some_and(|x| x.tab == id);
+            self.life.set_guards(id, tabs::guards_of(&state, &p, pinned));
         }
         let ticked = self.life.tick(self.now());
         self.apply_transitions(ticked);
@@ -1377,7 +1513,10 @@ impl Browser {
 
     /// 이번 프레임에 보이는 페이지만 보이게, 나머지는 숨긴다 (바뀐 것만). 보이는 페이지는 크기를 맞춘다
     fn sync_visibility(&mut self, visible: &[(PageId, egui::Rect)]) {
-        let all: Vec<PageId> = self.tabs.iter().filter_map(|t| t.page).chain(self.peek).collect();
+        let pip_page = self.pip.as_ref().map(|x| x.page);
+        let all: Vec<PageId> = self.tabs.iter().filter_map(|t| t.page).chain(self.peek).chain(pip_page).collect();
+        let mut keep: Vec<PageId> = visible.iter().map(|(p, _)| *p).collect();
+        pip::keep_shown(self.pip.as_ref(), &mut keep);
         let scale = self.scale();
         for p in all {
             let rect = visible.iter().find(|(v, _)| *v == p).map(|(_, r)| *r);
@@ -1388,9 +1527,10 @@ impl Browser {
                     self.pages.engine.resize(p, want.0, scale);
                 }
             }
-            if rect.is_some() && self.shown.insert(p) {
+            let on = keep.contains(&p);
+            if on && self.shown.insert(p) {
                 self.pages.engine.set_visible(p, true);
-            } else if rect.is_none() && self.shown.remove(&p) {
+            } else if !on && self.shown.remove(&p) {
                 self.pages.engine.set_visible(p, false);
             }
         }
@@ -1718,11 +1858,13 @@ impl Browser {
         while self.clock.take_due(Instant::now()) {}
         // 최소화·가려짐·크기 0이면 화면을 부르지 않는다 (CPU 0). 이벤트 순서는 OS마다 달라 매번 창 상태에서 정한다
         let size = self.window.inner_size();
-        let hidden = self.force_paused
-            || self.occluded
-            || size.width == 0
-            || size.height == 0
-            || self.window.is_minimized() == Some(true);
+        // 화면 속 화면이 열려 있으면 메인 창을 내려도 그 영상은 계속 화면을 받는다
+        let hidden = self.pip.is_none()
+            && (self.force_paused
+                || self.occluded
+                || size.width == 0
+                || size.height == 0
+                || self.window.is_minimized() == Some(true));
         if self.frames.set_paused(hidden) {
             // 다시 보이면 보이는 페이지를 한 번 다시 그리게 한다: 움직임 없는 페이지는 새 화면을 보내지 않는다
             for p in self.shown.clone() {
@@ -1762,8 +1904,17 @@ impl Browser {
                         redraw = true;
                     }
                 }
+                Reply::PipRect { tab, open } => {
+                    let text = match value {
+                        Ok(serde_json::Value::String(t)) => t,
+                        _ => String::new(),
+                    };
+                    self.on_pip_rect(tab, open, &text);
+                    redraw = true;
+                }
             }
         }
+        self.pip_tick();
         if !logins.is_empty() {
             self.absorb_logins(logins);
             redraw = true;
@@ -1787,7 +1938,14 @@ impl Browser {
                     self.compose.accept(p, f, &mut r, &rs.device, &rs.queue);
                     self.frames_seen += 1;
                     self.frames.activity(now);
-                    redraw = true;
+                    let in_pip = self.pip.as_ref().filter(|x| x.page == p);
+                    if let Some(x) = in_pip {
+                        x.request_redraw();
+                    }
+                    // PiP에만 보이는 페이지(다른 탭)는 메인 창을 다시 그리지 않는다
+                    if in_pip.is_none() || self.hits.iter().any(|(_, w)| *w == p) {
+                        redraw = true;
+                    }
                 }
             }
         }
@@ -2917,6 +3075,12 @@ enum SmokeStage {
     Wake(TabId, Instant),
     /// 전체 화면을 요청하고 들어갔는지, 끝낸 뒤 돌아왔는지 (true: 들어갔음)
     Fullscreen(TabId, bool),
+    /// 화면 속 화면: 영상 페이지를 다 불러오길 기다린다
+    PipLoad(TabId, Instant),
+    /// PiP를 열어 달라고 했다
+    PipOpen(Instant),
+    /// 새 탭으로 바꾼 뒤 PiP가 그린 화면 수를 센다 (시작 때의 수)
+    PipCount(u64, Instant),
 }
 
 impl Smoke {
@@ -3067,9 +3231,42 @@ impl Browser {
                     self.pages.engine.exit_fullscreen(p);
                 }
             }
-            SmokeStage::Fullscreen(_, true) if self.fullscreen.is_none() => {
+            SmokeStage::Fullscreen(tab, true) if self.fullscreen.is_none() => {
                 println!("fullscreen exit ok");
+                // 화면 속 화면: 같은 탭에서 영상 페이지를 연다
+                let url = sm.sibling("pip.html");
+                sm.stage = SmokeStage::PipLoad(tab, Instant::now());
+                if let Some(p) = self.pages.page(tab) {
+                    self.pages.engine.load(p, &url);
+                }
+            }
+            SmokeStage::PipLoad(tab, t) if t.elapsed() > Duration::from_secs(1) => {
+                let loaded = self.pages.state(tab).is_some_and(|s| !s.loading && s.url.ends_with("pip.html"));
+                if loaded {
+                    sm.stage = SmokeStage::PipOpen(Instant::now());
+                    self.toggle_pip();
+                }
+            }
+            SmokeStage::PipOpen(t) => {
+                if let Some(p) = self.pip.as_ref() {
+                    // 다른 탭으로 가도 PiP는 계속 그려야 한다
+                    sm.stage = SmokeStage::PipCount(p.painted, Instant::now());
+                    let hello = sm.url.clone();
+                    self.new_tab(Url::parse(&hello).expect("시험 주소"));
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 화면 속 화면이 열리지 않음 ({:?})", self.note.as_ref().map(|n| &n.0));
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::PipCount(n0, t) if t.elapsed() >= Duration::from_secs(1) => {
+                let n = self.pip.as_ref().map_or(0, |p| p.painted) - n0;
+                if n <= 3 {
+                    eprintln!("smoke: 탭을 바꾼 뒤 1초 동안 화면 속 화면이 {n}장만 그렸다");
+                    return Flow::Exit;
+                }
+                println!("pip ok ({n} frames in 1s)");
                 sm.code = Some(0);
+                self.close_pip();
                 return Flow::Exit;
             }
             _ => {}

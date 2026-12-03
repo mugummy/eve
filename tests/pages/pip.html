@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>Eve 화면 속 화면 시험</title>
+<style>body{margin:0;background:#222}video{display:block;width:640px;height:360px;margin:20px}</style>
+<!-- 연기 시험: 캔버스 애니메이션을 captureStream으로 <video>에 재생한다 (영상 파일 없이 계속 움직이는 영상) -->
+<video id="v" autoplay muted playsinline></video>
+<canvas id="c" width="640" height="360" hidden></canvas>
+<script>
+const c = document.getElementById('c'), g = c.getContext('2d');
+let t = 0;
+(function draw() {
+  t++;
+  g.fillStyle = `hsl(${t * 3 % 360},70%,45%)`;
+  g.fillRect(0, 0, 640, 360);
+  g.fillStyle = '#fff';
+  g.fillRect((t * 8) % 640, 150, 60, 60);
+  requestAnimationFrame(draw);
+})();
+const v = document.getElementById('v');
+v.srcObject = c.captureStream(30);
+v.play().catch(() => {});
+</script>
