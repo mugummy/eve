@@ -24,11 +24,21 @@ pub struct Extension {
     pub enabled: bool,
     /// 만들 때 사용자가 한 말 (다시 만들기에 쓴다)
     pub request: String,
+    /// 브라우저 코드 (QuickJS 확장 실행기에서 돈다, `eve_ext`). 없으면 빈 글
+    pub background: String,
+    /// 브라우저 코드가 쓰는 권한 (`eve_ext::PERMS`의 이름)
+    pub perms: Vec<String>,
 }
 
 pub const GENERATOR_SYSTEM: &str = "\
-You write small browser extensions (user scripts) for the Eve web browser. The user describes what they want; \
+You write small browser extensions for the Eve web browser. The user describes what they want; \
 you call save_extension exactly once with a complete, working extension.
+
+An extension has two optional parts; use only the parts the feature needs:
+- Page part (js, css, matches): runs inside matching web pages.
+- Browser part (background, perms): works with the browser itself (tabs, spaces, a button with a panel, \
+command palette entries, shortcuts, notices, timers, its own settings). It is described after the rules.
+Leave js, css and background as empty strings and matches as an empty array when that part is not used.
 
 Rules:
 - js runs once on every matching page after the DOM is ready, as plain modern JavaScript in the page itself \
@@ -40,7 +50,15 @@ unless the feature truly needs them; never send page data anywhere.
 - css is optional extra CSS for the matching pages (empty string if not needed).
 - name: short Korean name. description: one Korean sentence describing what it does.
 - Be careful and defensive: check elements exist; never throw on pages that look different.
-- If the request is unclear, make reasonable choices and mention them in description.";
+- If the request is unclear, make reasonable choices and mention them in description.
+- Neither part may collect passwords, payment details or personal data, or send anything to a server.
+";
+
+/// AI에게 주는 전체 설명 (확장 만들기 규칙 + 브라우저 API)
+pub fn generator_system() -> &'static str {
+    static S: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    S.get_or_init(|| format!("{GENERATOR_SYSTEM}\n{}", eve_ext::API_DOC))
+}
 
 pub fn save_tool() -> Tool {
     Tool {
@@ -56,10 +74,16 @@ pub fn save_tool() -> Tool {
                     "items": { "type": "string" },
                     "description": "URL match patterns like *://*.youtube.com/* or <all_urls>"
                 },
-                "js": { "type": "string", "description": "Content script source" },
-                "css": { "type": "string", "description": "Extra CSS, or empty" }
+                "js": { "type": "string", "description": "Content script source, or empty" },
+                "css": { "type": "string", "description": "Extra CSS, or empty" },
+                "background": { "type": "string", "description": "Browser code using the eve API, or empty" },
+                "perms": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": eve_ext::PERMS.iter().map(|p| p.0).collect::<Vec<_>>() },
+                    "description": "Permissions the browser code uses"
+                }
             },
-            "required": ["name", "description", "matches", "js", "css"],
+            "required": ["name", "description", "matches", "js", "css", "background", "perms"],
             "additionalProperties": false
         }),
     }
@@ -75,8 +99,19 @@ impl Extension {
         let name = s("name").filter(|n| !n.trim().is_empty()).ok_or("이름이 없습니다")?;
         let js = s("js").unwrap_or_default();
         let css = s("css").unwrap_or_default();
-        if js.trim().is_empty() && css.trim().is_empty() {
+        let background = s("background").unwrap_or_default();
+        let page = !(js.trim().is_empty() && css.trim().is_empty());
+        if !page && background.trim().is_empty() {
             return Err("코드가 비어 있습니다".into());
+        }
+        let mut perms: Vec<String> = vec![];
+        for p in v.get("perms").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            if !eve_ext::perm_known(p) {
+                return Err(format!("모르는 권한: {p}"));
+            }
+            if !perms.iter().any(|x| x == p) {
+                perms.push(p.to_string());
+            }
         }
         let matches: Vec<String> = v
             .get("matches")
@@ -85,7 +120,7 @@ impl Extension {
                 a.iter().filter_map(Value::as_str).map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect()
             })
             .unwrap_or_default();
-        if matches.is_empty() {
+        if page && matches.is_empty() {
             return Err("적용할 사이트가 없습니다".into());
         }
         for m in &matches {
@@ -102,6 +137,18 @@ impl Extension {
             css,
             enabled: true,
             request: request.to_string(),
+            background,
+            perms,
+        })
+    }
+
+    /// 확장 실행기에 올릴 내용 (브라우저 코드가 없으면 None)
+    pub fn spec(&self) -> Option<eve_ext::Spec> {
+        (!self.background.trim().is_empty()).then(|| eve_ext::Spec {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            code: self.background.clone(),
+            perms: self.perms.clone(),
         })
     }
 
@@ -113,6 +160,7 @@ impl Extension {
         json!({
             "id": self.id, "name": self.name, "description": self.description, "matches": self.matches,
             "js": self.js, "css": self.css, "enabled": self.enabled, "request": self.request,
+            "background": self.background, "perms": self.perms,
         })
     }
 
@@ -135,6 +183,12 @@ impl Extension {
             css: s("css"),
             enabled: v.get("enabled").and_then(Value::as_bool).unwrap_or(true),
             request: s("request"),
+            background: s("background"),
+            perms: v
+                .get("perms")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
         })
     }
 }
@@ -297,7 +351,21 @@ pub fn permissions(ext: &Extension) -> Vec<Permission> {
     if has(&["location.href =", "location.href=", "location.assign", "location.replace", "window.open"]) {
         add(Level::Caution, "다른 페이지로 이동하거나 창을 엽니다");
     }
-    add(if all_sites { Level::Caution } else { Level::Info }, &sites);
+    let page = !(ext.js.trim().is_empty() && ext.css.trim().is_empty());
+    if page {
+        add(if all_sites { Level::Caution } else { Level::Info }, &sites);
+    }
+    if !ext.background.trim().is_empty() {
+        for name in &ext.perms {
+            if let Some((_, label, lv)) = eve_ext::PERMS.iter().find(|p| p.0 == name.as_str()) {
+                let level = match lv {
+                    eve_ext::Level::Caution => Level::Caution,
+                    eve_ext::Level::Info => Level::Info,
+                };
+                add(level, label);
+            }
+        }
+    }
     if !ext.css.trim().is_empty() {
         add(Level::Info, "페이지 모양을 바꿉니다 (CSS)");
     }
@@ -344,7 +412,57 @@ mod tests {
             css: String::new(),
             enabled: true,
             request: String::new(),
+            background: String::new(),
+            perms: vec![],
         }
+    }
+
+    #[test]
+    fn tool_input_reads_background_and_perms() {
+        let v = json!({"name":"탭 정리","description":"d","matches":[],"js":"","css":"","background":"eve.on('start',()=>{})","perms":["tabs.read","tabs.write","tabs.read"]});
+        let e = Extension::from_tool_input(&v, "").unwrap();
+        assert_eq!(e.perms, vec!["tabs.read".to_string(), "tabs.write".to_string()]);
+        assert_eq!(e.background, "eve.on('start',()=>{})");
+        let s = e.spec().unwrap();
+        assert_eq!((s.id, s.code, s.perms.len()), (e.id.clone(), e.background.clone(), 2));
+        let bad = json!({"name":"a","description":"","matches":[],"js":"","css":"","background":"x()","perms":["net"]});
+        assert_eq!(Extension::from_tool_input(&bad, ""), Err("모르는 권한: net".to_string()));
+    }
+
+    #[test]
+    fn old_extension_files_still_load() {
+        let old = r#"[{"id":"a-1","name":"A","description":"","matches":["<all_urls>"],"js":"x()","css":"","enabled":true,"request":""}]"#;
+        let l = load_all(old);
+        assert_eq!(l.len(), 1);
+        assert!(l[0].background.is_empty() && l[0].perms.is_empty());
+        assert!(l[0].spec().is_none());
+        let mut e = l[0].clone();
+        e.background = "eve.on('start',()=>{})".into();
+        e.perms = vec!["ui".into()];
+        assert_eq!(load_all(&save_all(std::slice::from_ref(&e))), vec![e]);
+    }
+
+    #[test]
+    fn permissions_list_declared_browser_rights() {
+        let mut e = ext(&[], "");
+        e.background = "eve.tabs.list()".into();
+        e.perms = vec!["ui".into(), "tabs.read".into()];
+        let p = permissions(&e);
+        assert!(p.iter().any(|x| x.label == "열린 탭의 주소와 제목을 읽음" && x.level == Level::Caution));
+        assert!(p.iter().any(|x| x.label == "버튼·패널·팔레트 명령" && x.level == Level::Info));
+        // 페이지 스크립트가 없으면 사이트 줄도 없다
+        assert!(!p.iter().any(|x| x.label.contains("사이트")));
+    }
+
+    #[test]
+    fn empty_page_and_browser_code_is_rejected() {
+        let none = json!({"name":"a","description":"","matches":[],"js":"","css":"","background":" ","perms":[]});
+        assert!(Extension::from_tool_input(&none, "").is_err());
+        let page_no_sites =
+            json!({"name":"a","description":"","matches":[],"js":"x()","css":"","background":"","perms":[]});
+        assert!(Extension::from_tool_input(&page_no_sites, "").is_err());
+        let both = json!({"name":"a","description":"","matches":["<all_urls>"],"js":"x()","css":"","background":"eve.on('start',()=>{})","perms":["ui"]});
+        assert!(Extension::from_tool_input(&both, "").is_ok());
     }
 
     #[test]

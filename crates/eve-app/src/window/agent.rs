@@ -800,7 +800,7 @@ impl Browser {
         let job = spawn_chat(
             self.ai.cfg.clone(),
             self.ai_key(),
-            ext::GENERATOR_SYSTEM,
+            ext::generator_system(),
             vec![ext::save_tool()],
             vec![Message::user(text)],
             self.egui_ctx.clone(),

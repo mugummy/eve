@@ -10,4 +10,5 @@ repository.workspace = true
 [dependencies]
 eve-net = { workspace = true }
 eve-theme = { workspace = true }
+eve-ext = { workspace = true }
 serde_json = "1"
