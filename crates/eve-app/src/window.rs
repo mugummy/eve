@@ -55,6 +55,7 @@ mod compose;
 mod hooks;
 mod input;
 mod pages;
+mod pip;
 mod update;
 
 /// 수명 주기·예산 점검 주기
@@ -427,6 +428,8 @@ struct Browser {
     ai: agent::Ai,
     /// 배경 그림을 창 전체에도 깐다 (끄면 새 탭 대시보드 안에만)
     window_wallpaper: bool,
+    /// 화면 속 화면을 마지막으로 둔 자리 (Task 7에서 창을 열고 닫을 때 쓴다)
+    pip_place: Option<settings::PipPlace>,
     /// 창 유리를 쓸 수 있는 OS인가 (투명 창으로 만들었는가). 켬/끔은 유리 효과(`chrome.glass`)를 따른다
     glass_ok: bool,
     /// 유리 카드 안에 비칠 흐린 바탕화면, 그리고 그것을 읽는 중인 스레드
@@ -720,6 +723,7 @@ impl Browser {
             title: String::new(),
             ai,
             window_wallpaper: cfg.window_wallpaper,
+            pip_place: cfg.pip,
             glass_ok: false,
             desk: None,
             desk_rx: None,
@@ -1091,6 +1095,7 @@ impl Browser {
             update_last: self.upd.last,
             update_skip: self.upd.skip.clone(),
             window_wallpaper: self.window_wallpaper,
+            pip: self.pip_place,
         }
     }
 

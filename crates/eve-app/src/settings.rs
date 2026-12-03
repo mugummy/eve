@@ -129,6 +129,26 @@ pub struct Settings {
     pub update_skip: String,
     /// AI가 할 수 있는 일의 범위
     pub ai_perms: eve_ai::perm::Permissions,
+    /// 화면 속 화면을 마지막으로 둔 자리 (실제 픽셀, 모니터 좌표)
+    pub pip: Option<PipPlace>,
+}
+
+/// 화면 속 화면 창의 자리와 크기 (실제 픽셀)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PipPlace {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl PipPlace {
+    /// `x,y,w,h`. 하나라도 깨지면 None
+    fn parse(v: &str) -> Option<PipPlace> {
+        let p: Vec<&str> = v.split(',').map(str::trim).collect();
+        let [x, y, w, h] = p[..] else { return None };
+        Some(PipPlace { x: x.parse().ok()?, y: y.parse().ok()?, w: w.parse().ok()?, h: h.parse().ok()? })
+    }
 }
 
 impl Default for Settings {
@@ -157,6 +177,7 @@ impl Default for Settings {
             update_last: 0,
             update_skip: String::new(),
             ai_perms: eve_ai::perm::Permissions::default(),
+            pip: None,
         }
     }
 }
@@ -213,6 +234,7 @@ impl Settings {
                 (None, "engine_notice") => s.engine_notice_shown = flag(v),
                 (None, "update_check") => s.update_check = flag(v),
                 (None, "update_last") => s.update_last = v.trim().parse().unwrap_or(0),
+                (None, "pip") => s.pip = PipPlace::parse(v),
                 (None, "update_skip") => s.update_skip = v.trim().to_string(),
                 (None, k) if s.ai_perms.apply_line(k, v) => {}
                 (None, "never_save") if !v.is_empty() => s.never_save.push(v.to_string()),
@@ -295,6 +317,9 @@ impl Settings {
             self.ai.base_url,
             self.ai.effort
         );
+        if let Some(p) = self.pip {
+            o += &format!("pip={},{},{},{}\n", p.x, p.y, p.w, p.h);
+        }
         for l in self.ai_perms.to_lines() {
             o += &l;
             o.push('\n');
@@ -404,6 +429,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn pip_place_round_trips() {
+        let s = Settings { pip: Some(PipPlace { x: -1500, y: 40, w: 640, h: 360 }), ..Settings::default() };
+        assert_eq!(Settings::parse(&s.to_text()).pip, s.pip);
+        assert_eq!(Settings::parse("pip=1,2,x,4\n").pip, None, "깨진 값은 버린다");
+        assert_eq!(Settings::parse("").pip, None);
+    }
 
     #[test]
     fn round_trip() {
