@@ -16,12 +16,117 @@ pub struct SiteCfg {
     pub unlock: bool,
     /// 사용자 CSS
     pub css: String,
+    /// 숨긴 요소의 CSS 선택자 (눌러서 고른 것·AI가 고른 것). [`SiteCfg::add_hide`]로만 넣는다
+    pub hide: Vec<String>,
+    /// 글꼴
+    pub font: SiteFont,
+    /// 색: 색상각을 이만큼 돌린다 (0이면 그대로, 1~359)
+    pub hue: u16,
 }
 
 impl SiteCfg {
     pub fn is_empty(&self) -> bool {
-        self.dark.is_none() && !self.unlock && self.css.trim().is_empty()
+        self.dark.is_none()
+            && !self.unlock
+            && self.css.trim().is_empty()
+            && self.hide.is_empty()
+            && self.font == SiteFont::Original
+            && self.hue == 0
     }
+
+    /// 숨길 선택자를 더한다. 검증에 걸리거나, 이미 있거나, 가득 찼으면 false
+    pub fn add_hide(&mut self, sel: &str) -> bool {
+        let sel = sel.trim();
+        if !valid_selector(sel) || self.hide.len() >= MAX_HIDE || self.hide.iter().any(|h| h == sel) {
+            return false;
+        }
+        self.hide.push(sel.to_string());
+        true
+    }
+}
+
+/// 사이트 글꼴
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SiteFont {
+    /// 사이트가 정한 글꼴
+    #[default]
+    Original,
+    /// 고딕 (OS 기본 산세리프)
+    Sans,
+    /// 명조
+    Serif,
+    /// 고정폭
+    Mono,
+}
+
+impl SiteFont {
+    pub const ALL: [SiteFont; 4] = [SiteFont::Original, SiteFont::Sans, SiteFont::Serif, SiteFont::Mono];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            SiteFont::Original => "original",
+            SiteFont::Sans => "sans",
+            SiteFont::Serif => "serif",
+            SiteFont::Mono => "mono",
+        }
+    }
+
+    /// 모르는 값은 `Original`
+    pub fn from_key(k: &str) -> SiteFont {
+        SiteFont::ALL.into_iter().find(|f| f.key() == k.trim()).unwrap_or_default()
+    }
+
+    fn family(self) -> Option<&'static str> {
+        match self {
+            SiteFont::Original => None,
+            SiteFont::Sans => Some(
+                "system-ui,-apple-system,\"Segoe UI\",\"Apple SD Gothic Neo\",\"Malgun Gothic\",\"Noto Sans KR\",sans-serif",
+            ),
+            SiteFont::Serif => {
+                Some("\"Noto Serif KR\",\"Nanum Myeongjo\",AppleMyungjo,Batang,Georgia,\"Times New Roman\",serif")
+            }
+            SiteFont::Mono => Some("ui-monospace,\"SF Mono\",Menlo,Consolas,D2Coding,monospace"),
+        }
+    }
+}
+
+/// 사이트마다 숨길 수 있는 요소 수
+pub const MAX_HIDE: usize = 100;
+
+/// 숨길 선택자로 써도 되는가. 선택자는 페이지 JS·AI가 만들므로 믿지 않는다:
+/// 규칙을 깨고 나올 수 있는 글자(`{ } < ;`·줄바꿈)와 페이지 전체를 가리는 것(`html`·`body`·`:root`·`*`)을 막는다
+pub fn valid_selector(s: &str) -> bool {
+    let t = s.trim();
+    !t.is_empty()
+        && t.len() <= 200
+        && !t.chars().any(|c| matches!(c, '{' | '}' | '<' | ';' | '\n' | '\r') || c.is_control())
+        && !t.contains("/*")
+        && !["html", "body", ":root", "*", "html body", "html > body"].contains(&t.to_ascii_lowercase().as_str())
+}
+
+/// 숨김·글꼴·색을 CSS로. 숨김은 선택자마다 규칙 하나 (하나가 잘못되어도 나머지는 산다)
+pub fn boost_css(c: &SiteCfg) -> String {
+    let mut css = String::new();
+    for h in c.hide.iter().filter(|h| valid_selector(h)) {
+        css.push_str(h);
+        css.push_str("{display:none!important}\n");
+    }
+    if let Some(f) = c.font.family() {
+        // 아이콘 글꼴·코드는 그대로 둔다
+        css.push_str(
+            "body,body *:not(i):not([class*=icon]):not([class*=Icon]):not([class*=fa-]):not(code):not(pre):not(kbd):not(samp)",
+        );
+        css.push_str(&format!("{{font-family:{f}!important}}\n"));
+    }
+    if (1..360).contains(&c.hue) {
+        // 페이지 전체의 색상각을 돌리고, 사진·영상은 반대로 돌려 원래 색으로
+        let h = c.hue;
+        css.push_str(&format!(
+            "html{{filter:hue-rotate({h}deg)!important}}\
+img,video,picture,canvas,iframe,embed,object,[style*=\"background-image\"]{{filter:hue-rotate(-{h}deg)!important}}\n"
+        ));
+    }
+    css
 }
 
 /// 호스트 → 설정
@@ -79,6 +184,7 @@ pub fn page_script(hide_css: Option<&str>, cfg: Option<&SiteCfg>) -> Option<Stri
             css.push_str(&c.css);
             css.push('\n');
         }
+        css.push_str(&boost_css(c));
     }
     if css.is_empty() && js_extra.is_empty() {
         return None;
@@ -106,6 +212,15 @@ pub fn to_lines(sites: &Sites) -> Vec<String> {
         }
         if !c.css.trim().is_empty() {
             v.push(format!("site.css={host}\t{}", c.css.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "")));
+        }
+        for h in &c.hide {
+            v.push(format!("site.hide={host}\t{h}"));
+        }
+        if c.font != SiteFont::Original {
+            v.push(format!("site.font={host}\t{}", c.font.key()));
+        }
+        if (1..360).contains(&c.hue) {
+            v.push(format!("site.hue={host}\t{}", c.hue));
         }
     }
     v
@@ -143,6 +258,30 @@ pub fn apply_line(sites: &mut Sites, key: &str, value: &str) -> bool {
                     }
                 }
                 sites.entry(host).or_default().css = out;
+            }
+        }
+        "site.hide" | "site.font" | "site.hue" => {
+            let (host, v) = value.split_once('\t').unwrap_or((value, ""));
+            let host = host.trim().to_ascii_lowercase();
+            if host.is_empty() {
+                return true;
+            }
+            // 잘못된 값은 버린다 (빈 설정을 만들지 않는다)
+            match key {
+                "site.hide" if valid_selector(v) => {
+                    sites.entry(host).or_default().add_hide(v);
+                }
+                "site.font" if SiteFont::from_key(v) != SiteFont::Original => {
+                    sites.entry(host).or_default().font = SiteFont::from_key(v);
+                }
+                "site.hue" => {
+                    if let Ok(h) = v.trim().parse::<u16>()
+                        && (1..360).contains(&h)
+                    {
+                        sites.entry(host).or_default().hue = h;
+                    }
+                }
+                _ => {}
             }
         }
         _ => return false,
@@ -263,6 +402,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn selectors_are_checked() {
+        for ok in ["#ad", ".sidebar > .promo", "div.banner:nth-of-type(2)", "aside[role=complementary]", "#a\\:b"] {
+            assert!(valid_selector(ok), "{ok}");
+        }
+        for bad in
+            ["", "body", " html ", ":root", "*", "a{}", "a;b", "<b>", "a\nb", &"a".repeat(201), "}body{display:none"]
+        {
+            assert!(!valid_selector(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn hide_list_dedups_and_caps() {
+        let mut c = SiteCfg::default();
+        assert!(c.add_hide(" #ad "));
+        assert!(!c.add_hide("#ad"), "같은 것");
+        assert!(!c.add_hide("body"), "검증");
+        assert_eq!(c.hide, ["#ad"]);
+        for i in 0..200 {
+            c.add_hide(&format!(".x{i}"));
+        }
+        assert_eq!(c.hide.len(), MAX_HIDE);
+        assert!(!c.is_empty());
+    }
+
+    #[test]
+    fn boost_css_covers_hide_font_and_hue() {
+        let mut c = SiteCfg::default();
+        assert_eq!(boost_css(&c), "");
+        assert!(c.is_empty());
+        c.add_hide("#ad");
+        c.add_hide(".promo");
+        let css = boost_css(&c);
+        assert!(css.contains("#ad{display:none!important}") && css.contains(".promo{display:none!important}"), "{css}");
+        c.font = SiteFont::Serif;
+        assert!(boost_css(&c).contains("font-family:"));
+        assert!(boost_css(&c).contains("serif"));
+        c.hue = 120;
+        let css = boost_css(&c);
+        assert!(css.contains("hue-rotate(120deg)") && css.contains("hue-rotate(-120deg)"), "{css}");
+        assert!(page_script(None, Some(&c)).is_some_and(|js| js.contains("display:none")));
+        for f in [SiteFont::Original, SiteFont::Sans, SiteFont::Serif, SiteFont::Mono] {
+            assert_eq!(SiteFont::from_key(f.key()), f);
+        }
+    }
+
+    #[test]
+    fn boosts_round_trip_through_lines() {
+        let mut sites = Sites::new();
+        let mut c = SiteCfg { font: SiteFont::Mono, hue: 200, ..Default::default() };
+        c.add_hide("div.a > p:nth-of-type(2)");
+        c.add_hide("#b");
+        sites.insert("news.test".into(), c);
+        let mut back = Sites::new();
+        for l in to_lines(&sites) {
+            let (k, v) = l.split_once('=').unwrap();
+            assert!(apply_line(&mut back, k, v), "{l}");
+        }
+        assert_eq!(back, sites);
+        // 잘못된 줄은 무시한다
+        let mut s = Sites::new();
+        apply_line(&mut s, "site.hide", "x.test\tbody");
+        apply_line(&mut s, "site.hue", "x.test\t999");
+        apply_line(&mut s, "site.font", "x.test\tcomic");
+        assert!(s.get("x.test").is_none_or(SiteCfg::is_empty), "{s:?}");
+    }
+
+    #[test]
     fn login_signals() {
         assert_eq!(parse_login_signal("__eve_has_login__"), Some(LoginSignal::HasForm));
         assert_eq!(
@@ -309,7 +516,7 @@ mod tests {
         assert_eq!(page_script(None, Some(&SiteCfg::default())), None);
         let s = page_script(Some(".ad{display:none!important}"), None).unwrap();
         assert!(s.contains("eve-site") && s.contains(".ad{display:none") && !s.contains("__eveUnlock"));
-        let cfg = SiteCfg { dark: Some(true), unlock: true, css: "body{font-size:20px}".into() };
+        let cfg = SiteCfg { dark: Some(true), unlock: true, css: "body{font-size:20px}".into(), ..Default::default() };
         let s = page_script(None, Some(&cfg)).unwrap();
         assert!(s.contains("__eveUnlock") && s.contains("font-size:20px"));
     }
@@ -317,9 +524,15 @@ mod tests {
     #[test]
     fn settings_round_trip() {
         let mut sites = Sites::new();
-        sites.insert("news.test".into(), SiteCfg { dark: Some(true), unlock: false, css: "a{color:red}\nb\\c".into() });
-        sites.insert("shop.test".into(), SiteCfg { dark: Some(false), unlock: true, css: String::new() });
-        sites.insert("x.test".into(), SiteCfg { dark: None, unlock: true, css: String::new() });
+        sites.insert(
+            "news.test".into(),
+            SiteCfg { dark: Some(true), unlock: false, css: "a{color:red}\nb\\c".into(), ..Default::default() },
+        );
+        sites.insert(
+            "shop.test".into(),
+            SiteCfg { dark: Some(false), unlock: true, css: String::new(), ..Default::default() },
+        );
+        sites.insert("x.test".into(), SiteCfg { dark: None, unlock: true, css: String::new(), ..Default::default() });
         let mut back = Sites::new();
         for l in to_lines(&sites) {
             let (k, v) = l.split_once('=').unwrap();

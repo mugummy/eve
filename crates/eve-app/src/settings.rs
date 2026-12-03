@@ -529,7 +529,17 @@ mod tests {
         s.ai_perms.block_site("bank.test");
         s.ai = eve_ai::Config::local();
         s.ai.model = "qwen2.5".into();
-        s.sites.insert("news.test".into(), site::SiteCfg { dark: Some(true), unlock: true, css: "a{}\nb{}".into() });
+        s.sites.insert(
+            "news.test".into(),
+            site::SiteCfg {
+                dark: Some(true),
+                unlock: true,
+                css: "a{}\nb{}".into(),
+                hide: vec!["#ad".into()],
+                font: site::SiteFont::Serif,
+                hue: 90,
+            },
+        );
         work.active = 1;
         work.tiles = vec![0, 1];
         work.ratio = [0.625, 0.5];
