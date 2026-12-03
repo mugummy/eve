@@ -30,6 +30,12 @@ pub struct Tab {
     pub waking: bool,
     /// 마지막으로 물어본 보호 조건
     pub guard: Probe,
+    /// OS 엔진 탭이다 (깨우면 OS 엔진으로, 세션에도 남는다)
+    pub os_want: bool,
+    /// OS 엔진 웹뷰가 떠 있다 (`Browser::os_views`에 있다)
+    pub os_live: bool,
+    /// 사용자가 크롬 엔진으로 되돌렸다: 이 탭은 다시 자동으로 바꾸지 않는다
+    pub no_auto_os: bool,
 }
 
 impl Tab {
@@ -50,11 +56,14 @@ impl Tab {
             scroll: (0, 0),
             waking: false,
             guard: Probe::default(),
+            os_want: false,
+            os_live: false,
+            no_auto_os: false,
         }
     }
 
     pub fn is_asleep(&self) -> bool {
-        self.page.is_none()
+        self.page.is_none() && !self.os_live
     }
 
     /// 페이지 상태의 주소·제목을 옮겨 둔다 (빈 값은 옮기지 않는다: 불러오기 전)
@@ -167,6 +176,14 @@ pub fn decode_thumb(bytes: &[u8]) -> Option<egui::ColorImage> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn os_engine_tab_is_not_asleep() {
+        let mut t = Tab::asleep(1, "https://www.netflix.com/".into(), String::new());
+        assert!(t.is_asleep());
+        t.os_live = true;
+        assert!(!t.is_asleep());
+    }
+
     use super::*;
 
     #[test]

@@ -25,11 +25,13 @@ pub struct SavedTab {
     pub title: String,
     /// 보관함에 들어간 시각 (유닉스 초). 열린 탭은 0
     pub at: u64,
+    /// OS 엔진 탭 (DRM 사이트)
+    pub os: bool,
 }
 
 impl SavedTab {
     pub fn new(url: &str, title: &str) -> Self {
-        SavedTab { url: url.into(), title: title.into(), at: 0 }
+        SavedTab { url: url.into(), title: title.into(), at: 0, os: false }
     }
 
     fn parse(v: &str) -> Option<Self> {
@@ -37,12 +39,15 @@ impl SavedTab {
         let url = it.next()?.trim().to_string();
         let title = it.next().unwrap_or("").trim().to_string();
         let at = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0);
-        (!url.is_empty()).then_some(SavedTab { url, title, at })
+        let os = it.next().is_some_and(|x| x.trim() == "os");
+        (!url.is_empty()).then_some(SavedTab { url, title, at, os })
     }
 
     fn line(&self) -> String {
         let c = |v: &str| v.replace(['\n', '\r', '\t'], " ");
-        if self.at > 0 {
+        if self.os {
+            format!("{}\t{}\t{}\tos", c(&self.url), c(&self.title), self.at)
+        } else if self.at > 0 {
             format!("{}\t{}\t{}", c(&self.url), c(&self.title), self.at)
         } else {
             format!("{}\t{}", c(&self.url), c(&self.title))
@@ -144,6 +149,8 @@ pub struct Settings {
     pub update_last: u64,
     /// 건너뛰기로 한 버전 ("0.2.0")
     pub update_skip: String,
+    /// 저작권 보호 영상 사이트를 OS 엔진 탭으로 자동으로 연다 (Windows·macOS)
+    pub os_engine_auto: bool,
     /// AI가 할 수 있는 일의 범위
     pub ai_perms: eve_ai::perm::Permissions,
     /// 화면 속 화면을 마지막으로 둔 자리 (실제 픽셀, 모니터 좌표)
@@ -194,6 +201,7 @@ impl Default for Settings {
             update_check: true,
             update_last: 0,
             update_skip: String::new(),
+            os_engine_auto: true,
             ai_perms: eve_ai::perm::Permissions::default(),
             pip: None,
         }
@@ -259,6 +267,7 @@ impl Settings {
                 (None, "controls_right") => s.controls_right = flag(v),
                 (None, "engine_notice") => s.engine_notice_shown = flag(v),
                 (None, "update_check") => s.update_check = flag(v),
+                (None, "os_engine_auto") => s.os_engine_auto = flag(v),
                 (None, "update_last") => s.update_last = v.trim().parse().unwrap_or(0),
                 (None, "pip") => s.pip = PipPlace::parse(v),
                 (None, "update_skip") => s.update_skip = v.trim().to_string(),
@@ -335,10 +344,11 @@ impl Settings {
             b(self.engine_notice_shown)
         );
         o += &format!(
-            "update_check={}\nupdate_last={}\nupdate_skip={}\n",
+            "update_check={}\nupdate_last={}\nupdate_skip={}\nos_engine_auto={}\n",
             b(self.update_check),
             self.update_last,
-            self.update_skip
+            self.update_skip,
+            b(self.os_engine_auto)
         );
         o += &format!(
             "ai_kind={}\nai_model={}\nai_base={}\nai_effort={}\n",
@@ -480,6 +490,16 @@ mod tests {
     }
 
     #[test]
+    fn os_engine_tab_round_trips() {
+        let t = SavedTab { url: "https://www.netflix.com/".into(), title: "넷플릭스".into(), at: 0, os: true };
+        assert_eq!(t.line(), "https://www.netflix.com/\t넷플릭스\t0\tos");
+        assert_eq!(SavedTab::parse(&t.line()), Some(t));
+        // 예전 줄은 크롬 엔진
+        assert!(!SavedTab::parse("https://a.test/\tA").unwrap().os);
+        assert!(!SavedTab::parse("https://a.test/\tA\t17").unwrap().os);
+    }
+
+    #[test]
     fn round_trip() {
         let mut s = Settings {
             layout: TabLayout::Top,
@@ -491,7 +511,7 @@ mod tests {
         let mut work = SpaceCfg::new("업무", "file");
         work.file = Some("C:\\사진\\산.jpg".into());
         work.tabs = vec![SavedTab::new("https://github.com/", "GitHub"), SavedTab::new("https://servo.org/", "")];
-        work.archive = vec![SavedTab { url: "https://old.test/".into(), title: "옛 탭".into(), at: 1_790_000_000 }];
+        work.archive = vec![SavedTab { url: "https://old.test/".into(), title: "옛 탭".into(), at: 1_790_000_000, os: false }];
         s.show_memory = false;
         s.sleep_after_min = 15;
         s.shield = false;
@@ -501,6 +521,7 @@ mod tests {
         s.window_wallpaper = true;
         s.controls_right = true;
         s.update_check = false;
+        s.os_engine_auto = false;
         s.update_last = 1_790_000_000;
         s.update_skip = "0.2.0".into();
         s.ai_perms.set(eve_ai::perm::Act::Click, eve_ai::perm::Policy::Ask);

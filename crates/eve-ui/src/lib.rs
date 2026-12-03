@@ -26,6 +26,7 @@ pub mod fonts;
 pub mod icons;
 pub mod info;
 pub mod memory;
+pub mod osbadge;
 pub mod panes;
 pub mod settings;
 pub mod site;

@@ -20,6 +20,7 @@ use crate::extbar;
 use crate::icons::{self, Icon};
 use crate::memory::{self, MemoryView};
 use crate::settings;
+use crate::osbadge;
 use crate::site::{self, LoginMenu, SaveLogin, SiteView};
 use crate::tokens::{Palette, layout, lerp, motion, radius, space};
 
@@ -142,6 +143,10 @@ pub struct Frame<'a> {
     pub settings: Option<&'a crate::settings::SettingsView>,
     /// 확장 버튼·패널·팔레트 명령 (버튼·패널을 선언한 켜진 확장이 있을 때)
     pub ext: Option<&'a crate::extbar::ExtBarView>,
+    /// 지금 탭이 OS 엔진이면 그 이름 ("Edge"·"Safari"). 주소창 옆 배지
+    pub os_engine: Option<&'a str>,
+    /// 이 OS에서 OS 엔진 탭을 쓸 수 있는가 (팔레트에 "OS 엔진으로 열기")
+    pub os_capable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +232,8 @@ pub struct ChromeState {
     pub ext_open: Option<String>,
     /// 확장 버튼 자리 (버튼이 없으면 `Rect::NOTHING`)
     pub ext_anchor: Rect,
+    /// OS 엔진 배지 자리 (OS 엔진 탭이 아니면 `Rect::NOTHING`)
+    pub os_anchor: Rect,
     /// 확장 패널 입력칸에 쓰는 중인 글 ((확장, 입력 id) → 글)
     pub(crate) ext_inputs: std::collections::HashMap<(String, String), String>,
     /// 설정 창의 AI 테마 입력칸
@@ -258,6 +265,7 @@ impl Default for ChromeState {
             ext_panel: false,
             ext_open: None,
             ext_anchor: Rect::NOTHING,
+            os_anchor: Rect::NOTHING,
             ext_inputs: Default::default(),
             settings_draft: String::new(),
             settings_card: Rect::NOTHING,
@@ -815,6 +823,14 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
             out.push(Action::Command(Command::ToggleWebDark));
         }
     }
+    st.os_anchor = Rect::NOTHING;
+    if let Some(engine) = f.os_engine {
+        y += 32.0 + space::XS;
+        st.os_anchor = row(y);
+        if osbadge::badge(ui, pal, row(y), engine, false) {
+            out.push(Action::Command(Command::BackToChrome));
+        }
+    }
     y += 32.0 + space::XS;
     if ai::button(ui, pal, row(y), st.ai.open) {
         out.push(Action::Command(Command::ToggleAiPanel));
@@ -1047,7 +1063,9 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     } else {
         short_url(f.url)
     };
-    let text_rect = Rect::from_min_max(addr.min + vec2(32.0, 0.0), addr.max - vec2(72.0, 0.0));
+    // 오른쪽: 다크·방패 버튼 자리(66), OS 엔진 탭이면 그 왼쪽에 배지
+    let badge_w = if f.os_engine.is_some() { osbadge::WIDE_W + 4.0 } else { 0.0 };
+    let text_rect = Rect::from_min_max(addr.min + vec2(32.0, 0.0), addr.max - vec2(72.0 + badge_w, 0.0));
     p.with_clip_rect(text_rect).text(
         pos2(text_rect.min.x, addr.center().y),
         Align2::LEFT_CENTER,
@@ -1057,6 +1075,14 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     );
     if resp.on_hover_text("주소 입력 (Ctrl+L) · 검색·명령 (Ctrl+K)").clicked() {
         st.open_address(f.url);
+    }
+    st.os_anchor = Rect::NOTHING;
+    if let Some(engine) = f.os_engine {
+        let b = Rect::from_min_size(pos2(addr.max.x - 70.0 - osbadge::WIDE_W, addr.min.y + 5.0), vec2(osbadge::WIDE_W, 22.0));
+        st.os_anchor = b;
+        if osbadge::badge(ui, pal, b, engine, true) {
+            out.push(Action::Command(Command::BackToChrome));
+        }
     }
     if let Some(s) = &f.site {
         let mut bx = addr.max.x - 2.0;
@@ -1327,6 +1353,15 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
             out.push(Action::Command(Command::ToggleWebDark));
         }
     }
+    st.os_anchor = Rect::NOTHING;
+    if let Some(engine) = f.os_engine {
+        right -= osbadge::WIDE_W + 4.0;
+        let b = Rect::from_min_size(pos2(right + 2.0, inner.center().y - 12.0), vec2(osbadge::WIDE_W, 24.0));
+        st.os_anchor = b;
+        if osbadge::badge(ui, pal, b, engine, true) {
+            out.push(Action::Command(Command::BackToChrome));
+        }
+    }
     st.dl_anchor = Rect::NOTHING;
     if let Some(v) = f.downloads.filter(|v| v.show_button) {
         right -= 32.0;
@@ -1509,6 +1544,19 @@ pub(crate) mod tests {
         ext: Option<&crate::extbar::ExtBarView>,
         inputs: Vec<Vec<egui::Event>>,
     ) -> Vec<Shot> {
+        frames_full(size, st, downloads, settings, ext, None, inputs)
+    }
+
+    /// `frames_ext`에 OS 엔진 탭(엔진 이름)까지
+    pub(crate) fn frames_full(
+        size: egui::Vec2,
+        st: &mut ChromeState,
+        downloads: Option<&DownloadsView>,
+        settings: Option<&crate::settings::SettingsView>,
+        ext: Option<&crate::extbar::ExtBarView>,
+        os_engine: Option<&str>,
+        inputs: Vec<Vec<egui::Event>>,
+    ) -> Vec<Shot> {
         // 디자인 값은 전역이다: 그것을 바꾸는 시험과 겹치지 않게 (기본값으로 그린다)
         let _g = crate::tokens::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
@@ -1545,6 +1593,8 @@ pub(crate) mod tests {
             downloads,
             settings,
             ext,
+            os_engine,
+            os_capable: true,
         };
         let mut shots = Vec::new();
         for (n, events) in inputs.into_iter().enumerate() {

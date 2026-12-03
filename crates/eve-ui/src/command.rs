@@ -89,6 +89,10 @@ pub enum Command {
     ShowAbout,
     /// 이 주소를 새 탭으로
     OpenUrl(String),
+    /// 지금 탭을 OS 엔진(Edge·Safari)으로 / 크롬 엔진으로 되돌리기 / 기본 브라우저로 열기 (저작권 보호 영상)
+    OpenInOsEngine,
+    BackToChrome,
+    OpenInDefaultBrowser,
     /// AI 패널 열기/닫기
     ToggleAiPanel,
     /// 다운로드 패널 열기/닫기
@@ -813,6 +817,32 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             cmd(Command::ToggleSiteUnlock),
         ));
     }
+    if f.url.starts_with("http") {
+        if f.os_engine.is_some() {
+            cmds.push(c(
+                "크롬 엔진으로 되돌리기",
+                "chrome engine back 크롬 엔진 되돌리기",
+                "",
+                Icon::Back,
+                cmd(Command::BackToChrome),
+            ));
+        } else if f.os_capable {
+            cmds.push(c(
+                "OS 엔진으로 열기 (DRM 영상)",
+                "os engine drm edge safari netflix 넷플릭스 저작권 영상 엔진",
+                "",
+                Icon::Play,
+                cmd(Command::OpenInOsEngine),
+            ));
+        }
+        cmds.push(c(
+            "기본 브라우저로 열기",
+            "default browser external edge safari 기본 브라우저 바깥",
+            "",
+            Icon::Expand,
+            cmd(Command::OpenInDefaultBrowser),
+        ));
+    }
     if f.tiled {
         cmds.push(c("타일 해제", "untile split 분할", "", Icon::Split, cmd(Command::Untile)));
     }
@@ -1110,7 +1140,39 @@ mod tests {
             desk: None,
             info: None,
             ext: None,
+            os_engine: None,
+            os_capable: false,
         }
+    }
+
+    #[test]
+    fn palette_offers_os_engine_by_tab_kind() {
+        let spaces = ["개인".to_string()];
+        let has = |r: &[Item], want: &Command| r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(c)) if c == want));
+        let mut f = frame(&[], &[], &spaces);
+        f.url = "https://www.netflix.com/";
+        f.os_capable = true;
+        let r = build(&f, TabLayout::Vertical, false, false, true, "엔진");
+        assert!(has(&r, &Command::OpenInOsEngine));
+        assert!(!has(&r, &Command::BackToChrome));
+        let r = build(&f, TabLayout::Vertical, false, false, true, "기본 브라우저");
+        assert!(has(&r, &Command::OpenInDefaultBrowser));
+
+        f.os_engine = Some("Edge");
+        let r = build(&f, TabLayout::Vertical, false, false, true, "엔진");
+        assert!(has(&r, &Command::BackToChrome));
+        assert!(!has(&r, &Command::OpenInOsEngine));
+
+        // OS 엔진을 쓸 수 없는 OS·웹 주소가 아닌 탭: "OS 엔진으로 열기"가 없다
+        f.os_engine = None;
+        f.os_capable = false;
+        let r = build(&f, TabLayout::Vertical, false, false, true, "엔진");
+        assert!(!has(&r, &Command::OpenInOsEngine));
+        f.os_capable = true;
+        f.url = "about:blank";
+        let r = build(&f, TabLayout::Vertical, false, false, true, "엔진");
+        assert!(!has(&r, &Command::OpenInOsEngine));
+        assert!(!has(&build(&f, TabLayout::Vertical, false, false, true, "기본 브라우저"), &Command::OpenInDefaultBrowser));
     }
 
     #[test]

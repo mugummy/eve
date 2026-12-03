@@ -55,6 +55,7 @@ mod compose;
 mod custom;
 mod dl;
 mod exts;
+mod ostab;
 mod hooks;
 mod input;
 mod pages;
@@ -350,6 +351,8 @@ enum View {
     Single(PageId, Option<egui::TextureHandle>),
     /// 타일: 페이지들과 포커스된 칸
     Tiles(Vec<PageId>, usize),
+    /// OS 엔진 탭: 페이지 자리에 OS 웹뷰가 올라온다 (웹뷰가 비킨 동안 보이는 안내와 엔진 이름)
+    Os(&'static str),
 }
 
 struct Browser {
@@ -380,6 +383,16 @@ struct Browser {
     ext_queue: std::collections::VecDeque<(Option<String>, eve_ext::Event)>,
     /// 첫 루프에서 확장들을 올렸는가
     ext_started: bool,
+    /// OS 엔진 (처음 OS 엔진 탭을 열 때 만든다. 쿠키는 `<프로필>/osweb`)
+    osweb: Option<eve_osweb::OsWeb>,
+    /// OS 엔진 탭의 웹뷰 (이 탭에는 크롬 엔진 페이지가 없다)
+    os_views: HashMap<TabId, eve_osweb::OsView>,
+    /// 보이는 웹뷰와 그 자리 (실제 픽셀). 바뀔 때만 웹뷰를 옮긴다
+    os_shown: HashMap<TabId, eve_osweb::Rect>,
+    /// 저작권 보호 영상 사이트를 자동으로 OS 엔진으로
+    os_auto: bool,
+    /// 페이지 소식을 다 본 뒤 OS 엔진으로 바꿀 탭
+    os_pending: Vec<TabId>,
     /// `EVE_DEBUG`: Eve 스크립트의 진단 메시지를 출력
     debug: bool,
     /// 연기 시험 (`--smoke`): 단계와 결과
@@ -704,7 +717,10 @@ impl Browser {
                         let id = next_id;
                         next_id += 1;
                         life.open_asleep(id, Duration::ZERO);
-                        Tab::asleep(id, t.url.clone(), t.title.clone())
+                        let mut tab = Tab::asleep(id, t.url.clone(), t.title.clone());
+                        // OS 엔진 탭은 깨울 때 OS 엔진으로 (지원하지 않는 OS면 크롬 엔진으로)
+                        tab.os_want = t.os;
+                        tab
                     })
                     .collect();
                 let tiles = sp.tiles.iter().filter_map(|&k| tabs.get(k)).map(|t| t.id).collect();
@@ -747,6 +763,11 @@ impl Browser {
             ext_host: eve_ext::Host::new(),
             ext_queue: std::collections::VecDeque::new(),
             ext_started: false,
+            osweb: None,
+            os_views: HashMap::new(),
+            os_shown: HashMap::new(),
+            os_auto: cfg.os_engine_auto,
+            os_pending: vec![],
             debug: std::env::var_os("EVE_DEBUG").is_some(),
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
@@ -1292,7 +1313,7 @@ impl Browser {
                     theme: look.theme,
                     file: look.file,
                     active,
-                    tabs: kept.iter().map(|t| SavedTab::new(&t.url, &t.title)).collect(),
+                    tabs: kept.iter().map(|t| SavedTab { os: t.os_want, ..SavedTab::new(&t.url, &t.title) }).collect(),
                     archive: sp.archive.clone(),
                     dash: sp.dash.clone(),
                     tiles: if tiles.len() >= 2 { tiles } else { Vec::new() },
@@ -1329,6 +1350,7 @@ impl Browser {
             update_check: self.upd.check,
             update_last: self.upd.last,
             update_skip: self.upd.skip.clone(),
+            os_engine_auto: self.os_auto,
             window_wallpaper: self.window_wallpaper,
             pip: self.pip_place,
         }
@@ -1385,6 +1407,9 @@ impl Browser {
 
     /// 잠든 탭을 깨운다: 다시 불러오고, 다 불러올 때까지 썸네일을 덮어 보여 준다
     fn wake(&mut self, i: usize) {
+        if self.wake_os(i) {
+            return;
+        }
         let (id, url) = (self.tabs[i].id, self.tabs[i].url_or_blank());
         let page = self.open_page(id, &url);
         let t = &mut self.tabs[i];
@@ -1421,7 +1446,7 @@ impl Browser {
         let mut closed = None;
         let push = |archive: &mut Vec<SavedTab>, t: &Tab| {
             if !t.is_blank() {
-                archive.push(SavedTab { url: t.url.clone(), title: t.title.clone(), at });
+                archive.push(SavedTab { url: t.url.clone(), title: t.title.clone(), at, os: false });
                 if archive.len() > ARCHIVE_MAX {
                     archive.remove(0);
                 }
@@ -1648,6 +1673,8 @@ impl Browser {
             self.tiles.clear();
         }
         self.close_page_of(gone.id);
+        self.os_views.remove(&gone.id);
+        self.os_shown.remove(&gone.id);
         self.ext_event(None, eve_ext::Event::TabClosed(gone.id));
         if self.tabs.is_empty() {
             if self.spaces.len() == 1 {
@@ -1757,6 +1784,10 @@ impl Browser {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
+                // Eve의 UI를 눌렀다 (OS 웹뷰 안을 누르면 이 창으로 오지 않는다): 키보드를 Eve로
+                if down {
+                    self.os_release_keys();
+                }
                 if down
                     && button == winit::event::MouseButton::Left
                     && let Some(dir) = self.resize_dir
@@ -2004,6 +2035,8 @@ impl Browser {
                 return Flow::Exit;
             }
         }
+        // 크롬 엔진 페이지를 닫는 일은 페이지 소식을 다 본 뒤에
+        self.os_pump();
         for (page, ev) in self.pages.take_downloads() {
             self.on_download(page, ev);
             redraw = true;
@@ -2147,6 +2180,10 @@ impl Browser {
                     self.pages.engine.set_dark(page, dark);
                 }
                 self.inject(page, &url, LoadPhase::Started);
+                self.os_check_url(tab, &url);
+                if let Some(js) = self.os_watch_js() {
+                    self.pages.engine.eval(page, js);
+                }
             }
             PageEvent::LoadFinished { .. } => {
                 self.inject(page, &url, LoadPhase::Finished);
@@ -2168,6 +2205,7 @@ impl Browser {
                     self.run_js(Some(page), &tabs::scroll_js(scroll));
                 }
             }
+            PageEvent::Console { text, .. } if ostab::is_drm_denied(&text) => self.os_denied(tab),
             PageEvent::Console { text, .. } => match hooks::console_action(&text, self.debug) {
                 ConsoleAction::Debug(m) => eprintln!("{m}"),
                 ConsoleAction::Collected { classes, ids } => {
@@ -2264,7 +2302,10 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         if self.tabs[self.active].is_asleep() {
             self.activate(self.active);
         }
-        let Some(page) = self.active_page() else { return Flow::Exit };
+        let page = self.active_page();
+        if page.is_none() && !self.tabs[self.active].os_live {
+            return Flow::Exit;
+        }
         let t = Instant::now();
         self.timers();
         self.loop_stats.span("timers", t.elapsed());
@@ -2323,8 +2364,10 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let tile_pages: Vec<PageId> =
             self.tiles.iter().filter_map(|id| self.index_of(*id)).filter_map(|i| self.tabs[i].page).collect();
         let view = if self.tiles.len() >= 2 && self.tiles.contains(&active_id) && tile_pages.len() == self.tiles.len() {
-            let k = tile_pages.iter().position(|p| *p == page).unwrap_or(0);
+            let k = tile_pages.iter().position(|p| Some(*p) == page).unwrap_or(0);
             View::Tiles(tile_pages, k)
+        } else if self.tabs[self.active].os_live {
+            View::Os(eve_osweb::engine_name())
         } else if self.tabs[self.active].is_blank() {
             View::Dashboard
         } else {
@@ -2336,7 +2379,10 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             {
                 t.thumb_tex = Some(self.egui_ctx.load_texture("eve-thumb", img, egui::TextureOptions::LINEAR));
             }
-            View::Single(page, if t.waking { t.thumb_tex.clone() } else { None })
+            match page {
+                Some(p) => View::Single(p, if t.waking { t.thumb_tex.clone() } else { None }),
+                None => View::Dashboard,
+            }
         };
         let peek = self.peek.map(|p| {
             let s = self.pages.state(PEEK_TAB).cloned().unwrap_or_default();
@@ -2410,6 +2456,8 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             downloads: Some(&dl_view),
             settings: settings_view.as_ref(),
             ext: ext_bar.as_ref(),
+            os_engine: self.tabs[self.active].os_live.then(eve_osweb::engine_name),
+            os_capable: eve_osweb::supported(),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2420,6 +2468,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let mut pane_actions = Vec::new();
         let mut peek_out = None;
         let mut hidden_hits: Vec<(egui::Rect, PageId)> = Vec::new();
+        let mut os_rect = None;
         self.loop_stats.span("view", view_started.elapsed());
         let ui_started = Instant::now();
         let raw = self.egui_state.take_egui_input(&self.window);
@@ -2458,6 +2507,20 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                         painted.pages.push(rect);
                         hits.push((rect, *p));
                     }
+                    View::Os(engine) => {
+                        // 웹뷰가 이 자리를 덮는다. 떠 있는 UI 때문에 웹뷰가 비키면 이 안내가 보인다
+                        let p = ui.painter();
+                        p.rect_filled(rect, corner, lk.surface);
+                        p.text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("{engine} 엔진으로 보는 중"),
+                            egui::FontId::proportional(14.0),
+                            lk.text_faint,
+                        );
+                        os_rect = Some(rect);
+                        painted.pages.push(rect);
+                    }
                     View::Tiles(ps, k) => {
                         let panes = panes::layout(rect, ps.len(), *ratio);
                         for (p, r) in ps.iter().zip(&panes) {
@@ -2488,6 +2551,8 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         });
         self.content = content;
         self.covers = covers;
+        let os_covers = self.covers.clone();
+        self.os_sync(os_rect, &os_covers);
         // 보이는 페이지: 그린 자리에 크기를 맞추고 보이게 한다 (Peek 아래 페이지도 보인다)
         let mut visible: Vec<(PageId, egui::Rect)> = hits.iter().map(|(r, p)| (*p, *r)).collect();
         visible.extend(hidden_hits.iter().map(|(r, p)| (*p, *r)));
@@ -2583,23 +2648,32 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                 self.open_address();
             }
             Action::Back => {
-                if let Some(p) = page {
+                if let Some(v) = self.active_os() {
+                    v.back();
+                } else if let Some(p) = page {
                     self.pages.engine.back(p);
                 }
             }
             Action::Forward => {
-                if let Some(p) = page {
+                if let Some(v) = self.active_os() {
+                    v.forward();
+                } else if let Some(p) = page {
                     self.pages.engine.forward(p);
                 }
             }
             Action::Reload => {
-                if let Some(p) = page {
+                if let Some(v) = self.active_os() {
+                    v.reload();
+                } else if let Some(p) = page {
                     self.pages.engine.reload(p);
                 }
             }
             Action::Navigate(text) => match Url::parse(&resolve_input(&text)) {
                 Ok(url) => {
-                    if let Some(p) = page {
+                    if let Some(v) = self.active_os() {
+                        v.load(url.as_str());
+                        self.tabs[self.active].url = url.to_string();
+                    } else if let Some(p) = page {
                         self.pages.engine.load(p, url.as_str());
                         self.focus_page(Some(p), true);
                     }
@@ -2627,6 +2701,7 @@ impl Browser {
             || self.update_command(&c)
             || self.download_command(&c)
             || self.custom_command(&c)
+            || self.os_command(&c)
         {
             return Flow::Continue;
         }
@@ -2841,6 +2916,8 @@ impl Browser {
             | Command::ToggleUpdateCheck
             | Command::ShowAbout
             | Command::OpenUrl(_) => {}
+            // OS 엔진 명령은 위의 `os_command`가 이미 처리했다
+            Command::OpenInOsEngine | Command::BackToChrome | Command::OpenInDefaultBrowser => {}
             // 다운로드 명령은 위의 `download_command`가 이미 처리했다
             Command::ToggleDownloads
             | Command::Download(..)
@@ -3030,7 +3107,7 @@ impl Browser {
     }
 
     /// 사이트 패널 정보, 채울 수 있는 아이디, 팔레트용 비밀번호 목록
-    fn site_info(&self, page: PageId, url: &str) -> (Option<SiteView>, Vec<String>, Vec<(String, String)>) {
+    fn site_info(&self, page: Option<PageId>, url: &str) -> (Option<SiteView>, Vec<String>, Vec<(String, String)>) {
         let host = if url.starts_with("http") { eve_shield::host_of(url) } else { String::new() };
         let Ok(sh) = self.shield.read() else { return (None, Vec::new(), Vec::new()) };
         let origin = eve_vault::origin_of(url);
@@ -3040,7 +3117,7 @@ impl Browser {
         };
         let cfg = self.sites.get(&host).cloned().unwrap_or_default();
         let site = SiteView {
-            blocked: self.blocked.lock().ok().and_then(|b| b.get(&page).copied()).unwrap_or(0),
+            blocked: page.and_then(|p| self.blocked.lock().ok().and_then(|b| b.get(&p).copied())).unwrap_or(0),
             shield_enabled: sh.enabled,
             shield_on_site: !sh.allowed_sites().any(|h| *h == host),
             dark: sitejs::dark_for(self.web_dark, Some(&cfg)),
@@ -3056,7 +3133,7 @@ impl Browser {
             host,
         };
         // 비밀번호 칸이 있는 페이지이고, 주소가 그때와 같으면 채우기를 보여 준다
-        let on_login_page = self.login_pages.get(&page).is_some_and(|u| u == url);
+        let on_login_page = page.and_then(|p| self.login_pages.get(&p)).is_some_and(|u| u == url);
         let fill = if on_login_page && self.pending_login.is_none() { saved } else { Vec::new() };
         let passwords = self
             .vault
@@ -3067,9 +3144,9 @@ impl Browser {
     }
 
     /// 포커스된 로그인 칸 아래 추천 목록 (지금 보는 페이지이고 주소가 그대로일 때만)
-    fn login_menu(&self, page: PageId, url: &str) -> Option<eve_ui::LoginMenu> {
+    fn login_menu(&self, page: Option<PageId>, url: &str) -> Option<eve_ui::LoginMenu> {
         let (id, at, kind, r) = self.field_hint.as_ref()?;
-        if *id != page || at != url || self.pending_login.is_some() {
+        if Some(*id) != page || at != url || self.pending_login.is_some() {
             return None;
         }
         let v = self.vault.as_ref()?;

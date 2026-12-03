@@ -45,6 +45,16 @@ pub fn reveal_cmd(os: Os, path: &Path) -> (String, Vec<String>) {
     }
 }
 
+/// 웹 주소를 기본 브라우저로 여는 명령. http(s) 주소만 (파일·프로그램을 열지 않게)
+pub fn url_cmd(os: Os, url: &str) -> Option<(String, Vec<String>)> {
+    let u = url::Url::parse(url).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let (prog, _) = open_cmd(os, Path::new(""));
+    Some((prog, vec![u.to_string()]))
+}
+
 fn spawn((prog, args): (String, Vec<String>)) -> std::io::Result<()> {
     // 브라우저는 기다리지 않는다. 끝난 프로세스가 좀비로 남지 않게 다른 스레드에서 거둔다
     let mut child = Command::new(prog).args(args).spawn()?;
@@ -58,6 +68,12 @@ pub fn open(path: &Path) -> std::io::Result<()> {
     spawn(open_cmd(Os::this(), path))
 }
 
+/// 기본 브라우저로 연다 (저작권 보호 영상을 Eve에서 재생할 수 없을 때)
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    let cmd = url_cmd(Os::this(), url).ok_or_else(|| std::io::Error::other("웹 주소가 아닙니다"))?;
+    spawn(cmd)
+}
+
 pub fn reveal(path: &Path) -> std::io::Result<()> {
     spawn(reveal_cmd(Os::this(), path))
 }
@@ -65,6 +81,18 @@ pub fn reveal(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_only_web_addresses_in_default_browser() {
+        assert_eq!(
+            url_cmd(Os::Windows, "https://www.netflix.com/"),
+            Some(("explorer".into(), s(&["https://www.netflix.com/"])))
+        );
+        assert_eq!(url_cmd(Os::Mac, "http://a.test/x").map(|c| c.0), Some("open".into()));
+        assert_eq!(url_cmd(Os::Linux, "file:///etc/passwd"), None);
+        assert_eq!(url_cmd(Os::Linux, "-a calc"), None);
+        assert_eq!(url_cmd(Os::Linux, "about:blank"), None);
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
