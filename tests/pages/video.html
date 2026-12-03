@@ -34,21 +34,31 @@ v.addEventListener('error', () => {
 });
 v.addEventListener('playing', () => { window.__eveVideo.playing = true; });
 // 화면에 나온 프레임마다: 디코딩에 걸린 시간(processingDuration, 소프트웨어 디코딩일 때)과 프레임 사이 간격
-//   presented: 콜백을 받은 프레임 수, decode_ms_avg/max: 프레임 디코딩 시간, gap_ms_max: 화면에 나온 프레임 사이 가장 긴 간격
-window.__eveVideo.frames = { presented: 0, decode_ms_avg: null, decode_ms_max: null, gap_ms_max: null };
+//   presented: 콜백을 받은 프레임 수, decode_ms_avg/max: 프레임 디코딩 시간, gap_ms_max: 화면에 나온 프레임 사이 가장 긴 간격,
+//   gap_ms_sd: 프레임 간격의 표준편차 (24p를 60Hz에 고르게 내보내면 작다)
+window.__eveVideo.frames = { presented: 0, decode_ms_avg: null, decode_ms_max: null, gap_ms_max: null, gap_ms_sd: null };
 if ('requestVideoFrameCallback' in v) {
   let n = 0, sum = 0, max = 0, last = null, gap = 0;
+  let gn = 0, gmean = 0, gm2 = 0; // 간격의 평균·분산 (Welford)
   const onFrame = (now, meta) => {
     if (window.__eveVideo.first_frame_ms === null) window.__eveVideo.first_frame_ms = Math.round(performance.now());
     n++;
     if (typeof meta.processingDuration === 'number') { sum += meta.processingDuration; max = Math.max(max, meta.processingDuration); }
-    if (last !== null) gap = Math.max(gap, now - last);
+    if (last !== null) {
+      const d = now - last;
+      gap = Math.max(gap, d);
+      gn++;
+      const delta = d - gmean;
+      gmean += delta / gn;
+      gm2 += delta * (d - gmean);
+    }
     last = now;
     window.__eveVideo.frames = {
       presented: n,
       decode_ms_avg: sum ? Math.round(sum / n * 1000 * 100) / 100 : null,
       decode_ms_max: max ? Math.round(max * 1000 * 100) / 100 : null,
       gap_ms_max: Math.round(gap),
+      gap_ms_sd: gn > 1 ? Math.round(Math.sqrt(gm2 / (gn - 1)) * 100) / 100 : null,
     };
     v.requestVideoFrameCallback(onFrame);
   };

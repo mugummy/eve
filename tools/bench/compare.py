@@ -47,6 +47,8 @@ VIDEOS = {
     # 이름: (ffmpeg 인자, 파일, video.html type)
     "h264": (["-s", "1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p"], "t264.mp4", 'video/mp4; codecs="avc1.640028"'),
     "vp9": (["-s", "3840x2160", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "12M"], "tvp9.webm", 'video/webm; codecs="vp9"'),
+    # 영화: 24p를 60Hz 화면에 고르게 (3:2로 번갈아) 내보내는지 — 끊김 수가 아니라 프레임 간격의 흔들림으로 본다
+    "h264_24p": (["-r", "24", "-s", "1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p"], "t264_24.mp4", 'video/mp4; codecs="avc1.640028"'),
 }
 # 진단: 디코딩 속도용 H.264 원본 (Annex B). decode.html이 AUD로 프레임을 나눈다
 RAW_H264 = (["-s", "1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-x264-params", "aud=1", "-f", "h264"], "t264.h264")
@@ -57,6 +59,7 @@ _UA_OS = {"Windows": "Windows NT 10.0; Win64; x64", "Darwin": "Macintosh; Intel 
 CHROME_UA = (f"Mozilla/5.0 ({_UA_OS.get(platform.system(), 'X11; Linux x86_64')}) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 DROP_TOLERANCE = 0.01  # 크롬보다 1%p까지는 같은 것으로 본다
+GAP_SD_TOLERANCE_MS = 2.0  # 24p 프레임 간격 표준편차: 크롬보다 2ms까지는 같은 것으로 본다
 # 실제 사이트는 광고·추천이 매번 달라 한 번 잰 값은 흔들린다 (같은 브라우저로 ±20%까지 봤다): 번갈아 여러 번 재고 중앙값으로
 ROUNDS = 3
 # video.html이 결과를 보낸 뒤 다는 제목 (Eve는 이 제목을 보면 기다림을 끝낸다)
@@ -98,6 +101,11 @@ def verdict(eve, chrome):
             problems.append(f"영상 {name}: Eve에서 재생되지 않음 ({ev.get('error') or '프레임 없음'})")
         elif cr is not None and er > cr + DROP_TOLERANCE + 1e-9:
             problems.append(f"영상 {name}: 끊긴 프레임 Eve {er:.1%} > 크롬 {cr:.1%} + 1%p")
+        if name.endswith("24p"):
+            es = (ev.get("frames") or {}).get("gap_ms_sd")
+            cs = (cv.get("frames") or {}).get("gap_ms_sd")
+            if es is not None and cs is not None and es > cs + GAP_SD_TOLERANCE_MS + 1e-9:
+                problems.append(f"영상 {name}: 프레임 간격 흔들림 Eve {es} ms > 크롬 {cs} ms + {GAP_SD_TOLERANCE_MS:g} ms")
     return problems
 
 
@@ -165,12 +173,18 @@ def serve(root):
     return f"http://127.0.0.1:{srv.server_address[1]}", srv
 
 
+def input_rate(args):
+    """시험 영상을 만들 때 입력 속도: 출력이 `-r N`이면 N, 아니면 60"""
+    return args[args.index("-r") + 1] if "-r" in args else "60"
+
+
 def make_videos(root, seconds):
     for _, (args, name, _) in VIDEOS.items():
         out = root / name
         if out.exists():
             continue
-        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=rate=60", "-t", str(seconds), *args, str(out)]
+        src = f"testsrc2=rate={input_rate(args)}"
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", src, "-t", str(seconds), *args, str(out)]
         subprocess.run(cmd, check=True)
     args, name = RAW_H264
     if not (root / name).exists():

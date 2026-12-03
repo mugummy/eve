@@ -5,8 +5,9 @@ Eve(크롬 엔진, CEF)와 크롬 158(Chrome for Testing)을 같은 조건으로
 - 실행: GitHub Actions의 **Bench** 워크플로(수동·매주 월요일). 결과 표는 실행 요약과 아티팩트 `bench-<os>`에 남는다
 - 직접: `python3 tools/bench/compare.py --probe target/release/examples/probe --chrome <크롬> [--quick]`
 - 메모리: 탭 1개·10개를 열고 마지막 탭만 보이게 둔 뒤, 프로세스 트리의 비공유(private) 메모리 합 (`eve-engine/src/procs.rs`)
-- 영상: ffmpeg로 만든 H.264 1080p60, VP9 2160p60 시험 영상을 `tests/pages/video.html`로 재생 → 끊긴 프레임·첫 프레임 시간
-- 판정(설계 9): Eve 탭 10개 메모리 ≤ 크롬, 영상 끊긴 프레임 비율 ≤ 크롬 + 1%p, 크롬이 재생하는 영상은 Eve도 재생. 하나라도 어기면 실패
+- 영상: ffmpeg로 만든 H.264 1080p60, VP9 2160p60, H.264 1080p24(영화) 시험 영상을 `tests/pages/video.html`로 재생 → 끊긴 프레임·첫 프레임 시간·화면에 나온 프레임 간격(`frames.gap_ms_sd`: 표준편차)
+- 판정(설계 9): Eve 탭 10개 메모리 ≤ 크롬, 영상 끊긴 프레임 비율 ≤ 크롬 + 1%p, 크롬이 재생하는 영상은 Eve도 재생, 24p 프레임 간격 표준편차 ≤ 크롬 + 2ms. 하나라도 어기면 실패
+  - 24p는 끊김 수가 아니라 고르기로 본다: 60Hz 화면에서는 완벽해도 33ms·50ms가 번갈아(3:2) 표준편차가 약 8ms라서, 절대값이 아니라 크롬과 비교한다
 
 ## 공정하게 재려고 맞춘 것 (측정하며 찾은 차이)
 - **창 있는 크롬과 비교**: 화면 없는 크롬(`--headless`)은 그리기를 덜 해 메모리가 크게 적게 나온다 (위키백과 174 MB vs 창 있는 크롬 294 MB). 사용자가 쓰는 창 있는 크롬이 기준이고, Linux CI는 Xvfb로 화면을 준다

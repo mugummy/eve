@@ -30,6 +30,22 @@ class Verdict(unittest.TestCase):
         chrome = {"memory": {}, "video": {"h264": {"dropped": 0, "total": 600}}}
         self.assertIn("재생되지 않음", compare.verdict(eve, chrome)[0])
 
+    def test_24p_pacing_is_judged_against_chrome(self):
+        eve = {"memory": {}, "video": {"h264_24p": {"dropped": 0, "total": 240, "frames": {"gap_ms_sd": 9.0}}}}
+        chrome = {"memory": {}, "video": {"h264_24p": {"dropped": 0, "total": 240, "frames": {"gap_ms_sd": 2.0}}}}
+        self.assertTrue(any("간격" in p for p in compare.verdict(eve, chrome)))
+        eve["video"]["h264_24p"]["frames"]["gap_ms_sd"] = 3.9
+        self.assertEqual(compare.verdict(eve, chrome), [], "2ms까지는 같은 것으로 본다")
+
+    def test_video_page_reports_gap_spread(self):
+        self.assertIn("gap_ms_sd", (compare.PAGES / "video.html").read_text(encoding="utf-8"))
+
+    def test_24p_clip_is_made_at_24_frames_per_second(self):
+        args, name, _ = compare.VIDEOS["h264_24p"]
+        self.assertEqual(name, "t264_24.mp4")
+        self.assertEqual(compare.input_rate(args), "24")
+        self.assertEqual(compare.input_rate(compare.VIDEOS["h264"][0]), "60")
+
     def test_missing_chrome_numbers_are_not_failures(self):
         eve = {"memory": {"1": {"total_private_mb": 150}}, "video": {}}
         self.assertEqual(compare.verdict(eve, {"memory": {}, "video": {}}), [])
