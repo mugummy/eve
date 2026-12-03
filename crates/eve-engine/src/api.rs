@@ -159,8 +159,18 @@ pub enum Frame {
     /// GPU 공유 텍스처에서 복사한 wgpu 텍스처 (CPU를 거치지 않는다)
     #[cfg(feature = "cef")]
     Gpu(wgpu::Texture),
-    /// GPU를 쓸 수 없을 때: RGBA 8비트, 한 줄에 `width * 4` 바이트
-    Cpu { rgba: Vec<u8>, width: u32, height: u32 },
+    /// GPU를 쓸 수 없을 때: 엔진이 준 BGRA 8비트 그대로, 한 줄에 `width * 4` 바이트.
+    /// 바꾸지 않고 `Bgra8Unorm` 텍스처에 바로 올린다. 사람이 볼 그림으로 읽을 때만 [`bgra_to_rgba`]
+    Cpu { bgra: Vec<u8>, width: u32, height: u32 },
+}
+
+/// BGRA → RGBA (스크린샷·썸네일처럼 CPU에서 읽을 때)
+pub fn bgra_to_rgba(bgra: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bgra.len());
+    for px in bgra.chunks_exact(4) {
+        out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+    }
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

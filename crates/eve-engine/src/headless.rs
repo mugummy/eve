@@ -227,7 +227,7 @@ impl Headless {
             frame = self.e.take_frame(p);
         }
         match frame? {
-            Frame::Cpu { rgba, width, height } => Some((rgba, width, height)),
+            Frame::Cpu { bgra, width, height } => Some((crate::api::bgra_to_rgba(&bgra), width, height)),
             Frame::Gpu(tex) => {
                 let (device, queue) = self.gpu.as_ref()?;
                 crate::cef_backend::read_rgba(device, queue, &tex)

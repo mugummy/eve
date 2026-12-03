@@ -1,7 +1,7 @@
 //! 엔진이 준 페이지 화면(`Frame`) → egui 텍스처.
 //!
 //! - GPU 화면(`Frame::Gpu`)은 복사하지 않고 그 wgpu 텍스처를 egui에 등록해 그린다 (설계 8·9)
-//! - CPU 화면(GPU가 없을 때)은 egui 텍스처로 올린다
+//! - CPU 화면(GPU가 없을 때)은 BGRA 그대로 페이지별 wgpu 텍스처에 올려 같은 길로 그린다 (변환·egui 텍스처 관리 없이)
 //! - 탭을 재우기 전 마지막 화면을 썸네일로 읽는다 (`snapshot`)
 
 use std::collections::HashMap;
@@ -23,21 +23,12 @@ pub fn page_size(rect: egui::Rect, _scale: f32) -> (u32, u32) {
     clamp_size(rect.width().round() as u32, rect.height().round() as u32)
 }
 
-/// CPU 화면 → egui 그림
-pub fn cpu_image(frame: &Frame) -> Option<egui::ColorImage> {
-    match frame {
-        Frame::Cpu { rgba, width, height } if rgba.len() == (*width as usize) * (*height as usize) * 4 => {
-            Some(egui::ColorImage::from_rgba_unmultiplied([*width as usize, *height as usize], rgba))
-        }
-        _ => None,
-    }
-}
-
-enum Slot {
-    /// egui가 가진 텍스처 + 썸네일용 원본
-    Cpu { tex: egui::TextureHandle, rgba: Vec<u8>, size: [u32; 2] },
-    /// 렌더러에 등록한 엔진의 wgpu 텍스처 (복사 없음)
-    Gpu { id: egui::TextureId, tex: wgpu::Texture },
+/// 페이지 한 장의 텍스처. 어느 쪽이든 렌더러에 wgpu 텍스처로 등록해 같은 길로 그린다
+struct Slot {
+    id: egui::TextureId,
+    tex: wgpu::Texture,
+    /// 앱이 만든 텍스처 (CPU 화면을 올리는 곳). 엔진의 텍스처(GPU 화면)에는 쓰지 않는다
+    own: bool,
 }
 
 #[derive(Default)]
@@ -46,100 +37,97 @@ pub struct Compose {
 }
 
 impl Compose {
-    /// 엔진이 준 새 화면을 받는다
+    /// 엔진이 준 새 화면을 받는다.
+    /// GPU 화면은 그 텍스처를 그대로 등록하고, CPU 화면(BGRA)은 바꾸지 않고 페이지의 `Bgra8Unorm` 텍스처에 올린다
+    /// (크기가 같으면 그 텍스처를 다시 쓴다: 영상에서 매 화면 새로 만들지 않게)
     pub fn accept(
         &mut self,
-        ctx: &egui::Context,
         page: PageId,
         frame: Frame,
         renderer: &mut egui_wgpu::Renderer,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
     ) {
-        match frame {
-            Frame::Gpu(tex) => self.accept_gpu(page, tex, renderer, device),
-            cpu => {
-                if let Some(Slot::Gpu { id, .. }) = self.pages.remove(&page) {
-                    renderer.free_texture(&id);
+        let (tex, own) = match frame {
+            Frame::Gpu(tex) => (tex, false),
+            Frame::Cpu { bgra, width, height } => {
+                if width == 0 || height == 0 || bgra.len() != width as usize * height as usize * 4 {
+                    return;
                 }
-                self.accept_cpu(ctx, page, cpu);
+                let reuse = self
+                    .pages
+                    .get(&page)
+                    .filter(|s| s.own && s.tex.width() == width && s.tex.height() == height)
+                    .map(|s| s.tex.clone());
+                let fresh = reuse.is_none();
+                let tex = reuse.unwrap_or_else(|| cpu_texture(device, width, height));
+                queue.write_texture(
+                    tex.as_image_copy(),
+                    &bgra,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: Some(height),
+                    },
+                    tex.size(),
+                );
+                if !fresh {
+                    return; // 등록된 텍스처 내용만 바뀌었다
+                }
+                (tex, true)
             }
-        }
-    }
-
-    pub fn accept_cpu(&mut self, ctx: &egui::Context, page: PageId, frame: Frame) {
-        let Some(img) = cpu_image(&frame) else { return };
-        let Frame::Cpu { rgba, width, height } = frame else { return };
-        let size = [width, height];
-        match self.pages.get_mut(&page) {
-            Some(Slot::Cpu { tex, rgba: old, size: s }) => {
-                tex.set(img, egui::TextureOptions::LINEAR);
-                *old = rgba;
-                *s = size;
-            }
-            _ => {
-                let tex = ctx.load_texture(format!("eve-page-{}", page.0), img, egui::TextureOptions::LINEAR);
-                self.pages.insert(page, Slot::Cpu { tex, rgba, size });
-            }
-        }
-    }
-
-    fn accept_gpu(
-        &mut self,
-        page: PageId,
-        tex: wgpu::Texture,
-        renderer: &mut egui_wgpu::Renderer,
-        device: &wgpu::Device,
-    ) {
+        };
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         match self.pages.get_mut(&page) {
-            Some(Slot::Gpu { id, tex: old }) => {
-                renderer.update_egui_texture_from_wgpu_texture(device, &view, wgpu::FilterMode::Linear, *id);
-                *old = tex;
+            Some(slot) => {
+                renderer.update_egui_texture_from_wgpu_texture(device, &view, wgpu::FilterMode::Linear, slot.id);
+                slot.tex = tex;
+                slot.own = own;
             }
-            _ => {
+            None => {
                 let id = renderer.register_native_texture(device, &view, wgpu::FilterMode::Linear);
-                self.pages.insert(page, Slot::Gpu { id, tex });
+                self.pages.insert(page, Slot { id, tex, own });
             }
         }
     }
 
     /// 그릴 텍스처와 그 픽셀 크기
     pub fn texture(&self, page: PageId) -> Option<(egui::TextureId, [u32; 2])> {
-        match self.pages.get(&page)? {
-            Slot::Cpu { tex, size, .. } => Some((tex.id(), *size)),
-            Slot::Gpu { id, tex } => Some((*id, [tex.width(), tex.height()])),
-        }
+        let s = self.pages.get(&page)?;
+        Some((s.id, [s.tex.width(), s.tex.height()]))
     }
 
     /// 페이지를 닫거나 재울 때. 렌더러에서 지워야 할 텍스처가 있으면 돌려준다 (`Renderer::free_texture`)
     pub fn forget(&mut self, page: PageId) -> Option<egui::TextureId> {
-        match self.pages.remove(&page)? {
-            Slot::Gpu { id, .. } => Some(id),
-            Slot::Cpu { .. } => None,
-        }
+        self.pages.remove(&page).map(|s| s.id)
     }
 
-    /// 마지막 화면 (썸네일용). GPU 화면은 장치가 있어야 읽는다
+    /// 마지막 화면 (썸네일용). GPU에서 읽으므로 장치가 있어야 한다
     pub fn snapshot(&self, page: PageId, gpu: Option<(&wgpu::Device, &wgpu::Queue)>) -> Option<image::RgbaImage> {
-        match self.pages.get(&page)? {
-            Slot::Cpu { rgba, size, .. } => image::RgbaImage::from_raw(size[0], size[1], rgba.clone()),
-            Slot::Gpu { tex, .. } => {
-                let (device, queue) = gpu?;
-                let (rgba, w, h) = eve_engine::cef_backend::read_rgba(device, queue, tex)?;
-                image::RgbaImage::from_raw(w, h, rgba)
-            }
-        }
+        let tex = &self.pages.get(&page)?.tex;
+        let (device, queue) = gpu?;
+        let (rgba, w, h) = eve_engine::cef_backend::read_rgba(device, queue, tex)?;
+        image::RgbaImage::from_raw(w, h, rgba)
     }
+}
+
+/// CPU 화면을 올릴 텍스처 (그리기 + 썸네일 읽기)
+fn cpu_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("eve-page-cpu"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Bgra8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn cpu(w: u32, h: u32) -> Frame {
-        let rgba = (0..w * h).flat_map(|i| [i as u8, 2, 3, 255]).collect();
-        Frame::Cpu { rgba, width: w, height: h }
-    }
 
     #[test]
     fn pages_whose_gpu_import_keeps_failing_are_reopened() {
@@ -160,25 +148,46 @@ mod tests {
         assert_eq!(page_size(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::ZERO), 1.5), (1, 1));
     }
 
-    #[test]
-    fn cpu_frame_becomes_image_of_same_size() {
-        let img = cpu_image(&cpu(4, 2)).unwrap();
-        assert_eq!(img.size, [4, 2]);
-        assert_eq!(img.pixels[1], egui::Color32::from_rgba_unmultiplied(1, 2, 3, 255));
+    /// 소프트웨어 GPU라도 있으면 시험한다. 없으면 건너뛴다 (엔진의 gpu_tests와 같은 방법)
+    fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+    }
+
+    fn solid(w: u32, h: u32, bgra: [u8; 4]) -> Frame {
+        Frame::Cpu { bgra: bgra.repeat((w * h) as usize), width: w, height: h }
     }
 
     #[test]
-    fn cpu_texture_and_snapshot_then_forget() {
-        let ctx = egui::Context::default();
+    fn cpu_frames_reuse_one_texture_and_keep_pixels() {
+        let Some((device, queue)) = device() else {
+            eprintln!("GPU 어댑터 없음: 건너뜀");
+            return;
+        };
+        let mut r = egui_wgpu::Renderer::new(&device, wgpu::TextureFormat::Bgra8Unorm, Default::default());
         let mut c = Compose::default();
-        c.accept_cpu(&ctx, PageId(7), cpu(4, 2));
-        let (_, size) = c.texture(PageId(7)).expect("텍스처");
+        c.accept(PageId(7), solid(4, 2, [10, 20, 30, 255]), &mut r, &device, &queue);
+        let (first, size) = c.texture(PageId(7)).expect("텍스처");
         assert_eq!(size, [4, 2]);
-        let shot = c.snapshot(PageId(7), None).expect("썸네일 재료");
-        assert_eq!((shot.width(), shot.height()), (4, 2));
-        assert_eq!(shot.get_pixel(1, 0).0, [1, 2, 3, 255]);
-        assert_eq!(c.forget(PageId(7)), None, "CPU 텍스처는 egui가 지운다 (렌더러에서 지울 것 없음)");
+        c.accept(PageId(7), solid(4, 2, [1, 2, 3, 255]), &mut r, &device, &queue);
+        let (second, _) = c.texture(PageId(7)).unwrap();
+        assert_eq!(first, second, "같은 크기면 같은 텍스처를 다시 쓴다");
+        let shot = c.snapshot(PageId(7), Some((&device, &queue))).expect("썸네일 재료");
+        assert_eq!(shot.get_pixel(0, 0).0, [3, 2, 1, 255], "BGRA로 올리고 RGBA로 읽는다");
+        // 크기가 바뀌면 새 텍스처지만 egui ID는 그대로
+        c.accept(PageId(7), solid(6, 3, [0, 0, 255, 255]), &mut r, &device, &queue);
+        assert_eq!(c.texture(PageId(7)), Some((first, [6, 3])));
+        assert_eq!(c.forget(PageId(7)), Some(first), "렌더러에서 지울 텍스처");
         assert!(c.texture(PageId(7)).is_none());
-        assert!(c.snapshot(PageId(7), None).is_none());
+    }
+
+    #[test]
+    fn broken_cpu_frame_is_ignored() {
+        let Some((device, queue)) = device() else { return };
+        let mut r = egui_wgpu::Renderer::new(&device, wgpu::TextureFormat::Bgra8Unorm, Default::default());
+        let mut c = Compose::default();
+        c.accept(PageId(1), Frame::Cpu { bgra: vec![0; 7], width: 4, height: 2 }, &mut r, &device, &queue);
+        assert!(c.texture(PageId(1)).is_none(), "크기와 길이가 안 맞는 화면은 버린다");
     }
 }

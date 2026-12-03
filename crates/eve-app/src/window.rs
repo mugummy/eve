@@ -1784,7 +1784,7 @@ impl Browser {
             for &p in &shown {
                 if let Some(f) = self.pages.engine.take_frame(p) {
                     let mut r = rs.renderer.write();
-                    self.compose.accept(&self.egui_ctx, p, f, &mut r, &rs.device);
+                    self.compose.accept(p, f, &mut r, &rs.device, &rs.queue);
                     self.frames_seen += 1;
                     self.frames.activity(now);
                     redraw = true;

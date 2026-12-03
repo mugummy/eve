@@ -8,7 +8,7 @@ use std::time::Instant;
 use cef::*;
 
 use super::Shared;
-use crate::api::{self, PageEvent, PageId};
+use crate::api::{self, PageEvent, PageId, bgra_to_rgba};
 
 /// 페이지 하나의 화면 통계
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,15 +23,6 @@ pub struct FrameStats {
 
 /// GPU 가져오기가 이만큼 연달아 실패하면 새 페이지부터 CPU 화면으로 바꾼다
 pub const MAX_IMPORT_FAILURES: u64 = 3;
-
-/// BGRA(CEF) → RGBA
-pub(crate) fn bgra_to_rgba(bgra: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bgra.len());
-    for px in bgra.chunks_exact(4) {
-        out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-    }
-    out
-}
 
 /// GPU 텍스처를 CPU로 읽는다 (썸네일용: 탭을 재우기 전 마지막 화면). RGBA, 한 줄 `width * 4` 바이트.
 /// 8비트 RGBA·BGRA 텍스처만 (CEF 화면이 그렇다), 그 밖은 `None`
@@ -125,7 +116,8 @@ wrap_render_handler! {
             let len = width as usize * height as usize * 4;
             // SAFETY: CEF가 이 콜백 동안 width*height*4 바이트 BGRA 버퍼를 준다
             let bgra = unsafe { std::slice::from_raw_parts(buffer, len) };
-            let frame = api::Frame::Cpu { rgba: bgra_to_rgba(bgra), width: width as u32, height: height as u32 };
+            // 바꾸지 않고 복사만 한다 (앱이 BGRA 텍스처에 그대로 올린다)
+            let frame = api::Frame::Cpu { bgra: bgra.to_vec(), width: width as u32, height: height as u32 };
             let mut s = self.shared.lock().unwrap();
             s.stats.entry(self.page).or_default().cpu_frames += 1;
             ready(&mut s, self.page, frame);

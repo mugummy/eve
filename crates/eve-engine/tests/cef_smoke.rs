@@ -214,8 +214,8 @@ fn console_message_arrives(h: &mut H) {
 fn next_cpu_frame(h: &mut H, p: PageId) -> (Vec<u8>, u32, u32) {
     let mut got = None;
     h.pump_until("frame", |h| {
-        if let Some(Frame::Cpu { rgba, width, height }) = h.e.take_frame(p) {
-            got = Some((rgba, width, height));
+        if let Some(Frame::Cpu { bgra, width, height }) = h.e.take_frame(p) {
+            got = Some((eve_engine::bgra_to_rgba(&bgra), width, height));
             true
         } else {
             false
