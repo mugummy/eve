@@ -102,6 +102,6 @@ pub fn run(profile: Option<std::path::PathBuf>) -> ExitCode {
         return ExitCode::FAILURE;
     }
     // 웹뷰를 창보다 먼저 닫는다
-    drop(app.view.take());
+    app.view = None;
     ExitCode::from(app.code)
 }
