@@ -3030,6 +3030,8 @@ fn engine_config(profile: Option<&std::path::Path>) -> CefConfig {
         .unwrap_or_else(|| std::env::temp_dir().join(format!("eve-engine-{}", std::process::id())));
     let mut cfg = CefConfig::new(dir);
     cfg.cef_dir = std::env::var_os("CEF_PATH").map(PathBuf::from);
+    // 측정 실험용 (`tools/bench/compare.py --diag-app`): EVE_EXTRA_SWITCHES, EVE_FRAME_RATE
+    cfg.apply_diagnostics_from_env();
     cfg
 }
 

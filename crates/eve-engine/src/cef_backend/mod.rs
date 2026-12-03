@@ -99,6 +99,33 @@ impl CefConfig {
         }
     }
 
+    /// 진단용 설정 (측정 실험): 엔진 스위치 몇 개(공백으로 구분)와 창 없는 화면 속도.
+    /// `disable-features=`는 기본 목록에 합친다 (같은 스위치를 두 번 넣으면 앞의 것이 사라진다)
+    pub fn apply_diagnostics(&mut self, extra: Option<&str>, frame_rate: Option<&str>) {
+        const FEATURES: &str = "disable-features=";
+        for sw in extra.unwrap_or("").split_whitespace() {
+            let merged = sw.strip_prefix(FEATURES).and_then(|more| {
+                let have = self.extra_switches.iter_mut().find(|s| s.starts_with(FEATURES))?;
+                have.push(',');
+                have.push_str(more);
+                Some(())
+            });
+            if merged.is_none() {
+                self.extra_switches.push(sw.to_string());
+            }
+        }
+        if let Some(rate) = frame_rate.and_then(|r| r.trim().parse::<u32>().ok()) {
+            self.frame_rate = rate.clamp(1, 240);
+        }
+    }
+
+    /// 환경 변수의 진단 설정: `EVE_EXTRA_SWITCHES`(공백으로 구분), `EVE_FRAME_RATE`
+    pub fn apply_diagnostics_from_env(&mut self) {
+        let extra = std::env::var("EVE_EXTRA_SWITCHES").ok();
+        let rate = std::env::var("EVE_FRAME_RATE").ok();
+        self.apply_diagnostics(extra.as_deref(), rate.as_deref());
+    }
+
     /// 시험용: 샌드박스·GPU 끔, CEF 파일은 `CEF_PATH`, 화면 없는 환경에서도 돌게
     pub fn for_tests(cache_dir: PathBuf) -> CefConfig {
         let mut c = CefConfig::new(cache_dir);
@@ -505,6 +532,21 @@ impl Engine for CefEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_overrides_merge_features_and_set_frame_rate() {
+        let mut c = CefConfig::new("/c".into());
+        c.apply_diagnostics(Some("disable-features=SkiaGraphite  use-angle=metal"), Some("120"));
+        assert_eq!(c.frame_rate, 120);
+        let df: Vec<&String> = c.extra_switches.iter().filter(|s| s.starts_with("disable-features=")).collect();
+        assert_eq!(df.len(), 1, "같은 스위치를 두 번 넣으면 앞의 것이 사라진다: {df:?}");
+        assert!(df[0].contains("Translate") && df[0].ends_with(",SkiaGraphite"), "{}", df[0]);
+        assert!(c.extra_switches.iter().any(|s| s == "use-angle=metal"));
+        c.apply_diagnostics(None, Some("abc"));
+        assert_eq!(c.frame_rate, 120, "잘못된 값은 무시");
+        c.apply_diagnostics(None, Some("1000"));
+        assert_eq!(c.frame_rate, 240, "엔진이 받는 범위 안으로");
+    }
 
     #[test]
     fn xdg_download_dir_follows_user_dirs_file() {

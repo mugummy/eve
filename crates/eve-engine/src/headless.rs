@@ -18,7 +18,7 @@ pub const PUMP_MAX_IDLE: Duration = Duration::from_millis(33);
 pub const REFRESH_HZ: f64 = 60.0;
 
 /// 화면 없는 도구용 설정: 앱과 같은 GPU 공유 텍스처 (`EVE_PROBE_CPU`면 CPU 그림), 루트·`EVE_NO_SANDBOX`면 샌드박스 끔, 화면이 없으면 headless.
-/// 환경 변수: `CEF_PATH`(CEF 파일), `EVE_AUTOPLAY`(영상 자동 재생), `EVE_EXTRA_SWITCHES`, `EVE_NO_DEFAULT_SWITCHES`
+/// 환경 변수: `CEF_PATH`(CEF 파일), `EVE_AUTOPLAY`(영상 자동 재생), `EVE_EXTRA_SWITCHES`, `EVE_FRAME_RATE`, `EVE_NO_DEFAULT_SWITCHES`
 pub fn config() -> CefConfig {
     let cache = std::env::temp_dir().join(format!("eve-probe-{}", std::process::id()));
     let mut c = CefConfig::new(cache);
@@ -43,13 +43,11 @@ pub fn config() -> CefConfig {
     if std::env::var_os("EVE_AUTOPLAY").is_some() {
         c.extra_switches.push("autoplay-policy=no-user-gesture-required".into());
     }
-    // 실험용: EVE_EXTRA_SWITCHES="a b=c" (공백으로 구분)
-    if let Ok(extra) = std::env::var("EVE_EXTRA_SWITCHES") {
-        c.extra_switches.extend(extra.split_whitespace().map(String::from));
-    }
     if std::env::var_os("EVE_NO_DEFAULT_SWITCHES").is_some() {
         c.extra_switches.retain(|s| !crate::cef_backend::DEFAULT_SWITCHES.contains(&s.as_str()));
     }
+    // 실험용: EVE_EXTRA_SWITCHES="a b=c" (공백으로 구분), EVE_FRAME_RATE
+    c.apply_diagnostics_from_env();
     c
 }
 

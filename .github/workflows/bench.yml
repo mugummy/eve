@@ -135,7 +135,14 @@ jobs:
           # 진단 (판정에 넣지 않음): 같은 영상을 기본값으로 한 번 더
           # Windows: 크롬이 H.264를 미디어 파운데이션 렌더러(오버레이)로 재생하는 기능을 끄고도 잰다 (창 없는 화면에서 느린지)
           diag=(--diag-video "")
-          if [ "$RUNNER_OS" = Windows ]; then diag+=(--diag-video "disable-features=MediaFoundationClearPlayback,OptimizationHints,Translate,MediaRouter,SpareRendererForSitePerProcess,Prerender2,SpeculationRulesPrefetchFuture"); fi
+          # (disable-features=는 엔진이 기본 목록에 합친다)
+          if [ "$RUNNER_OS" = Windows ]; then diag+=(--diag-video "disable-features=MediaFoundationClearPlayback"); fi
+          # macOS 가상 GPU: 엔진이 내는 화면 수가 크롬보다 적다. 합성 경로·박자를 바꿔 본다 (계획 3 Task 8)
+          if [ "$RUNNER_OS" = macOS ]; then
+            for v in "disable-features=SkiaGraphite" "use-angle=metal" "disable-gpu-vsync" "env:EVE_FRAME_RATE=120"; do
+              diag+=(--diag-video "$v" --diag-app "$v")
+            done
+          fi
           if [ "${{ inputs.quick }}" = true ]; then diag+=(--quick); fi
           diag+=(--app "$app" --diag-app "env:EVE_PRESENT_MODE=novsync")
           "${run[@]}" $py tools/bench/compare.py --probe "$probe" --chrome "$RUNNER_TEMP/cft/${{ matrix.chrome }}" --out "$out" "${diag[@]}" || rc=$?
