@@ -53,7 +53,8 @@ impl Browser {
             return self.os_note(eve_osweb::view::UNSUPPORTED);
         }
         let id = t.id;
-        let url = self.pages.state(id).map(|s| s.url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| t.url.clone());
+        let url =
+            self.pages.state(id).map(|s| s.url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| t.url.clone());
         if !url.starts_with("http") {
             return self.os_note("웹 주소만 OS 엔진으로 열 수 있습니다");
         }

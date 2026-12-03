@@ -2,6 +2,28 @@
 
 이 파일의 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를, 버전은 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다.
 
+## [아직 내지 않음] — 저작권 보호 영상: OS 엔진 탭
+
+넷플릭스 같은 저작권 보호(DRM) 영상을 돈 들이지 않고 합법적으로 보도록, 그 탭만 OS 내장 엔진으로 엽니다
+(계획: `docs/superpowers/plans/2026-12-03-os-engine-tabs.md`, 설명: `docs/os-engine.md`).
+
+### 더한 것
+- 새 크레이트 `eve-osweb` (wry 0.58, Apache-2.0 OR MIT): Eve 창 안에 Windows WebView2·macOS WKWebView를 띄운다.
+  쿠키·로그인은 프로필의 `osweb` 폴더에 따로 (크롬 엔진과 나누지 않는다)
+- 자동 전환: 넷플릭스·디즈니+·티빙·웨이브·쿠팡플레이·프라임 비디오·왓챠·라프텔·Apple TV+·Max·Paramount+,
+  그리고 크롬 엔진이 Widevine을 거절당한 페이지. 설정 `os_engine_auto` (기본 켬)
+- 팔레트 "OS 엔진으로 열기 (DRM 영상)"·"크롬 엔진으로 되돌리기"·"기본 브라우저로 열기". 되돌린 탭은 다시 자동으로 바꾸지 않는다
+- 배지: OS 엔진 탭이면 주소칸 옆(세로 탭)·도구 줄(위쪽 탭)·레일에 엔진 이름("Edge"·"Safari"). 누르면 크롬 엔진으로
+- 웹뷰는 다운로드·확장·사이트 패널 같은 떠 있는 UI를 비켜 남는 자리에 놓이고, 팔레트·Peek가 열리면 잠시 숨는다
+- 세션에 엔진을 저장해 다음 실행에도 OS 엔진으로 연다 (Linux는 크롬 엔진으로)
+- `eve --os-probe`: OS 엔진의 PlayReady·Widevine·FairPlay 지원을 한 줄로. CI가 Windows·macOS에서 돌려 요약에 적는다
+- 연기 시험에 OS 엔진 단계 (Windows·macOS는 "osweb ok", Linux는 "osweb skipped")
+
+### 알아 둘 것
+- OS 엔진 탭에서는 광고 차단·다크 모드·비밀번호 채우기·확장·AI 페이지 읽기가 동작하지 않는다 (크롬 엔진의 기능)
+- 웹뷰가 키보드를 가진 동안에는 Eve 단축키가 듣지 않는다. Eve의 UI를 한 번 누르면 돌아온다
+- 탭은 재우지 않고, 타일에 넣지 않는다
+
 ## [아직 내지 않음] — 브라우저 확장
 
 확장이 페이지뿐 아니라 브라우저 전체를 다룰 수 있게 했습니다 (계획: `docs/superpowers/plans/2026-12-03-extensions.md`).

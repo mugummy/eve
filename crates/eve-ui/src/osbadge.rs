@@ -31,8 +31,7 @@ pub(crate) fn badge(ui: &mut Ui, lk: &Look, r: Rect, engine: &str, wide: bool) -
     } else {
         icons::paint(p, Rect::from_center_size(r.center(), vec2(16.0, 16.0)), Icon::Play, color);
     }
-    resp.on_hover_text(format!("{engine} 엔진으로 보는 중 (저작권 보호 영상) · 누르면 크롬 엔진으로"))
-        .clicked()
+    resp.on_hover_text(format!("{engine} 엔진으로 보는 중 (저작권 보호 영상) · 누르면 크롬 엔진으로")).clicked()
 }
 
 #[cfg(test)]
@@ -93,10 +92,14 @@ mod tests {
             let last = shots.last().expect("한 장");
             for (t, r, clip) in last.texts.iter().filter(|(t, ..)| t == "github.com") {
                 let shown = r.intersect(*clip);
-                assert!(!shown.is_positive() || shown.intersect(b).area() <= 0.0, "{layout:?} {expanded}: {t} 글과 겹침 {shown:?} {b:?}");
+                assert!(
+                    !shown.is_positive() || shown.intersect(b).area() <= 0.0,
+                    "{layout:?} {expanded}: {t} 글과 겹침 {shown:?} {b:?}"
+                );
             }
             let shots = frames_full(SIZE, &mut st, Some(&dl), None, Some(&ext), Some("Safari"), click_at(b.center()));
-            let clicked = shots.iter().flat_map(|s| s.actions.iter()).any(|a| *a == Action::Command(Command::BackToChrome));
+            let clicked =
+                shots.iter().flat_map(|s| s.actions.iter()).any(|a| *a == Action::Command(Command::BackToChrome));
             assert!(clicked, "{layout:?} {expanded}: 누르면 크롬 엔진으로");
         }
     }

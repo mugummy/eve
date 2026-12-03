@@ -55,9 +55,9 @@ mod compose;
 mod custom;
 mod dl;
 mod exts;
-mod ostab;
 mod hooks;
 mod input;
+mod ostab;
 mod pages;
 mod pip;
 mod update;
@@ -3315,6 +3315,8 @@ enum SmokeStage {
     Customize(Instant),
     /// 시험 확장의 명령을 보내고 탭이 늘길 기다린다 (보낸 시각, 그때의 탭 수)
     Extensions(Instant, usize),
+    /// OS 엔진 탭: 시험 페이지를 OS 엔진으로 열고 제목이 오길 기다린다 (그 탭, 연 시각)
+    OsEngine(TabId, Instant),
 }
 
 impl Smoke {
@@ -3605,12 +3607,53 @@ impl Browser {
                         return Flow::Exit;
                     }
                     println!("extensions ok");
+                    if !eve_osweb::supported() {
+                        println!("osweb skipped");
+                        if let Some(sm) = self.smoke.as_mut() {
+                            sm.code = Some(0);
+                        }
+                        return Flow::Exit;
+                    }
+                    let Some(url) = self.smoke.as_ref().and_then(|sm| Url::parse(&sm.sibling("hello.html")).ok())
+                    else {
+                        return Flow::Exit;
+                    };
+                    self.new_tab(url);
+                    let id = self.tabs[self.active].id;
+                    let _ = self.command(Command::OpenInOsEngine);
+                    if !self.tabs[self.active].os_live {
+                        eprintln!("smoke: OS 엔진 탭을 열지 못함 ({:?})", self.note.as_ref().map(|n| &n.0));
+                        return Flow::Exit;
+                    }
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::OsEngine(id, Instant::now());
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 확장이 탭을 열지 않음 (탭 {} → {}, 저장 {stored})", n, self.tabs.len());
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::OsEngine(id, t) => {
+                let Some(i) = self.index_of(id) else {
+                    eprintln!("smoke: OS 엔진 탭이 사라짐");
+                    return Flow::Exit;
+                };
+                if self.tabs[i].title.contains("렌더링 확인") {
+                    // 되돌리면 크롬 엔진 페이지가 생기고, 웹뷰는 닫히고, 다시 자동으로 바꾸지 않는다
+                    self.active = i;
+                    let _ = self.command(Command::BackToChrome);
+                    let t = &self.tabs[i];
+                    if t.os_live || t.page.is_none() || !t.no_auto_os || self.os_views.contains_key(&id) {
+                        eprintln!("smoke: 크롬 엔진으로 되돌리지 못함");
+                        return Flow::Exit;
+                    }
+                    println!("osweb ok");
                     if let Some(sm) = self.smoke.as_mut() {
                         sm.code = Some(0);
                     }
                     return Flow::Exit;
                 } else if t.elapsed() > Duration::from_secs(10) {
-                    eprintln!("smoke: 10초 안에 확장이 탭을 열지 않음 (탭 {} → {}, 저장 {stored})", n, self.tabs.len());
+                    eprintln!("smoke: 10초 안에 OS 엔진 탭의 제목이 오지 않음 ({:?})", self.tabs[i].title);
                     return Flow::Exit;
                 }
             }

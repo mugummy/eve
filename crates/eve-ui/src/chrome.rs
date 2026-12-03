@@ -19,8 +19,8 @@ use crate::downloads::{self, DownloadsView};
 use crate::extbar;
 use crate::icons::{self, Icon};
 use crate::memory::{self, MemoryView};
-use crate::settings;
 use crate::osbadge;
+use crate::settings;
 use crate::site::{self, LoginMenu, SaveLogin, SiteView};
 use crate::tokens::{Palette, layout, lerp, motion, radius, space};
 
@@ -1078,7 +1078,10 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     }
     st.os_anchor = Rect::NOTHING;
     if let Some(engine) = f.os_engine {
-        let b = Rect::from_min_size(pos2(addr.max.x - 70.0 - osbadge::WIDE_W, addr.min.y + 5.0), vec2(osbadge::WIDE_W, 22.0));
+        let b = Rect::from_min_size(
+            pos2(addr.max.x - 70.0 - osbadge::WIDE_W, addr.min.y + 5.0),
+            vec2(osbadge::WIDE_W, 22.0),
+        );
         st.os_anchor = b;
         if osbadge::badge(ui, pal, b, engine, true) {
             out.push(Action::Command(Command::BackToChrome));

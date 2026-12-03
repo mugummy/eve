@@ -1148,7 +1148,8 @@ mod tests {
     #[test]
     fn palette_offers_os_engine_by_tab_kind() {
         let spaces = ["개인".to_string()];
-        let has = |r: &[Item], want: &Command| r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(c)) if c == want));
+        let has =
+            |r: &[Item], want: &Command| r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(c)) if c == want));
         let mut f = frame(&[], &[], &spaces);
         f.url = "https://www.netflix.com/";
         f.os_capable = true;
@@ -1172,7 +1173,10 @@ mod tests {
         f.url = "about:blank";
         let r = build(&f, TabLayout::Vertical, false, false, true, "엔진");
         assert!(!has(&r, &Command::OpenInOsEngine));
-        assert!(!has(&build(&f, TabLayout::Vertical, false, false, true, "기본 브라우저"), &Command::OpenInDefaultBrowser));
+        assert!(!has(
+            &build(&f, TabLayout::Vertical, false, false, true, "기본 브라우저"),
+            &Command::OpenInDefaultBrowser
+        ));
     }
 
     #[test]

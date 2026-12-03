@@ -31,6 +31,10 @@
 - **확장**: 페이지를 고치는 코드와 함께, 브라우저 전체를 다루는 코드(탭·공간·버튼·패널·팔레트 명령·단축키·알림·예약·저장)를
   Eve 안의 작은 JavaScript 엔진(QuickJS)에서 돌립니다. 네트워크·쿠키·비밀번호·기록에는 닿을 수 없고,
   확장마다 메모리 8 MB·사건마다 50 ms로 묶어 세 번 연속 실패하면 끕니다 ([확장 API](docs/extensions.md))
+- **저작권 보호 영상 (Windows·macOS)**: 넷플릭스·디즈니+·티빙·웨이브·쿠팡플레이 같은 사이트는 그 탭만
+  OS에 들어 있는 엔진(Windows Edge WebView2·macOS Safari WKWebView)으로 자동으로 엽니다. 마이크로소프트·애플이 받은
+  재생 허가를 그대로 쓰므로 돈이 들지 않고 보호를 뚫지 않습니다. 주소칸 옆 배지를 누르면 크롬 엔진으로 되돌리고,
+  팔레트 "기본 브라우저로 열기"도 있습니다 ([OS 엔진 탭](docs/os-engine.md))
 
 ## 설치
 
@@ -113,8 +117,10 @@ cargo test -p eve-theme -p eve-memory -p eve-lifecycle -p eve-ui -p eve-shield -
 cargo test -p eve-engine --no-default-features
 # 전체 (크롬 엔진 포함, CEF_PATH 필요)
 cargo test --workspace
-# 실제 창 연기 시험 (페이지 합성·최소화·광고 차단·다크·탭 재우기)
+# 실제 창 연기 시험 (페이지 합성·최소화·광고 차단·다크·탭 재우기·…·OS 엔진 탭)
 ./target/release/eve --smoke http://127.0.0.1:8765/hello.html   # tests/pages를 로컬 서버로
+# OS 엔진의 저작권 보호(DRM) 지원 확인 (Windows·macOS)
+./target/release/eve --os-probe
 ```
 
 ## 폴더 구성
@@ -132,6 +138,7 @@ cargo test --workspace
 | `crates/eve-net` | HTTP 클라이언트 (프록시, 스트리밍, 취소, 넘겨주기) |
 | `crates/eve-ai` | AI 백엔드 (Claude·OpenAI 호환), 브라우저 도구, 권한, 확장 만들기 |
 | `crates/eve-update` | 자동 업데이트: 릴리스 확인, 서명·해시 검증, 설치 시작 |
+| `crates/eve-osweb` | OS 엔진 탭: Windows WebView2·macOS WKWebView 웹뷰 (wry), 저작권 보호 영상 사이트 목록, DRM 확인 |
 
 설계와 진행 기록: [계획](docs/plan.md) · [구조](docs/architecture.md) · [디자인](docs/design.md) ·
 단계별 결과 [0](docs/phase0.md) [1](docs/phase1.md) [2A](docs/phase2.md) [2B](docs/phase2b.md) [3](docs/phase3.md)

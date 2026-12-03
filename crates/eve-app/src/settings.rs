@@ -511,7 +511,8 @@ mod tests {
         let mut work = SpaceCfg::new("업무", "file");
         work.file = Some("C:\\사진\\산.jpg".into());
         work.tabs = vec![SavedTab::new("https://github.com/", "GitHub"), SavedTab::new("https://servo.org/", "")];
-        work.archive = vec![SavedTab { url: "https://old.test/".into(), title: "옛 탭".into(), at: 1_790_000_000, os: false }];
+        work.archive =
+            vec![SavedTab { url: "https://old.test/".into(), title: "옛 탭".into(), at: 1_790_000_000, os: false }];
         s.show_memory = false;
         s.sleep_after_min = 15;
         s.shield = false;
