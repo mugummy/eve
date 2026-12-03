@@ -96,10 +96,44 @@ pub fn ai_preview(cur: &Src, idea: &eve_ai::theme::ThemeIdea) -> Src {
     }
 }
 
+/// AI 테마 미리보기를 `at` 공간에서 시작할 때 원래 모양(`cur`)을 맡긴다.
+/// 같은 공간을 다시 만들면 처음 원래 모양을 지킨다. 다른 공간의 미리보기가 남아 있으면 그 공간과
+/// 되돌릴 모양을 돌려준다 (적용하지 않은 미리보기가 그대로 저장되지 않게)
+pub fn hold_original(backup: &mut Option<(usize, Src)>, at: usize, cur: &Src) -> Option<(usize, Src)> {
+    match backup {
+        Some((i, _)) if *i == at => None,
+        _ => backup.replace((at, cur.clone())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use eve_ai::theme::ThemeIdea;
+
+    fn src(theme: &str) -> Src {
+        Src {
+            theme: theme.into(),
+            file: None,
+            mode: ModeChoice::FollowBackground,
+            accent: None,
+            hue: 262.0,
+            spec: None,
+            glow: vec![],
+        }
+    }
+
+    #[test]
+    fn hold_original_keeps_first_and_returns_other_space() {
+        let mut b = None;
+        assert_eq!(hold_original(&mut b, 0, &src("ink")), None);
+        // 같은 공간에서 다시 만들면 처음 원래 모양 그대로
+        assert_eq!(hold_original(&mut b, 0, &src("glow")), None);
+        assert_eq!(b, Some((0, src("ink"))));
+        // 다른 공간에서 만들면 앞 공간은 되돌릴 것으로 돌려준다
+        assert_eq!(hold_original(&mut b, 1, &src("moss")), Some((0, src("ink"))));
+        assert_eq!(b, Some((1, src("moss"))));
+    }
 
     #[test]
     fn ai_preview_uses_glow_and_ai_colors() {

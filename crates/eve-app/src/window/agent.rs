@@ -893,10 +893,11 @@ impl Browser {
             Ok(idea) => {
                 let at = self.cur_space;
                 let cur = self.spaces[at].look_src();
-                // 다시 만들면 처음 모양을 그대로 지킨다
-                match &self.ai.theme_backup {
-                    Some((i, _)) if *i == at => {}
-                    _ => self.ai.theme_backup = Some((at, cur.clone())),
+                // 다시 만들면 처음 모양을 지키고, 다른 공간의 적용하지 않은 미리보기는 되돌린다
+                if let Some((i, orig)) = crate::look::hold_original(&mut self.ai.theme_backup, at, &cur)
+                    && i < self.spaces.len()
+                {
+                    self.spaces[i].set_look_src(orig);
                 }
                 self.spaces[at].set_look_src(crate::look::ai_preview(&cur, &idea));
                 self.ai.theme_state = eve_ui::AiThemeState::Preview { name: idea.name };
