@@ -47,6 +47,14 @@ pub enum Icon {
     Speaker,
     /// 소리 끈 탭: 스피커와 X
     Muted,
+    /// 다운로드: 아래 화살표와 받침
+    Download,
+    /// 폴더
+    Folder,
+    /// 일시정지: 두 막대
+    Pause,
+    /// 재생·계속: 세모
+    Play,
 }
 
 /// 24×24 좌표를 `rect` 안으로 옮긴다.
@@ -262,6 +270,26 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             poly(p, rect, &[(6.5, 7.0), (7.5, 19.5), (16.5, 19.5), (17.5, 7.0)], stroke);
             poly(p, rect, &[(10.5, 11.0), (10.5, 16.0)], stroke);
             poly(p, rect, &[(13.5, 11.0), (13.5, 16.0)], stroke);
+        }
+        Icon::Download => {
+            poly(p, rect, &[(12.0, 4.0), (12.0, 15.0)], stroke);
+            poly(p, rect, &[(7.0, 10.5), (12.0, 15.5), (17.0, 10.5)], stroke);
+            poly(p, rect, &[(5.0, 19.5), (19.0, 19.5)], stroke);
+        }
+        Icon::Folder => {
+            poly(
+                p,
+                rect,
+                &[(3.5, 7.0), (3.5, 18.5), (20.5, 18.5), (20.5, 8.5), (11.5, 8.5), (9.5, 6.0), (3.5, 6.0), (3.5, 7.0)],
+                stroke,
+            );
+        }
+        Icon::Pause => {
+            poly(p, rect, &[(9.0, 6.0), (9.0, 18.0)], stroke);
+            poly(p, rect, &[(15.0, 6.0), (15.0, 18.0)], stroke);
+        }
+        Icon::Play => {
+            poly(p, rect, &[(8.0, 5.5), (18.5, 12.0), (8.0, 18.5), (8.0, 5.5)], stroke);
         }
         Icon::Puzzle => {
             // 사각형 몸통 + 위·오른쪽 혹

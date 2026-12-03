@@ -15,6 +15,7 @@ use egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos
 use crate::ai::{self, AiUi, AiView};
 use crate::backdrop::{Backdrop, Depth, Look};
 use crate::command::{self, Command, HistoryView, PaletteState};
+use crate::downloads::{self, DownloadsView};
 use crate::icons::{self, Icon};
 use crate::memory::{self, MemoryView};
 use crate::site::{self, LoginMenu, SaveLogin, SiteView};
@@ -133,6 +134,8 @@ pub struct Frame<'a> {
     pub login_menu: Option<LoginMenu>,
     /// AI 패널에 그릴 것 (패널이 닫혀 있으면 None이어도 된다)
     pub ai: Option<AiView<'a>>,
+    /// 다운로드 버튼·패널 (앱이 다운로드를 다룰 때)
+    pub downloads: Option<&'a DownloadsView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +211,10 @@ pub struct ChromeState {
     pub(crate) css_draft: Option<String>,
     /// AI 패널
     pub ai: AiUi,
+    /// 다운로드 패널이 열려 있는가
+    pub downloads_panel: bool,
+    /// 다운로드 버튼 자리 (패널을 붙일 곳, 버튼이 없으면 `Rect::NOTHING`)
+    pub dl_anchor: Rect,
     focus_reveal: bool,
     edge_since: Option<f64>,
 }
@@ -226,6 +233,8 @@ impl Default for ChromeState {
             memory_panel: false,
             mem_anchor: Rect::NOTHING,
             site_panel: false,
+            downloads_panel: false,
+            dl_anchor: Rect::NOTHING,
             site_anchor: Rect::NOTHING,
             css_draft: None,
             ai: AiUi::default(),
@@ -392,6 +401,25 @@ pub fn draw(
                 }
             },
             None => st.site_panel = false,
+        }
+    }
+    if st.downloads_panel {
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        match f.downloads {
+            Some(v) if !esc => match downloads::panel(ui, lk, st, v, &mut out) {
+                Some(card) => {
+                    covers.push(card);
+                    let clicked_out = ui.input(|i| i.pointer.primary_clicked())
+                        && ui
+                            .input(|i| i.pointer.interact_pos())
+                            .is_some_and(|p| !card.contains(p) && !st.dl_anchor.contains(p));
+                    if clicked_out {
+                        st.downloads_panel = false;
+                    }
+                }
+                None => st.downloads_panel = false,
+            },
+            _ => st.downloads_panel = false,
         }
     }
     if let (Some(r), Some(v)) = (ai_rect, f.ai.as_ref()) {
@@ -730,6 +758,14 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     if ai::button(ui, pal, row(y), st.ai.open) {
         out.push(Action::Command(Command::ToggleAiPanel));
     }
+    st.dl_anchor = Rect::NOTHING;
+    if let Some(v) = f.downloads.filter(|v| v.show_button) {
+        y += 32.0 + space::XS;
+        st.dl_anchor = row(y);
+        if downloads::button(ui, pal, row(y), v, st.downloads_panel) {
+            st.downloads_panel = !st.downloads_panel;
+        }
+    }
     y += 32.0 + space::L;
 
     // 탭 타일 (40×40). 선택 강조는 이전 탭에서 미끄러져 온다.
@@ -914,6 +950,18 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     }
     if icon_button(ui, pal, nav(2.0), Icon::Reload, true, "새로고침 (Ctrl+R)") {
         out.push(Action::Reload);
+    }
+    // 다운로드: 뒤로 버튼 왼쪽 (창 버튼과 겹치지 않을 때만)
+    st.dl_anchor = Rect::NOTHING;
+    if let Some(v) = f.downloads.filter(|v| v.show_button) {
+        let r = Rect::from_min_size(pos2(nav(0.0).min.x - 4.0 - 28.0, y), vec2(28.0, 28.0));
+        let controls_end = if st.controls == ControlsSide::Left { top_row.min.x + 76.0 } else { top_row.min.x };
+        if r.min.x >= controls_end + 4.0 {
+            st.dl_anchor = r;
+            if downloads::button(ui, pal, r, v, st.downloads_panel) {
+                st.downloads_panel = !st.downloads_panel;
+            }
+        }
     }
     y += 28.0 + space::L;
 
@@ -1201,6 +1249,14 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
             out.push(Action::Command(Command::ToggleWebDark));
         }
     }
+    st.dl_anchor = Rect::NOTHING;
+    if let Some(v) = f.downloads.filter(|v| v.show_button) {
+        right -= 32.0;
+        st.dl_anchor = btn(right);
+        if downloads::button(ui, pal, btn(right), v, st.downloads_panel) {
+            st.downloads_panel = !st.downloads_panel;
+        }
+    }
     right -= 32.0;
     if ai::button(ui, pal, btn(right), st.ai.open) {
         out.push(Action::Command(Command::ToggleAiPanel));
@@ -1315,10 +1371,20 @@ mod tests {
     /// 화면 없이 크롬(탭·주소·사이드바)을 한 번 그려 웹 페이지 자리와 그린 글을 본다.
     /// egui를 올릴 때 배치가 바뀌지 않았는지 확인하는 기준
     fn draw_once(size: egui::Vec2) -> (Rect, Vec<String>) {
+        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
+        let (content, _, texts) = draw_with(size, &mut st, None);
+        (content, texts)
+    }
+
+    /// `draw_once`와 같되 상태와 다운로드 정보를 받고, 떠 있는 UI 자리도 돌려준다
+    fn draw_with(
+        size: egui::Vec2,
+        st: &mut ChromeState,
+        downloads: Option<&DownloadsView>,
+    ) -> (Rect, Vec<Rect>, Vec<String>) {
         let ctx = egui::Context::default();
         let pal = Palette::default_dark();
         pal.apply(&ctx);
-        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
         let tabs = vec![tab("GitHub", "https://github.com/"), tab("", "https://ko.wikipedia.org/wiki/Rust")];
         let spaces = vec!["개인".to_string()];
         let f = Frame {
@@ -1347,16 +1413,19 @@ mod tests {
             passwords: &[],
             login_menu: None,
             ai: None,
+            downloads,
         };
         let mut content = Rect::NOTHING;
+        let mut covers = Vec::new();
         let mut texts = Vec::new();
         for _ in 0..3 {
             let input =
                 egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
             // 앱과 같게 뿌리 Ui에 바로 그린다 (egui_glow의 `run`이 `run_ui`를 부른다)
             let mut out = ctx.run_ui(input, |ui| {
-                let d = draw(ui, &pal, &mut st, &f, &mut |_, _, _| Painted::default());
+                let d = draw(ui, &pal, st, &f, &mut |_, _, _| Painted::default());
                 content = d.content;
+                covers = d.covers;
             });
             // 그리는 쪽(GPU)이 없으니 글꼴 텍스처 갱신은 버린다 (egui 0.37은 처리하지 않은 갱신을 버리면 멈춘다)
             out.textures_delta.clear();
@@ -1365,7 +1434,7 @@ mod tests {
                 collect_text(&s.shape, &mut texts);
             }
         }
-        (content, texts)
+        (content, covers, texts)
     }
 
     fn collect_text(s: &egui::Shape, out: &mut Vec<String>) {
@@ -1388,6 +1457,63 @@ mod tests {
             "{content:?}"
         );
         assert_eq!(texts, ["github.com", "개인", "GitHub", "https://ko.wikipedia.org/wiki/Rust", "새 탭"]);
+    }
+
+    #[test]
+    fn downloads_panel_draws_rows_and_stays_on_screen() {
+        use crate::downloads::{DlStatus, DownloadView};
+        let item = |i: usize| DownloadView {
+            name: format!("파일{i}.zip"),
+            status: if i == 0 { DlStatus::Running } else { DlStatus::Done },
+            received: 10,
+            total: Some(100),
+            speed: 5,
+            eta: Some(18),
+            risky: false,
+            file_exists: true,
+        };
+        let v = DownloadsView {
+            items: (0..8).map(item).collect(),
+            more: 4,
+            progress: Some(0.1),
+            running: 1,
+            show_button: true,
+            unseen: false,
+            folder: "/home/me/Downloads".into(),
+        };
+        let size = egui::vec2(1280.0, 800.0);
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+        for (layout, expanded) in [(TabLayout::Vertical, true), (TabLayout::Vertical, false), (TabLayout::Top, false)] {
+            let mut st =
+                ChromeState { layout, sidebar_expanded: expanded, downloads_panel: true, ..Default::default() };
+            let (_, covers, texts) = draw_with(size, &mut st, Some(&v));
+            assert!(st.downloads_panel, "{layout:?} {expanded}: 패널이 열린 채여야 한다");
+            for want in ["다운로드", "파일0.zip", "파일7.zip", "외 4개", "폴더 열기", "끝난 항목 지우기"]
+            {
+                assert!(texts.iter().any(|t| t == want), "{layout:?} {expanded}: {want} 없음 {texts:?}");
+            }
+            let card = covers.iter().find(|c| c.height() > 300.0).copied().expect("패널 카드");
+            assert!(screen.contains_rect(card), "{layout:?} {expanded}: {card:?}");
+            // 버튼 근처에 붙는다 (화면 가운데에 덩그러니 뜨지 않는다)
+            assert!(
+                card.distance_to_pos(st.dl_anchor.center()) < 24.0,
+                "{layout:?} {expanded}: {card:?} {:?}",
+                st.dl_anchor
+            );
+        }
+        // 없을 때: 빈 안내
+        let empty = DownloadsView {
+            items: vec![],
+            more: 0,
+            progress: None,
+            running: 0,
+            show_button: false,
+            unseen: false,
+            folder: String::new(),
+        };
+        let mut st = ChromeState { downloads_panel: true, sidebar_expanded: true, ..Default::default() };
+        let (_, _, texts) = draw_with(size, &mut st, Some(&empty));
+        assert!(texts.iter().any(|t| t == "받은 파일이 없습니다"), "{texts:?}");
     }
 
     #[test]

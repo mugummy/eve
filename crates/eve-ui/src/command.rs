@@ -91,6 +91,13 @@ pub enum Command {
     OpenUrl(String),
     /// AI 패널 열기/닫기
     ToggleAiPanel,
+    /// 다운로드 패널 열기/닫기
+    ToggleDownloads,
+    /// 다운로드 목록 i번째에 할 일
+    Download(usize, crate::downloads::DlOp),
+    /// 끝난 다운로드를 목록에서 지운다 (파일은 남는다)
+    ClearDownloads,
+    OpenDownloadFolder,
     /// AI에게 묻는다 (패널을 열고 보낸다)
     AiAsk(String),
     /// 받는 중인 답을 멈춘다
@@ -627,6 +634,14 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         c("다른 탭과 나란히 보기 (타일)", "tile split 분할 나란히", "", Icon::Split, Run::Prefill("타일 ")),
         c("링크 미리보기 (Peek)", "peek preview 미리보기", "Shift+클릭", Icon::Search, Run::Prefill("미리보기 ")),
         c("안 쓰는 탭 모두 재우기", "sleep memory 메모리 절약", "", Icon::Collapse, cmd(Command::SleepUnused)),
+        c(
+            "다운로드",
+            "downloads 다운로드 받은 파일",
+            crate::downloads::shortcut_label(),
+            Icon::Download,
+            cmd(Command::ToggleDownloads),
+        ),
+        c("다운로드 폴더 열기", "downloads folder 다운로드 폴더", "", Icon::Folder, cmd(Command::OpenDownloadFolder)),
         c("메모리 창 열기", "memory 메모리 사용량", "", Icon::Focus, cmd(Command::ToggleMemoryPanel)),
         c(
             if f.memory.is_some() { "메모리 표시 끄기" } else { "메모리 표시 켜기" },
@@ -999,6 +1014,7 @@ mod tests {
             passwords: &[],
             login_menu: None,
             ai: None,
+            downloads: None,
             window_wallpaper: false,
             see_through: false,
             desk: None,
