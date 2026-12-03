@@ -1,0 +1,15 @@
+[package]
+name = "eve-osweb"
+description = "Eve OS 엔진 탭: 저작권 보호 영상 사이트를 OS 내장 웹뷰(Windows WebView2·macOS WKWebView)로 연다"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json = "1"
+
+# OS 웹뷰는 Windows·macOS에서만 (Linux는 지원하지 않아 webkit2gtk를 끌어오지 않는다)
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+wry = { version = "0.58.2", default-features = false }

@@ -15,6 +15,7 @@ eve-engine = { path = "crates/eve-engine" }
 eve-ext = { path = "crates/eve-ext" }
 eve-lifecycle = { path = "crates/eve-lifecycle" }
 eve-memory = { path = "crates/eve-memory" }
+eve-osweb = { path = "crates/eve-osweb" }
 eve-net = { path = "crates/eve-net" }
 eve-shield = { path = "crates/eve-shield" }
 eve-update = { path = "crates/eve-update" }
