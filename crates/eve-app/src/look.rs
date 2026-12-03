@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use eve_theme::{ModeChoice, analyze, builtin, generate, spec_from_media};
+use eve_theme::{Mode, ModeChoice, ThemeSpec, analyze, builtin, from_hue, generate, spec_from_media, with_overrides};
 use eve_ui::wallpaper::{self, Image};
 use eve_ui::{Backdrop, Palette};
 
@@ -11,25 +11,56 @@ const WALL: (u32, u32) = (1920, 1200);
 /// 사용자 그림은 이 폭보다 크면 줄인다 (GPU 메모리 절약)
 const MAX_W: u32 = 2560;
 
-/// `theme`이 "file"이면 `file`을 읽어 색을 뽑고, 아니면 기본 테마 그림을 그린다
-pub fn build(ctx: &egui::Context, theme: &str, file: Option<&str>) -> Result<(Palette, Backdrop), String> {
+/// 공간의 색을 정하는 값 (설정의 공간·테마 파일과 같은 뜻)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Src {
+    /// 기본 테마 이름 | "file"(그림) | "color"(내 색) | "glow"(색 빛무리)
+    pub theme: String,
+    pub file: Option<String>,
+    pub mode: ModeChoice,
+    pub accent: Option<f64>,
+    pub hue: f64,
+    pub spec: Option<ThemeSpec>,
+    pub glow: Vec<(u8, u8, u8)>,
+}
+
+/// 배경과 색을 만든다. 돌려주는 `ThemeSpec`은 실제로 쓴 색 재료 (테마 내보내기에 쓴다)
+pub fn build(ctx: &egui::Context, src: &Src, blur: f32) -> Result<(Palette, Backdrop, ThemeSpec), String> {
     let t0 = Instant::now();
-    let (img, theme) = match (theme, file) {
+    let forced = |m: Mode| match src.mode {
+        ModeChoice::Force(f) => f,
+        ModeChoice::FollowBackground => m,
+    };
+    let (img, spec) = match (src.theme.as_str(), src.file.as_deref()) {
         ("file", Some(path)) => {
             let img = load_image(path)?;
             let a = analyze(&img.rgba, 6).ok_or("그림에서 색을 찾지 못했습니다")?;
-            (img, generate(&spec_from_media(&a, ModeChoice::FollowBackground, None)))
+            let spec = spec_from_media(&a, src.mode, None);
+            (img, spec)
+        }
+        ("color", _) => {
+            let mode = forced(Mode::Dark);
+            let spec = from_hue(src.hue, mode);
+            let c = eve_theme::Oklch::new(0.68, 0.15, spec.accent_hue).to_rgb();
+            (wallpaper::from_color((c.0, c.1, c.2), mode == Mode::Dark, WALL.0, WALL.1), spec)
+        }
+        ("glow", _) => {
+            let base = src.spec.unwrap_or_else(|| builtin("ink").expect("기본 테마"));
+            let spec = with_overrides(base, src.mode, None);
+            (wallpaper::from_colors(&src.glow, spec.mode == Mode::Dark, WALL.0, WALL.1), spec)
         }
         (name, _) => {
             let name = if builtin(name).is_some() { name } else { "ink" };
-            let spec = builtin(name).expect("기본 테마");
-            (wallpaper::render(name, WALL.0, WALL.1), generate(&spec))
+            let spec = with_overrides(builtin(name).expect("기본 테마"), src.mode, None);
+            (wallpaper::render(name, WALL.0, WALL.1), spec)
         }
     };
+    let spec = with_overrides(spec, ModeChoice::FollowBackground, src.accent);
+    let theme = generate(&spec);
     let palette = Palette::from_theme(&theme);
-    let bd = Backdrop::new(ctx, &img, theme, eve_ui::tokens::style().blur as f32);
+    let bd = Backdrop::new(ctx, &img, theme, blur);
     eprintln!("배경 준비: {:?} ({}×{})", t0.elapsed(), img.width, img.height);
-    Ok((palette, bd))
+    Ok((palette, bd, spec))
 }
 
 fn load_image(path: &str) -> Result<Image, String> {

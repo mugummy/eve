@@ -186,6 +186,30 @@ pub enum ModeChoice {
     Force(Mode),
 }
 
+/// 사용자가 고른 밝기·강조색을 테마 스펙에 덮어쓴다 (꾸미기). 색상각을 주면 강조색이 너무 흐리지 않게 채도를 0.10 이상으로
+pub fn with_overrides(mut spec: ThemeSpec, mode: ModeChoice, accent_hue: Option<f64>) -> ThemeSpec {
+    if let ModeChoice::Force(m) = mode {
+        spec.mode = m;
+    }
+    if let Some(h) = accent_hue {
+        spec.accent_hue = h.rem_euclid(360.0);
+        spec.accent_chroma = spec.accent_chroma.max(0.10);
+    }
+    spec
+}
+
+/// "내 색": 그 색상각을 강조색으로, 같은 색 계열의 옅은 회색을 바탕으로 (`docs/design.md` 8.1)
+pub fn from_hue(hue: f64, mode: Mode) -> ThemeSpec {
+    let h = hue.rem_euclid(360.0);
+    ThemeSpec {
+        mode,
+        neutral_hue: h,
+        neutral_chroma: if mode == Mode::Dark { 0.025 } else { 0.015 },
+        accent_hue: h,
+        accent_chroma: 0.14,
+    }
+}
+
 /// 분석 결과로 테마 스펙을 만든다. `accent_index`로 사용자가 다른 대표색을 고를 수 있다.
 pub fn spec_from_media(a: &Analysis, mode: ModeChoice, accent_index: Option<usize>) -> ThemeSpec {
     let mode = match mode {
@@ -415,5 +439,34 @@ mod tests {
         let left = g.region_worst(Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 }, Mode::Dark);
         let moon = g.region_worst(Rect { x: 0.75, y: 0.0, w: 0.25, h: 0.3 }, Mode::Dark);
         assert!(left < 0.3 && moon > 0.9, "left {left}, moon {moon}");
+    }
+
+    #[test]
+    fn overrides_keep_contrast_random() {
+        let mut r = XorShift(0x9E37_79B9_7F4A_7C15);
+        for n in ["ink", "dusk", "city", "moss", "dawn", "paper"] {
+            for mode in [ModeChoice::FollowBackground, ModeChoice::Force(Mode::Dark), ModeChoice::Force(Mode::Light)] {
+                check(&generate(&with_overrides(builtin(n).unwrap(), mode, None)));
+                for _ in 0..300 {
+                    let spec = with_overrides(builtin(n).unwrap(), mode, Some(r.next() * 360.0));
+                    check(&generate(&spec));
+                }
+            }
+        }
+        // 밝기를 강제하면 그 밝기, 색상각을 주면 강조 색상각이 바뀐다
+        let s = with_overrides(builtin("ink").unwrap(), ModeChoice::Force(Mode::Light), Some(20.0));
+        assert_eq!((s.mode, s.accent_hue), (Mode::Light, 20.0));
+        assert!(s.accent_chroma >= 0.10);
+    }
+
+    #[test]
+    fn from_hue_meets_contrast() {
+        for h in (0..360).step_by(7) {
+            for m in [Mode::Dark, Mode::Light] {
+                let s = from_hue(h as f64, m);
+                assert_eq!((s.mode, s.accent_hue, s.neutral_hue), (m, h as f64, h as f64));
+                check(&generate(&s));
+            }
+        }
     }
 }

@@ -47,6 +47,26 @@ pub fn from_color(rgb: (u8, u8, u8), dark: bool, width: u32, height: u32) -> Ima
     to_image(&pm)
 }
 
+/// 색 몇 개로 만든 빛무리 배경 (AI 테마·가져온 테마). 넷까지 쓰고, 자리는 고정이라 같은 색이면 같은 그림
+pub fn from_colors(colors: &[(u8, u8, u8)], dark: bool, width: u32, height: u32) -> Image {
+    let mut pm = Pixmap::new(width.max(1), height.max(1)).expect("크기는 1 이상");
+    let (w, h) = (pm.width() as f32, pm.height() as f32);
+    let mut c = Canvas { pm: &mut pm, w, h };
+    c.fill_all(if dark { hex("#0B0D14") } else { hex("#F1F3F7") });
+    // (x, y, 반지름, 진하기 어둡게/밝게) — 첫 색이 가장 넓다
+    const SPOTS: [(f32, f32, f32, u8, u8); 4] = [
+        (0.22, 0.28, 0.75, 0xAA, 0x88),
+        (0.85, 0.80, 0.60, 0x88, 0x70),
+        (0.78, 0.18, 0.45, 0x66, 0x58),
+        (0.18, 0.88, 0.45, 0x55, 0x48),
+    ];
+    for (&(r, g, b), &(x, y, rad, ad, al)) in colors.iter().zip(SPOTS.iter()) {
+        let a = |v: u8| Color::from_rgba8(r, g, b, v);
+        c.glow(x * w, y * h, rad * w.max(h), a(if dark { ad } else { al }), a(0));
+    }
+    to_image(&pm)
+}
+
 fn to_image(pm: &Pixmap) -> Image {
     // 불투명한 그림이라 미리 곱한 알파와 일반 알파가 같다
     Image { width: pm.width(), height: pm.height(), rgba: pm.data().to_vec() }
@@ -435,6 +455,23 @@ fn paper(c: &mut Canvas) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_colors_is_deterministic_and_sized() {
+        let cols = [(250, 180, 200), (120, 60, 90), (255, 240, 245)];
+        let a = from_colors(&cols, false, 96, 60);
+        assert_eq!((a.width, a.height, a.rgba.len()), (96, 60, 96 * 60 * 4));
+        assert_eq!(a.rgba, from_colors(&cols, false, 96, 60).rgba);
+        // 넷까지만 쓴다
+        let many = vec![(10, 200, 30); 20];
+        let four = vec![(10, 200, 30); 4];
+        assert_eq!(from_colors(&many, true, 64, 40).rgba, from_colors(&four, true, 64, 40).rgba);
+        // 색이 없으면 바탕만 (한 가지 색)
+        let plain = from_colors(&[], true, 8, 8);
+        assert!(plain.rgba.chunks(4).all(|p| p == &plain.rgba[..4]));
+        // 색이 다르면 그림도 다르다
+        assert_ne!(a.rgba, from_colors(&[(20, 90, 220)], false, 96, 60).rgba);
+    }
 
     #[test]
     fn rng_matches_javascript_mulberry32() {

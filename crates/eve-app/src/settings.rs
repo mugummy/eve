@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use eve_ui::dashboard::Dashboard;
 
 use crate::site::{self, Sites};
+use crate::themefile;
 use eve_ui::{HistoryView, TabLayout};
 
 pub const HISTORY_MAX: usize = 300;
@@ -68,6 +69,15 @@ pub struct SpaceCfg {
     pub tiles: Vec<usize>,
     /// 타일 나눔 비율 (가로, 세로)
     pub ratio: [f32; 2],
+    /// 밝기: 배경 따라 / 어둡게 / 밝게
+    pub mode: eve_theme::ModeChoice,
+    /// 강조 색상각을 바꿈 (없으면 테마 색)
+    pub accent: Option<f64>,
+    /// "내 색"(theme=color)의 색상각
+    pub hue: f64,
+    /// 빛무리 테마(theme=glow)의 색 재료와 배경 색
+    pub spec: Option<eve_theme::ThemeSpec>,
+    pub glow: Vec<(u8, u8, u8)>,
 }
 
 impl SpaceCfg {
@@ -82,6 +92,11 @@ impl SpaceCfg {
             dash: Dashboard::default(),
             tiles: Vec::new(),
             ratio: [0.5, 0.5],
+            mode: eve_theme::ModeChoice::FollowBackground,
+            accent: None,
+            hue: 262.0,
+            spec: None,
+            glow: Vec::new(),
         }
     }
 }
@@ -92,6 +107,8 @@ pub struct Settings {
     pub sidebar: bool,
     pub focus: bool,
     pub glass: bool,
+    /// 꾸미기의 디자인 값 (모든 공간에 하나). 유리 켬/끔은 `glass`를 따른다
+    pub style: eve_ui::tokens::Style,
     pub spaces: Vec<SpaceCfg>,
     pub active_space: usize,
     /// 메모리 표시 (끄면 숫자는 사라지고 등불 점만 남는다)
@@ -158,6 +175,7 @@ impl Default for Settings {
             sidebar: false,
             focus: false,
             glass: true,
+            style: eve_ui::tokens::Style::default(),
             spaces: vec![SpaceCfg::new("개인", "ink")],
             active_space: 0,
             show_memory: true,
@@ -204,6 +222,14 @@ impl Settings {
             match (s.spaces.last_mut(), k) {
                 (Some(sp), "name") if !v.is_empty() => sp.name = v.to_string(),
                 (Some(sp), "theme") if !v.is_empty() => sp.theme = v.to_string(),
+                (Some(sp), "mode") => sp.mode = themefile::parse_mode(v).unwrap_or(sp.mode),
+                (Some(sp), "accent") => sp.accent = themefile::parse_hue(v),
+                (Some(sp), "hue") => sp.hue = themefile::parse_hue(v).unwrap_or(sp.hue),
+                (Some(sp), "spec") => sp.spec = themefile::parse_spec(v),
+                (Some(sp), "glow") => sp.glow = themefile::parse_glow(v.split(',')),
+                (None, k) if k.starts_with("style.") => {
+                    themefile::apply_style(&mut s.style, &k["style.".len()..], v);
+                }
                 (Some(sp), "file") => sp.file = (!v.is_empty()).then(|| v.to_string()),
                 (Some(sp), "tab") => sp.tabs.extend(SavedTab::parse(v)),
                 (Some(sp), "archived") => sp.archive.extend(SavedTab::parse(v)),
@@ -256,6 +282,7 @@ impl Settings {
         if s.spaces.is_empty() {
             s.spaces = Settings::default().spaces;
         }
+        s.style.glass = s.glass;
         for sp in &mut s.spaces {
             if sp.theme == "file" && sp.file.is_none() {
                 sp.theme = "ink".into();
@@ -288,6 +315,9 @@ impl Settings {
         let b = |v: bool| if v { "true" } else { "false" };
         o += &format!("layout={}\n", if self.layout == TabLayout::Top { "top" } else { "vertical" });
         o += &format!("sidebar={}\nfocus={}\nglass={}\n", b(self.sidebar), b(self.focus), b(self.glass));
+        for (k, v) in themefile::style_pairs(&self.style) {
+            o += &format!("style.{k}={v}\n");
+        }
         o += &format!("active_space={}\n", self.active_space);
         o += &format!(
             "show_memory={}\nsleep_after_min={}\narchive_after_h={}\nbudget_mb={}\n",
@@ -340,6 +370,17 @@ impl Settings {
             o += &format!("\n[space]\nname={}\ntheme={}\n", clean(&sp.name), clean(&sp.theme));
             if let Some(f) = &sp.file {
                 o += &format!("file={}\n", clean(f));
+            }
+            o += &format!("mode={}\nhue={}\n", themefile::mode_key(sp.mode), sp.hue);
+            if let Some(a) = sp.accent {
+                o += &format!("accent={a}\n");
+            }
+            if let Some(spec) = &sp.spec {
+                o += &format!("spec={}\n", themefile::spec_line(spec));
+            }
+            if !sp.glow.is_empty() {
+                let list: Vec<String> = sp.glow.iter().map(|c| themefile::hex(*c)).collect();
+                o += &format!("glow={}\n", list.join(","));
             }
             o += &format!("active={}\n", sp.active);
             for t in &sp.tabs {
@@ -440,7 +481,13 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let mut s = Settings { layout: TabLayout::Top, glass: false, active_space: 1, ..Settings::default() };
+        let mut s = Settings {
+            layout: TabLayout::Top,
+            glass: false,
+            style: eve_ui::tokens::Style { glass: false, ..eve_ui::tokens::Style::default() },
+            active_space: 1,
+            ..Settings::default()
+        };
         let mut work = SpaceCfg::new("업무", "file");
         work.file = Some("C:\\사진\\산.jpg".into());
         work.tabs = vec![SavedTab::new("https://github.com/", "GitHub"), SavedTab::new("https://servo.org/", "")];
@@ -502,5 +549,52 @@ mod tests {
         assert_eq!(read(&dir, "settings.txt").unwrap(), "a=2\n");
         assert!(!dir.join("settings.txt.tmp").exists());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_keep_style_and_space_look() {
+        use eve_theme::{Mode, ModeChoice, ThemeSpec};
+        use eve_ui::tokens::{Corners, Motion, Style, TextSize};
+        let style = Style {
+            corners: Corners::Sharp,
+            text: TextSize::Small,
+            motion: Motion::Slow,
+            blur: 16,
+            opacity: 20,
+            edge_light: false,
+            ..Style::default()
+        };
+        let mut s = Settings { style, ..Settings::default() };
+        let mut sp = SpaceCfg::new("AI", "glow");
+        sp.mode = ModeChoice::Force(Mode::Light);
+        sp.accent = Some(12.5);
+        sp.hue = 210.0;
+        sp.glow = vec![(1, 2, 3), (250, 128, 0)];
+        sp.spec = Some(ThemeSpec {
+            mode: Mode::Dark,
+            neutral_hue: 10.0,
+            neutral_chroma: 0.02,
+            accent_hue: 20.0,
+            accent_chroma: 0.1,
+        });
+        s.spaces.push(sp);
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.style, s.style);
+        assert_eq!(back.spaces, s.spaces);
+    }
+
+    #[test]
+    fn old_settings_without_look_fields_load_defaults() {
+        let s = Settings::parse("glass=0\n[space]\nname=개인\ntheme=dusk\n");
+        assert_eq!(
+            s.style,
+            eve_ui::tokens::Style { glass: false, ..eve_ui::tokens::Style::default() },
+            "유리 켬/끔은 예전 키를 따른다"
+        );
+        let sp = &s.spaces[0];
+        assert_eq!(
+            (sp.mode, sp.accent, sp.glow.is_empty(), sp.spec),
+            (eve_theme::ModeChoice::FollowBackground, None, true, None)
+        );
     }
 }

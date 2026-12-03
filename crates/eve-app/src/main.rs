@@ -19,6 +19,7 @@ mod sandbox;
 mod settings;
 mod site;
 mod tabs;
+mod themefile;
 mod window;
 
 use std::process::ExitCode;

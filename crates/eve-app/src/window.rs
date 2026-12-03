@@ -288,9 +288,28 @@ struct Space {
     ratio: [f32; 2],
     dash: Dashboard,
     archive: Vec<SavedTab>,
+    /// 밝기·강조색·내 색·빛무리 (`settings::SpaceCfg`와 같은 뜻)
+    mode: eve_theme::ModeChoice,
+    accent: Option<f64>,
+    hue: f64,
+    spec: Option<eve_theme::ThemeSpec>,
+    glow: Vec<(u8, u8, u8)>,
 }
 
 impl Space {
+    /// 배경과 색을 만들 재료
+    fn look_src(&self) -> look::Src {
+        look::Src {
+            theme: self.theme.clone(),
+            file: self.file.clone(),
+            mode: self.mode,
+            accent: self.accent,
+            hue: self.hue,
+            spec: self.spec,
+            glow: self.glow.clone(),
+        }
+    }
+
     fn new(name: String, theme: String) -> Self {
         Space {
             name,
@@ -302,6 +321,11 @@ impl Space {
             ratio: [0.5, 0.5],
             dash: Dashboard::default(),
             archive: Vec::new(),
+            mode: eve_theme::ModeChoice::FollowBackground,
+            accent: None,
+            hue: 262.0,
+            spec: None,
+            glow: Vec::new(),
         }
     }
 }
@@ -369,6 +393,8 @@ struct Browser {
     backdrop: Option<Backdrop>,
     /// 지금 배경을 만든 재료 (같으면 다시 만들지 않는다)
     look_key: String,
+    /// 지금 공간에 쓴 색 재료 (테마 내보내기에 쓴다)
+    look_spec: Option<eve_theme::ThemeSpec>,
     history: Vec<HistoryView>,
     dir: Option<PathBuf>,
     /// 마지막으로 저장한 설정 (바뀌었을 때만 쓴다)
@@ -665,6 +691,11 @@ impl Browser {
                     ratio: sp.ratio,
                     dash: sp.dash.clone(),
                     archive: sp.archive.clone(),
+                    mode: sp.mode,
+                    accent: sp.accent,
+                    hue: sp.hue,
+                    spec: sp.spec,
+                    glow: sp.glow.clone(),
                     ..Space::new(sp.name.clone(), sp.theme.clone())
                 }
             })
@@ -707,6 +738,7 @@ impl Browser {
             cur_space: usize::MAX,
             backdrop: None,
             look_key: String::new(),
+            look_spec: None,
             history_dirty: false,
             history,
             dir,
@@ -1167,13 +1199,15 @@ impl Browser {
 
     /// 지금 공간의 배경과 색을 맞춘다 (바뀐 경우만)
     fn refresh_look(&mut self) {
-        let sp = &self.spaces[self.cur_space];
-        let key = format!("{}|{}", sp.theme, sp.file.clone().unwrap_or_default());
+        let src = self.spaces[self.cur_space].look_src();
+        let blur = eve_ui::tokens::style().blur;
+        let key = format!("{src:?}|{blur}");
         if key == self.look_key {
             return;
         }
-        match look::build(&self.egui_ctx, &sp.theme, sp.file.as_deref()) {
-            Ok((pal, bd)) => {
+        match look::build(&self.egui_ctx, &src, blur as f32) {
+            Ok((pal, bd, spec)) => {
+                self.look_spec = Some(spec);
                 self.palette = pal;
                 pal.apply(&self.egui_ctx);
                 self.backdrop = Some(bd);
@@ -1219,6 +1253,11 @@ impl Browser {
                     dash: sp.dash.clone(),
                     tiles: if tiles.len() >= 2 { tiles } else { Vec::new() },
                     ratio,
+                    mode: sp.mode,
+                    accent: sp.accent,
+                    hue: sp.hue,
+                    spec: sp.spec,
+                    glow: sp.glow.clone(),
                 }
             })
             .collect();
@@ -1227,6 +1266,7 @@ impl Browser {
             sidebar: self.chrome.sidebar_expanded,
             focus: self.chrome.focus,
             glass: self.chrome.glass,
+            style: eve_ui::tokens::Style { glass: self.chrome.glass, ..eve_ui::tokens::style() },
             spaces,
             active_space: self.cur_space,
             show_memory: self.show_memory,
