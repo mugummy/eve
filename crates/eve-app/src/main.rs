@@ -31,6 +31,13 @@ use eve_engine::headless::{Headless, config};
 use eve_engine::procs::{self, ProcKind};
 
 fn main() -> ExitCode {
+    // OS 엔진 확인은 크롬 엔진을 쓰지 않는다: 크롬 엔진을 불러오기 전에 (macOS에서 앱 번들 밖에서도 돌게).
+    // 크롬 엔진 하위 프로세스는 이 플래그를 받지 않는다
+    if std::env::args().skip(1).any(|a| a == "--os-probe")
+        && let Ok(cli::Args { command: cli::Command::OsProbe, profile, .. }) = cli::parse(std::env::args().skip(1))
+    {
+        return osprobe::run(profile);
+    }
     // 크롬 엔진이 이 실행 파일을 렌더러·GPU 프로세스로 다시 띄운 경우 (가장 먼저 해야 한다)
     if let Some(code) = subprocess_dispatch() {
         return ExitCode::from(code.clamp(0, 255) as u8);
