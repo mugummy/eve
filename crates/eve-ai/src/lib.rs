@@ -21,6 +21,7 @@ pub mod ext;
 mod openai;
 pub mod perm;
 pub mod sse;
+pub mod theme;
 
 /// 연결이 조용해도 기다리는 시간 (로컬 모델은 처음 불러오는 데 오래 걸린다)
 const IDLE_TIMEOUT: Duration = Duration::from_secs(180);

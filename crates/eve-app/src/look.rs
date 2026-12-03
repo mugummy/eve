@@ -82,3 +82,48 @@ fn load_image(path: &str) -> Result<Image, String> {
     }
     Ok(Image { width, height, rgba: px })
 }
+
+/// AI 테마를 미리 볼 모양: 지금 모양에서 색만 AI 것으로 ("glow" 배경, 강조색·밝기는 AI 것 그대로)
+pub fn ai_preview(cur: &Src, idea: &eve_ai::theme::ThemeIdea) -> Src {
+    Src {
+        theme: "glow".into(),
+        file: None,
+        mode: ModeChoice::FollowBackground,
+        accent: None,
+        hue: cur.hue,
+        spec: Some(idea.spec),
+        glow: idea.glow.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eve_ai::theme::ThemeIdea;
+
+    #[test]
+    fn ai_preview_uses_glow_and_ai_colors() {
+        let cur = Src {
+            theme: "file".into(),
+            file: Some("/사진/a.jpg".into()),
+            mode: ModeChoice::Force(Mode::Dark),
+            accent: Some(30.0),
+            hue: 100.0,
+            spec: None,
+            glow: vec![],
+        };
+        let idea = ThemeIdea::from_tool_input(&eve_ai::json!({
+            "name": "벚꽃", "mode": "light", "neutral_hue": 350.0, "neutral_chroma": 0.02,
+            "accent_hue": 355.0, "accent_chroma": 0.12, "glow": ["#F4B6C2"]
+        }))
+        .unwrap();
+        let p = ai_preview(&cur, &idea);
+        assert_eq!(p.theme, "glow");
+        assert_eq!(p.file, None);
+        assert_eq!(p.mode, ModeChoice::FollowBackground, "AI가 고른 밝기를 쓴다");
+        assert_eq!(p.accent, None, "AI가 고른 강조색을 쓴다");
+        assert_eq!(p.spec, Some(idea.spec));
+        assert_eq!(p.glow, idea.glow);
+        assert_eq!(p.hue, cur.hue, "내 색 값은 그대로 둔다");
+    }
+}

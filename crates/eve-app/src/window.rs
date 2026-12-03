@@ -310,6 +310,17 @@ impl Space {
         }
     }
 
+    /// 배경과 색을 이것으로 바꾼다 (AI 테마 미리보기·되돌리기)
+    fn set_look_src(&mut self, s: look::Src) {
+        self.theme = s.theme;
+        self.file = s.file;
+        self.mode = s.mode;
+        self.accent = s.accent;
+        self.hue = s.hue;
+        self.spec = s.spec;
+        self.glow = s.glow;
+    }
+
     fn new(name: String, theme: String) -> Self {
         Space {
             name,
@@ -1193,6 +1204,15 @@ impl Browser {
             self.close_page_of(t.id);
         }
         self.spaces.remove(self.cur_space);
+        // AI 테마 미리보기의 원래 모양: 닫은 공간 것이면 버리고, 뒤 공간이면 번호를 당긴다
+        match &mut self.ai.theme_backup {
+            Some((at, _)) if *at == self.cur_space => {
+                self.ai.theme_backup = None;
+                self.ai.theme_state = eve_ui::AiThemeState::Idle;
+            }
+            Some((at, _)) if *at > self.cur_space => *at -= 1,
+            _ => {}
+        }
         let next = self.cur_space.saturating_sub(1);
         self.enter_space(next);
     }
@@ -1243,21 +1263,24 @@ impl Browser {
                 let tiles: Vec<usize> = tiles.iter().filter_map(|id| kept.iter().position(|t| t.id == *id)).collect();
                 let active_id = list.get(active).map(|t| t.id);
                 let active = kept.iter().position(|t| Some(t.id) == active_id).unwrap_or(0);
+                // AI 테마를 미리 보는 중이면 원래 모양을 저장한다 ("적용"해야 저장)
+                let backup = self.ai.theme_backup.as_ref().filter(|(at, _)| *at == i).map(|(_, b)| b);
+                let look = backup.cloned().unwrap_or_else(|| sp.look_src());
                 SpaceCfg {
                     name: sp.name.clone(),
-                    theme: sp.theme.clone(),
-                    file: sp.file.clone(),
+                    theme: look.theme,
+                    file: look.file,
                     active,
                     tabs: kept.iter().map(|t| SavedTab::new(&t.url, &t.title)).collect(),
                     archive: sp.archive.clone(),
                     dash: sp.dash.clone(),
                     tiles: if tiles.len() >= 2 { tiles } else { Vec::new() },
                     ratio,
-                    mode: sp.mode,
-                    accent: sp.accent,
-                    hue: sp.hue,
-                    spec: sp.spec,
-                    glow: sp.glow.clone(),
+                    mode: look.mode,
+                    accent: look.accent,
+                    hue: look.hue,
+                    spec: look.spec,
+                    glow: look.glow,
                 }
             })
             .collect();

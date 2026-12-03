@@ -97,6 +97,11 @@ pub(super) struct Ai {
     rev: u64,
     /// 만든 확장을 넣을 파일
     ext_path: Option<std::path::PathBuf>,
+    /// AI 테마 만들기
+    theme_job: Option<Job>,
+    pub(super) theme_state: eve_ui::AiThemeState,
+    /// 미리 보는 동안 원래 모양 (공간 번호, 모양). "되돌리기"면 이것으로, "적용"이면 버린다
+    pub(super) theme_backup: Option<(usize, crate::look::Src)>,
 }
 
 impl Ai {
@@ -119,6 +124,9 @@ impl Ai {
             ext_error: None,
             rev: 0,
             ext_path: dir.map(|d| d.join("extensions.json")),
+            theme_job: None,
+            theme_state: eve_ui::AiThemeState::Idle,
+            theme_backup: None,
         }
     }
 
@@ -338,6 +346,7 @@ impl Browser {
     pub(super) fn ai_tick(&mut self) {
         self.ai_poll_job();
         self.ai_poll_ext();
+        self.ai_poll_theme();
         self.ai_advance();
     }
 
@@ -842,6 +851,75 @@ impl Browser {
         }
     }
 
+    // ── AI 테마 ──────────────────────────────────────────
+
+    fn ai_theme(&mut self, request: &str) {
+        if self.ai.theme_job.is_some() {
+            return;
+        }
+        if !self.ai_configured() {
+            self.ai.theme_state = eve_ui::AiThemeState::Failed("먼저 AI를 연결해 주세요".into());
+            return;
+        }
+        let job = spawn_chat(
+            self.ai.cfg.clone(),
+            self.ai_key(),
+            eve_ai::theme::SYSTEM,
+            vec![eve_ai::theme::theme_tool()],
+            vec![Message::user(request.to_string())],
+            self.egui_ctx.clone(),
+        );
+        self.ai.theme_job = Some(job);
+        self.ai.theme_state = eve_ui::AiThemeState::Working;
+    }
+
+    fn ai_poll_theme(&mut self) {
+        let Some(job) = &self.ai.theme_job else { return };
+        let mut done = None;
+        while let Ok(m) = job.rx.try_recv() {
+            if let JobMsg::Done(r) = m {
+                done = Some(r);
+            }
+        }
+        let Some(r) = done else { return };
+        self.ai.theme_job = None;
+        let idea = match r {
+            Ok(reply) if matches!(reply.stop, Stop::Refusal(_)) => Err("AI가 이 테마는 만들지 않았습니다".to_string()),
+            Ok(reply) => eve_ai::theme::ThemeIdea::from_message(&reply.message),
+            Err(AiError::Cancelled) => Err("멈췄습니다".into()),
+            Err(e) => Err(e.to_string()),
+        };
+        match idea {
+            Ok(idea) => {
+                let at = self.cur_space;
+                let cur = self.spaces[at].look_src();
+                // 다시 만들면 처음 모양을 그대로 지킨다
+                match &self.ai.theme_backup {
+                    Some((i, _)) if *i == at => {}
+                    _ => self.ai.theme_backup = Some((at, cur.clone())),
+                }
+                self.spaces[at].set_look_src(crate::look::ai_preview(&cur, &idea));
+                self.ai.theme_state = eve_ui::AiThemeState::Preview { name: idea.name };
+                self.refresh_look();
+            }
+            Err(msg) => self.ai.theme_state = eve_ui::AiThemeState::Failed(msg),
+        }
+    }
+
+    /// 미리 본 AI 테마를 적용(true) 또는 되돌린다(false)
+    fn ai_theme_finish(&mut self, apply: bool) {
+        if let Some((at, orig)) = self.ai.theme_backup.take()
+            && !apply
+            && at < self.spaces.len()
+        {
+            self.spaces[at].set_look_src(orig);
+            if at == self.cur_space {
+                self.refresh_look();
+            }
+        }
+        self.ai.theme_state = eve_ui::AiThemeState::Idle;
+    }
+
     fn save_extensions(&self) {
         let Some(p) = &self.ai.ext_path else { return };
         let text = ext::save_all(&self.exts);
@@ -863,6 +941,9 @@ impl Browser {
                 self.focus_page(self.active_page(), !self.chrome.ai.open);
             }
             C::ShowExtensions => self.chrome.ai.show(AiTab::Extensions),
+            C::AiTheme(text) => self.ai_theme(text),
+            C::AiThemeApply => self.ai_theme_finish(true),
+            C::AiThemeUndo => self.ai_theme_finish(false),
             C::AiAsk(text) => {
                 if !self.chrome.ai.open {
                     self.chrome.ai.show(AiTab::Chat);
@@ -886,7 +967,7 @@ impl Browser {
             }
             C::AiStop => {
                 self.ai_abort("사용자가 멈췄습니다");
-                if let Some(j) = &self.ai.ext_job {
+                for j in [&self.ai.ext_job, &self.ai.theme_job].into_iter().flatten() {
                     j.cancel.store(true, Ordering::Relaxed);
                 }
             }
