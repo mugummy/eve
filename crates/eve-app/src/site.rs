@@ -397,9 +397,75 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// 요소 고르기: 마우스 아래 요소를 테두리로 보이고, 누르면 숨기고 선택자를 콘솔로 알린다
+/// (`__eve_zap__:<선택자>`). 고르는 동안 페이지의 클릭은 캡처 단계에서 막는다. Esc는 끝 (`__eve_zap_end__`)
+pub const ZAP_JS: &str = r#"(function(){if(window.__eveZap)return;
+var box=document.createElement('div');
+box.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #4f8cff;background:rgba(79,140,255,.18);border-radius:3px;display:none;box-sizing:border-box';
+document.documentElement.appendChild(box);
+function good(c){return /^[A-Za-z_][\w-]{0,40}$/.test(c)&&!/\d{3}/.test(c)&&!/^(is-|has-)?(active|hover|focus|focused|open|selected|visible|show|hidden|current)$/.test(c);}
+function one(s){try{return document.querySelectorAll(s).length===1;}catch(e){return false;}}
+function part(el){var t=el.tagName.toLowerCase();var s=t+Array.prototype.filter.call(el.classList,good).slice(0,2).map(function(c){return '.'+c;}).join('');
+var p=el.parentElement;if(p){var same=Array.prototype.filter.call(p.children,function(x){return x.tagName===el.tagName;});if(same.length>1)s+=':nth-of-type('+(same.indexOf(el)+1)+')';}return s;}
+function sel(el){if(el.id&&good(el.id)&&one('#'+el.id))return '#'+el.id;var path=[];var e=el;
+for(var i=0;i<5&&e&&e!==document.body&&e!==document.documentElement;i++){path.unshift(part(e));var s=path.join(' > ');if(one(s))return s;
+var up=e.parentElement;if(up&&up.id&&good(up.id)&&one('#'+up.id+' > '+s))return '#'+up.id+' > '+s;e=up;}return path.join(' > ');}
+function target(e){var el=e.target;return el&&el.nodeType===1&&el!==document.body&&el!==document.documentElement?el:null;}
+function move(e){var el=target(e);if(!el){box.style.display='none';return;}var r=el.getBoundingClientRect();
+box.style.display='block';box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';}
+function block(e){e.preventDefault();e.stopImmediatePropagation();}
+function click(e){block(e);var el=target(e);if(!el)return;var s=sel(el);el.style.setProperty('display','none','important');box.style.display='none';console.log('__eve_zap__:'+s);}
+function key(e){if(e.key==='Escape'){block(e);stop();console.log('__eve_zap_end__');}}
+var evs=['mousedown','mouseup','pointerdown','pointerup','auxclick','dblclick','contextmenu','submit'];
+function stop(){window.removeEventListener('mousemove',move,true);window.removeEventListener('click',click,true);window.removeEventListener('keydown',key,true);
+evs.forEach(function(n){window.removeEventListener(n,block,true);});box.remove();window.__eveZap=null;}
+window.addEventListener('mousemove',move,true);window.addEventListener('click',click,true);window.addEventListener('keydown',key,true);
+evs.forEach(function(n){window.addEventListener(n,block,true);});window.__eveZap={stop:stop};})()"#;
+
+/// 요소 고르기를 끝낸다 (고르는 중이 아니면 아무 일도 없다)
+pub const ZAP_STOP_JS: &str = "window.__eveZap&&window.__eveZap.stop()";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ZapSignal {
+    /// 요소 하나를 골랐다 (검증한 선택자)
+    Pick(String),
+    /// 페이지에서 Esc
+    End,
+}
+
+/// 요소 고르기 콘솔 신호. 선택자는 검증한다 (페이지가 보낸 글은 믿지 않는다)
+pub fn parse_zap(msg: &str) -> Option<ZapSignal> {
+    if msg == "__eve_zap_end__" {
+        return Some(ZapSignal::End);
+    }
+    let sel = msg.strip_prefix("__eve_zap__:")?.trim();
+    valid_selector(sel).then(|| ZapSignal::Pick(sel.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zap_signals() {
+        assert_eq!(parse_zap("__eve_zap__:div.ad > p"), Some(ZapSignal::Pick("div.ad > p".into())));
+        assert_eq!(parse_zap("__eve_zap__:body"), None, "검증에 걸리면 무시");
+        assert_eq!(parse_zap("__eve_zap_end__"), Some(ZapSignal::End));
+        assert_eq!(parse_zap("hello"), None);
+        // 고르는 동안 페이지는 클릭을 받지 않고, Esc로 끝낼 수 있다
+        for part in [
+            "addEventListener('click'",
+            ",true)",
+            "stopImmediatePropagation",
+            "preventDefault",
+            "Escape",
+            "__eve_zap_end__",
+            "__eve_zap__:",
+        ] {
+            assert!(ZAP_JS.contains(part), "{part}");
+        }
+        assert!(ZAP_STOP_JS.contains("__eveZap"));
+    }
 
     #[test]
     fn selectors_are_checked() {

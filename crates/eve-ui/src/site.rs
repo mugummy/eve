@@ -35,6 +35,12 @@ pub struct SiteView {
     pub lists: String,
     /// 이 사이트에 저장된 로그인 수
     pub logins: usize,
+    /// 눌러서 숨긴 요소 수
+    pub hidden: usize,
+    /// 글꼴 ("original"·"sans"·"serif"·"mono")
+    pub font: String,
+    /// 색 돌리기 (0이면 원래 색)
+    pub hue: u16,
 }
 
 /// 로그인을 저장할까요?
@@ -117,7 +123,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     let screen = lk.screen;
     let w = 320.0f32.min(screen.width() - 32.0);
     let css_open = st.css_draft.is_some();
-    let h = 300.0 + if css_open { 150.0 } else { 0.0 };
+    let h = 348.0 + if css_open { 150.0 } else { 0.0 };
     let anchor = st.site_anchor;
     let x = anchor.min.x.clamp(screen.min.x + 8.0, screen.max.x - 8.0 - w);
     let y = (anchor.max.y + 8.0).clamp(screen.min.y + 8.0, screen.max.y - 8.0 - h);
@@ -199,6 +205,31 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     if row(ui, yy, "복사·선택 막기 풀기", "글 복사·선택을 막은 사이트에서", s.unlock, !s.host.is_empty(), "unlock")
     {
         out.push(Action::Command(Command::ToggleSiteUnlock));
+    }
+    yy += 48.0;
+
+    // 요소 숨기기: [고르기] (숨긴 것이 있으면 [모두 보이기]도)
+    let on = !s.host.is_empty();
+    p.text(
+        pos2(card.min.x + pad, yy + 2.0),
+        Align2::LEFT_TOP,
+        "요소 숨기기",
+        crate::tokens::font(13.0),
+        if on { lk.text } else { lk.text_faint },
+    );
+    let detail = if s.hidden > 0 {
+        format!("숨긴 요소 {}개", s.hidden)
+    } else {
+        "누른 부분을 이 사이트에서 숨깁니다".into()
+    };
+    p.text(pos2(card.min.x + pad, yy + 20.0), Align2::LEFT_TOP, detail, crate::tokens::font(11.0), lk.text_faint);
+    let mut right = card.max.x - pad;
+    if on && pill(ui, lk, &mut right, yy + 5.0, "고르기", true, "zap") {
+        out.push(Action::Command(Command::ZapStart));
+        return None;
+    }
+    if on && s.hidden > 0 && pill(ui, lk, &mut right, yy + 5.0, "모두 보이기", false, "unhide") {
+        out.push(Action::Command(Command::UnhideAll));
     }
     yy += 48.0;
 
@@ -284,6 +315,25 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
         out.push(Action::Command(Command::ToggleShield));
     }
     Some(card)
+}
+
+/// 패널 줄 오른쪽의 작은 버튼. `right`에서 왼쪽으로 놓고 `right`를 옮긴다
+fn pill(ui: &mut Ui, lk: &Look, right: &mut f32, y: f32, text: &str, primary: bool, key: &str) -> bool {
+    let p = ui.painter().clone();
+    let fg = if primary { lk.on_accent } else { lk.text_dim };
+    let g = p.layout_no_wrap(text.to_string(), crate::tokens::font(12.0), fg);
+    let r = Rect::from_min_size(pos2(*right - g.size().x - 20.0, y), vec2(g.size().x + 20.0, 24.0));
+    *right = r.min.x - 6.0;
+    let resp = ui.interact(r, Id::unique(("eve-site-pill", key)), Sense::click());
+    let bg = match (primary, resp.hovered()) {
+        (true, false) => lk.accent,
+        (true, true) => lk.accent.gamma_multiply(0.85),
+        (false, false) => lk.hover,
+        (false, true) => lk.selected,
+    };
+    p.rect_filled(r, 12.0_f32, bg);
+    p.galley(pos2(r.min.x + 10.0, r.center().y - g.size().y / 2.0), g, fg);
+    resp.clicked()
 }
 
 /// 로그인 저장 카드 (페이지 오른쪽 위)

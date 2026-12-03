@@ -59,6 +59,11 @@ pub enum Command {
     ToggleSiteUnlock,
     SetSiteCss(String),
     ToggleSitePanel,
+    /// 페이지에서 눌러 숨길 요소 고르기 시작 / 끝
+    ZapStart,
+    ZapEnd,
+    /// 이 사이트에서 숨긴 요소를 모두 다시 보이기
+    UnhideAll,
     /// 제안한 로그인을 저장 / 안 함
     SaveLogin,
     DismissLogin,
@@ -816,6 +821,32 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             Icon::Shield,
             cmd(Command::ToggleSiteUnlock),
         ));
+        if f.zapping {
+            cmds.push(c(
+                "요소 숨기기 끝내기",
+                "zap hide element stop 요소 숨기기 끝내기 고르기",
+                "",
+                Icon::Close,
+                cmd(Command::ZapEnd),
+            ));
+        } else {
+            cmds.push(c(
+                "요소 숨기기 (눌러서 고르기)",
+                "zap hide element block 요소 숨기기 지우기 가리기 고르기",
+                "",
+                Icon::Edit,
+                cmd(Command::ZapStart),
+            ));
+        }
+        if s.hidden > 0 {
+            cmds.push(c(
+                "숨긴 요소 모두 다시 보이기",
+                "unhide show all 숨긴 요소 다시 보이기 되돌리기",
+                "",
+                Icon::Reload,
+                cmd(Command::UnhideAll),
+            ));
+        }
     }
     if f.url.starts_with("http") {
         if f.os_engine.is_some() {
@@ -1142,7 +1173,23 @@ mod tests {
             ext: None,
             os_engine: None,
             os_capable: false,
+            zapping: false,
         }
+    }
+
+    #[test]
+    fn palette_offers_zap_commands_on_sites() {
+        let spaces = ["개인".to_string()];
+        let has =
+            |r: &[Item], want: &Command| r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(c)) if c == want));
+        let mut f = frame(&[], &[], &spaces);
+        f.site = Some(crate::boost::tests::site(0));
+        assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "요소 숨기기"), &Command::ZapStart));
+        assert!(!has(&build(&f, TabLayout::Vertical, false, false, true, "다시 보이기"), &Command::UnhideAll));
+        f.site = Some(crate::boost::tests::site(2));
+        assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "다시 보이기"), &Command::UnhideAll));
+        f.zapping = true;
+        assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "숨기기 끝내기"), &Command::ZapEnd));
     }
 
     #[test]

@@ -147,6 +147,8 @@ pub struct Frame<'a> {
     pub os_engine: Option<&'a str>,
     /// 이 OS에서 OS 엔진 탭을 쓸 수 있는가 (팔레트에 "OS 엔진으로 열기")
     pub os_capable: bool,
+    /// 페이지에서 숨길 요소를 고르는 중 (페이지 위 배너)
+    pub zapping: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -483,6 +485,10 @@ pub fn draw(
     if let Some(c) = &f.info {
         covers.push(crate::info::draw(ui, lk, content, c, &mut out));
     }
+    // 요소 고르기 배너 (페이지 위 가운데)
+    if f.zapping && f.settings.is_none() {
+        covers.push(crate::boost::banner(ui, lk, content, &mut out));
+    }
     // 설정 창: 열려 있는 동안 아래 페이지는 누를 수 없다. Esc·바깥 클릭으로 닫는다 (팔레트가 떠 있으면 팔레트 먼저)
     st.settings_card = Rect::NOTHING;
     if let Some(v) = f.settings {
@@ -560,6 +566,7 @@ fn after_paint(
             covers.extend(site::fill_chips(ui, lk, page, f.fill_users, out));
         }
     }
+
     st.dock = painted.dock;
     if let Some(text) = painted.open_palette {
         st.palette.open_with(&text, false);
@@ -1560,6 +1567,21 @@ pub(crate) mod tests {
         os_engine: Option<&str>,
         inputs: Vec<Vec<egui::Event>>,
     ) -> Vec<Shot> {
+        frames_tweak(size, st, downloads, settings, ext, os_engine, inputs, &|_| {})
+    }
+
+    /// `frames_full`에 Frame을 시험마다 고치는 함수까지
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn frames_tweak(
+        size: egui::Vec2,
+        st: &mut ChromeState,
+        downloads: Option<&DownloadsView>,
+        settings: Option<&crate::settings::SettingsView>,
+        ext: Option<&crate::extbar::ExtBarView>,
+        os_engine: Option<&str>,
+        inputs: Vec<Vec<egui::Event>>,
+        tweak: &dyn Fn(&mut Frame<'_>),
+    ) -> Vec<Shot> {
         // 디자인 값은 전역이다: 그것을 바꾸는 시험과 겹치지 않게 (기본값으로 그린다)
         let _g = crate::tokens::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
@@ -1598,7 +1620,10 @@ pub(crate) mod tests {
             ext,
             os_engine,
             os_capable: true,
+            zapping: false,
         };
+        let mut f = f;
+        tweak(&mut f);
         let mut shots = Vec::new();
         for (n, events) in inputs.into_iter().enumerate() {
             let input = egui::RawInput {

@@ -17,6 +17,7 @@
 
 pub mod ai;
 pub mod backdrop;
+pub mod boost;
 pub mod chrome;
 pub mod command;
 pub mod dashboard;

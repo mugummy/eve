@@ -51,6 +51,7 @@ pub use pages::PageState;
 use pages::Pages;
 
 mod agent;
+mod boost;
 mod compose;
 mod custom;
 mod dl;
@@ -393,6 +394,8 @@ struct Browser {
     os_auto: bool,
     /// 페이지 소식을 다 본 뒤 OS 엔진으로 바꿀 탭
     os_pending: Vec<TabId>,
+    /// 요소를 고르는 중인 탭 (사이트 부스트)
+    zapping: Option<TabId>,
     /// `EVE_DEBUG`: Eve 스크립트의 진단 메시지를 출력
     debug: bool,
     /// 연기 시험 (`--smoke`): 단계와 결과
@@ -768,6 +771,7 @@ impl Browser {
             os_shown: HashMap::new(),
             os_auto: cfg.os_engine_auto,
             os_pending: vec![],
+            zapping: None,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
@@ -1382,6 +1386,7 @@ impl Browser {
         }
         let index = index.min(self.tabs.len() - 1);
         if index != self.active {
+            self.zap_end();
             self.capture_thumb(self.active);
             let leaving = self.tabs.get(self.active).and_then(|t| t.page);
             self.focus_page(leaving, false);
@@ -2180,6 +2185,7 @@ impl Browser {
                     self.pages.engine.set_dark(page, dark);
                 }
                 self.inject(page, &url, LoadPhase::Started);
+                self.zap_navigated(tab);
                 self.os_check_url(tab, &url);
                 if let Some(js) = self.os_watch_js() {
                     self.pages.engine.eval(page, js);
@@ -2206,6 +2212,11 @@ impl Browser {
                 }
             }
             PageEvent::Console { text, .. } if ostab::is_drm_denied(&text) => self.os_denied(tab),
+            PageEvent::Console { text, .. } if text.starts_with("__eve_zap") => {
+                if let Some(sig) = sitejs::parse_zap(&text) {
+                    self.zap_signal(tab, sig);
+                }
+            }
             PageEvent::Console { text, .. } => match hooks::console_action(&text, self.debug) {
                 ConsoleAction::Debug(m) => eprintln!("{m}"),
                 ConsoleAction::Collected { classes, ids } => {
@@ -2458,6 +2469,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             ext: ext_bar.as_ref(),
             os_engine: self.tabs[self.active].os_live.then(eve_osweb::engine_name),
             os_capable: eve_osweb::supported(),
+            zapping: self.zapping.is_some_and(|z| self.tabs.get(self.active).is_some_and(|t| t.id == z)),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2702,6 +2714,7 @@ impl Browser {
             || self.download_command(&c)
             || self.custom_command(&c)
             || self.os_command(&c)
+            || self.boost_command(&c)
         {
             return Flow::Continue;
         }
@@ -2918,6 +2931,8 @@ impl Browser {
             | Command::OpenUrl(_) => {}
             // OS 엔진 명령은 위의 `os_command`가 이미 처리했다
             Command::OpenInOsEngine | Command::BackToChrome | Command::OpenInDefaultBrowser => {}
+            // 사이트 부스트는 `boost_command`가 처리했다
+            Command::ZapStart | Command::ZapEnd | Command::UnhideAll => {}
             // 다운로드 명령은 위의 `download_command`가 이미 처리했다
             Command::ToggleDownloads
             | Command::Download(..)
@@ -3130,6 +3145,9 @@ impl Browser {
                 eve_shield::Source::Fallback => "기본 목록 (전체 목록을 받는 중)".into(),
             },
             logins: saved.len(),
+            hidden: cfg.hide.len(),
+            font: cfg.font.key().to_string(),
+            hue: cfg.hue,
             host,
         };
         // 비밀번호 칸이 있는 페이지이고, 주소가 그때와 같으면 채우기를 보여 준다
