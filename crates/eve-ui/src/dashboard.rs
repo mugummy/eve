@@ -5,7 +5,7 @@
 //! - 웹 엔진을 쓰지 않고 UI로만 그린다 (새 탭에 웹 페이지 메모리가 들지 않는다)
 //! - 시계는 분이 바뀔 때만 다시 그린다
 
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::backdrop::{Depth, Look};
 use crate::command::HistoryView;
@@ -382,7 +382,7 @@ pub fn draw(
             _ if dragging => r.translate(vec2(0.0, -2.0)),
             _ => r,
         };
-        lk.card(&p, r, radius::PANEL, if dragging { Depth::Float } else { Depth::Panel });
+        lk.card(&p, r, radius::panel(), if dragging { Depth::Float } else { Depth::Panel });
         if st.edit {
             // 끌어 옮기기 (카드 전체), 크기 조절 (오른쪽 아래), 삭제 (오른쪽 위)
             let grip = Rect::from_min_size(r.max - vec2(22.0, 22.0), vec2(20.0, 20.0));
@@ -390,7 +390,7 @@ pub fn draw(
             let body = ui.interact(r, Id::unique(("eve-dash-move", i)), Sense::drag());
             let gr = ui.interact(grip, Id::unique(("eve-dash-size", i)), Sense::drag());
             let cr = ui.interact(close, Id::unique(("eve-dash-del", i)), Sense::click());
-            p.text(r.center(), Align2::CENTER_CENTER, w.kind.name(), FontId::proportional(14.0), lk.text_dim);
+            p.text(r.center(), Align2::CENTER_CENTER, w.kind.name(), crate::tokens::font(14.0), lk.text_dim);
             for k in 0..3 {
                 let o = 4.0 + k as f32 * 4.0;
                 p.line_segment(
@@ -443,8 +443,8 @@ pub fn draw(
         }
         let target = cell_rect(area, x, y, w, h);
         let color = if ok { lk.accent } else { Color32::from_rgb(0xE5, 0x48, 0x4D) };
-        ui.painter().rect_filled(target, radius::PANEL, color.gamma_multiply(0.18));
-        ui.painter().rect_stroke(target, radius::PANEL, Stroke::new(2.0_f32, color), StrokeKind::Inside);
+        ui.painter().rect_filled(target, radius::panel(), color.gamma_multiply(0.18));
+        ui.painter().rect_stroke(target, radius::panel(), Stroke::new(2.0_f32, color), StrokeKind::Inside);
         if !down {
             if let Some((x, y, w, h, true)) = st.drag.and_then(|g| g.target)
                 && g.index < d.widgets.len()
@@ -488,21 +488,21 @@ fn widget_body(
                 r.min + vec2(pad, pad),
                 Align2::LEFT_TOP,
                 WEEKDAYS[(now.weekday % 7) as usize],
-                FontId::proportional(13.0),
+                crate::tokens::font(13.0),
                 lk.text_dim,
             );
             p.text(
                 pos2(r.min.x + pad, r.center().y + 2.0),
                 Align2::LEFT_CENTER,
                 now.day.to_string(),
-                FontId::proportional(big),
+                crate::tokens::font(big),
                 lk.text,
             );
             p.text(
                 pos2(r.min.x + pad, r.max.y - pad),
                 Align2::LEFT_BOTTOM,
                 format!("{}월 · {:02}:{:02}", now.month, now.hour, now.minute),
-                FontId::proportional(13.0),
+                crate::tokens::font(13.0),
                 lk.text_dim,
             );
         }
@@ -512,14 +512,14 @@ fn widget_body(
                 r.center() - vec2(0.0, 6.0),
                 Align2::CENTER_CENTER,
                 format!("{:02}:{:02}", now.hour, now.minute),
-                FontId::monospace(big),
+                crate::tokens::mono(big),
                 lk.text,
             );
             p.text(
                 pos2(r.center().x, r.max.y - pad),
                 Align2::CENTER_BOTTOM,
                 if now.hour < 12 { "오전" } else { "오후" },
-                FontId::proportional(12.0),
+                crate::tokens::font(12.0),
                 lk.text_faint,
             );
         }
@@ -530,16 +530,16 @@ fn widget_body(
                 pos2(r.min.x + pad, (r.min.y + bx.min.y) / 2.0),
                 Align2::LEFT_CENTER,
                 greeting(now.hour),
-                FontId::proportional(20.0),
+                crate::tokens::font(20.0),
                 lk.text,
             );
             let resp = ui.interact(bx, Id::unique(("eve-dash-search", i)), Sense::click());
             let h =
-                ui.ctx().animate_bool_with_time(Id::unique(("eve-dash-search-h", i)), resp.hovered(), motion::COLOR);
-            p.rect_filled(bx, CornerRadius::same(radius::CONTROL + 2), lerp(lk.hover, lk.selected, h));
+                ui.ctx().animate_bool_with_time(Id::unique(("eve-dash-search-h", i)), resp.hovered(), motion::color());
+            p.rect_filled(bx, CornerRadius::same(radius::control() + 2), lerp(lk.hover, lk.selected, h));
             p.rect_stroke(
                 bx,
-                CornerRadius::same(radius::CONTROL + 2),
+                CornerRadius::same(radius::control() + 2),
                 Stroke::new(1.0_f32, lk.edge_strong),
                 StrokeKind::Inside,
             );
@@ -553,7 +553,7 @@ fn widget_body(
                 pos2(bx.min.x + 42.0, bx.center().y),
                 Align2::LEFT_CENTER,
                 "검색하거나 주소를 입력하세요",
-                FontId::proportional(14.0),
+                crate::tokens::font(14.0),
                 lk.text_faint,
             );
             let key = if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl+K" };
@@ -561,7 +561,7 @@ fn widget_body(
                 pos2(bx.max.x - 14.0, bx.center().y),
                 Align2::RIGHT_CENTER,
                 key,
-                FontId::proportional(12.0),
+                crate::tokens::font(12.0),
                 lk.text_faint,
             );
             out.search = Some(bx);
@@ -571,7 +571,7 @@ fn widget_body(
         }
         WidgetKind::Favorites => favorites(ui, lk, d, i, r, recent, out),
         WidgetKind::Memo => {
-            p.text(r.min + vec2(pad, 12.0), Align2::LEFT_TOP, "메모", FontId::proportional(12.0), lk.text_faint);
+            p.text(r.min + vec2(pad, 12.0), Align2::LEFT_TOP, "메모", crate::tokens::font(12.0), lk.text_faint);
             let er = Rect::from_min_max(r.min + vec2(pad - 4.0, 32.0), r.max - vec2(pad - 4.0, 10.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(er));
             let resp = child.add_sized(
@@ -579,7 +579,7 @@ fn widget_body(
                 egui::TextEdit::multiline(&mut d.memo)
                     .id(Id::unique(("eve-dash-memo", i)))
                     .frame(egui::Frame::NONE)
-                    .font(FontId::proportional(14.0))
+                    .font(crate::tokens::font(14.0))
                     .text_color(lk.text)
                     .hint_text("떠오른 생각을 적어 두세요"),
             );
@@ -605,7 +605,7 @@ fn favorites(ui: &mut Ui, lk: &Look, d: &mut Dashboard, i: usize, r: Rect, recen
         r.min + vec2(pad, 12.0),
         Align2::LEFT_TOP,
         if suggested { "최근 방문" } else { "즐겨찾기" },
-        FontId::proportional(12.0),
+        crate::tokens::font(12.0),
         lk.text_faint,
     );
     let inner = Rect::from_min_max(r.min + vec2(pad, 34.0), r.max - vec2(pad, pad));
@@ -626,7 +626,7 @@ fn favorites(ui: &mut Ui, lk: &Look, d: &mut Dashboard, i: usize, r: Rect, recen
         let hit = Rect::from_min_size(origin, cell);
         let id = Id::unique(("eve-fav", i, k));
         let resp = ui.interact(hit, id, Sense::click());
-        let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
+        let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::color());
         // 올리면 2px 떠오르고, 누르면 96%
         let press = if resp.is_pointer_button_down_on() { 0.96 } else { 1.0 };
         let t = Rect::from_center_size(tile.center() - vec2(0.0, 2.0 * h), tile.size() * press);
@@ -644,16 +644,16 @@ fn favorites(ui: &mut Ui, lk: &Look, d: &mut Dashboard, i: usize, r: Rect, recen
             t.center(),
             Align2::CENTER_CENTER,
             site_letter(&f.url, &f.title),
-            FontId::proportional(icon * 0.42),
+            crate::tokens::font(icon * 0.42),
             Color32::WHITE,
         );
         let name_r = Rect::from_min_max(pos2(hit.min.x, t.max.y + 2.0), pos2(hit.max.x, hit.max.y));
-        let name = elide(&p, &site_name(&f.url, &f.title), &FontId::proportional(11.0), name_r.width() - 4.0);
+        let name = elide(&p, &site_name(&f.url, &f.title), &crate::tokens::font(11.0), name_r.width() - 4.0);
         p.text(
             pos2(name_r.center().x, name_r.min.y + 1.0),
             Align2::CENTER_TOP,
             name,
-            FontId::proportional(11.0),
+            crate::tokens::font(11.0),
             lk.text_dim,
         );
         let resp = resp.on_hover_text(&f.url);
@@ -682,7 +682,7 @@ fn favorites(ui: &mut Ui, lk: &Look, d: &mut Dashboard, i: usize, r: Rect, recen
             inner.center(),
             Align2::CENTER_CENTER,
             "방문한 곳이 여기에 보입니다",
-            FontId::proportional(12.0),
+            crate::tokens::font(12.0),
             lk.text_faint,
         );
     }
@@ -693,7 +693,7 @@ fn favorites(ui: &mut Ui, lk: &Look, d: &mut Dashboard, i: usize, r: Rect, recen
 }
 
 /// 폭에 안 들어가면 뒤를 줄이고 "…"를 붙인다
-fn elide(p: &egui::Painter, text: &str, font: &FontId, max_w: f32) -> String {
+fn elide(p: &egui::Painter, text: &str, font: &egui::FontId, max_w: f32) -> String {
     let width = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE).size().x;
     if width(text) <= max_w {
         return text.to_string();
@@ -718,7 +718,7 @@ fn todo(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, i: usize, r:
         r.min + vec2(pad, 12.0),
         Align2::LEFT_TOP,
         format!("할 일 · {left}"),
-        FontId::proportional(12.0),
+        crate::tokens::font(12.0),
         lk.text_faint,
     );
     let row_h = 28.0;
@@ -746,7 +746,7 @@ fn todo(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, i: usize, r:
             pos2(tr.min.x, row.center().y),
             Align2::LEFT_CENTER,
             &t.text,
-            FontId::proportional(13.0),
+            crate::tokens::font(13.0),
             if t.done { lk.text_faint } else { lk.text },
         );
         if resp.hovered() {
@@ -764,14 +764,14 @@ fn todo(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, i: usize, r:
         y += row_h;
     }
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(input_r));
-    p.rect_filled(input_r, CornerRadius::same(radius::CONTROL), lk.hover);
+    p.rect_filled(input_r, CornerRadius::same(radius::control()), lk.hover);
     let edit = child.add_sized(
         input_r.size(),
         egui::TextEdit::singleline(&mut st.todo_input)
             .id(Id::unique(("eve-todo-input", i)))
             .frame(egui::Frame::NONE)
             .margin(vec2(10.0, 6.0))
-            .font(FontId::proportional(13.0))
+            .font(crate::tokens::font(13.0))
             .text_color(lk.text)
             .hint_text("할 일 추가 (Enter)"),
     );
@@ -800,7 +800,7 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
             pos2(rect.max.x - 160.0, rect.min.y),
             pos2(rect.max.x, rect.min.y + 80.0),
         ));
-        let t = ui.ctx().animate_bool_with_time(Id::unique("eve-dash-pen"), near, motion::SHORT);
+        let t = ui.ctx().animate_bool_with_time(Id::unique("eve-dash-pen"), near, motion::short());
         let resp = ui.interact(pen, Id::unique("eve-dash-pen-btn"), Sense::click());
         p.circle_filled(pen.center(), 18.0, lk.hover.gamma_multiply(0.4 + 0.6 * t));
         icons::paint(&p, pen.shrink(10.0), Icon::Edit, lerp(lk.text_faint, lk.text, t));
@@ -812,7 +812,7 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
 
     // 도구 줄: 위젯 추가 · 기본 배치로 · 완료
     let labels = ["위젯 추가", "기본 배치로", "완료"];
-    let font = FontId::proportional(13.0);
+    let font = crate::tokens::font(13.0);
     let widths: Vec<f32> =
         labels.iter().map(|l| p.layout_no_wrap(l.to_string(), font.clone(), lk.text).size().x + 28.0).collect();
     let total: f32 = widths.iter().sum::<f32>() + 8.0 * 2.0 + 16.0;
@@ -854,8 +854,8 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
         let kinds: Vec<WidgetKind> = WidgetKind::ALL.into_iter().filter(|k| !d.has(*k)).collect();
         let h = 44.0 + kinds.len().max(1) as f32 * 36.0;
         let g = Rect::from_min_size(pos2(bar.min.x, bar.min.y - 8.0 - h), vec2(bar.width().max(220.0), h));
-        lk.card(&p, g, radius::FLOAT, Depth::Float);
-        p.text(g.min + vec2(16.0, 14.0), Align2::LEFT_TOP, "위젯 추가", FontId::proportional(12.0), lk.text_faint);
+        lk.card(&p, g, radius::float(), Depth::Float);
+        p.text(g.min + vec2(16.0, 14.0), Align2::LEFT_TOP, "위젯 추가", crate::tokens::font(12.0), lk.text_faint);
         if kinds.is_empty() {
             p.text(
                 pos2(g.min.x + 16.0, g.min.y + 56.0),
@@ -872,7 +872,7 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
             );
             let resp = ui.interact(row, Id::unique(("eve-dash-add", k)), Sense::click());
             if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(radius::CONTROL), lk.selected);
+                p.rect_filled(row, CornerRadius::same(radius::control()), lk.selected);
             }
             let ((w, h), _, _) = kind.sizes();
             p.text(pos2(row.min.x + 10.0, row.center().y), Align2::LEFT_CENTER, kind.name(), font.clone(), lk.text);
@@ -880,7 +880,7 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
                 pos2(row.max.x - 10.0, row.center().y),
                 Align2::RIGHT_CENTER,
                 format!("{w}×{h}"),
-                FontId::proportional(11.0),
+                crate::tokens::font(11.0),
                 lk.text_faint,
             );
             if resp.clicked() {
@@ -895,7 +895,7 @@ fn edit_controls(ui: &mut Ui, lk: &Look, st: &mut DashUi, d: &mut Dashboard, rec
     }
     if let Some((msg, at)) = &st.notice {
         if time - at < 4.0 {
-            let g = p.layout_no_wrap(msg.clone(), FontId::proportional(13.0), lk.text);
+            let g = p.layout_no_wrap(msg.clone(), crate::tokens::font(13.0), lk.text);
             let r = Rect::from_center_size(pos2(rect.center().x, bar.min.y - 28.0), g.size() + vec2(32.0, 20.0));
             lk.card(&p, r, 18, Depth::Float);
             p.galley(r.min + vec2(16.0, 10.0), g, lk.text);

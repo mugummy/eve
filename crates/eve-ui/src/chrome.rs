@@ -10,7 +10,7 @@
 //! └──┴──────────┘        └────────┴──────────┘        └───────────────────┘
 //! ```
 
-use egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::ai::{self, AiUi, AiView};
 use crate::backdrop::{Backdrop, Depth, Look};
@@ -455,10 +455,10 @@ fn after_paint(
     if round {
         for page in &painted.pages {
             match lk.backdrop {
-                Some(bd) => bd.round_corners(ui.painter(), screen, *page, layout::PAGE_RADIUS),
+                Some(bd) => bd.round_corners(ui.painter(), screen, *page, crate::tokens::radius::page()),
                 None => {
                     let mut mesh = egui::Mesh::default();
-                    crate::backdrop::corner_mesh_solid(&mut mesh, *page, layout::PAGE_RADIUS, lk.bg);
+                    crate::backdrop::corner_mesh_solid(&mut mesh, *page, crate::tokens::radius::page(), lk.bg);
                     ui.painter().add(mesh);
                 }
             }
@@ -469,7 +469,7 @@ fn after_paint(
         && !text.is_empty()
     {
         let shown = short_url(text);
-        let g = ui.painter().layout_no_wrap(shown, FontId::proportional(12.0), lk.text_dim);
+        let g = ui.painter().layout_no_wrap(shown, crate::tokens::font(12.0), lk.text_dim);
         let w = (g.size().x + 20.0).min(page.width() * 0.6);
         let r = Rect::from_min_size(pos2(page.min.x + 8.0, page.max.y - 8.0 - 26.0), vec2(w, 26.0));
         lk.card(ui.painter(), r, 13, Depth::Float);
@@ -503,7 +503,7 @@ fn side_width(ui: &Ui, st: &ChromeState) -> f32 {
     ui.ctx().animate_value_with_time(
         Id::unique("eve-side-width"),
         if st.sidebar_expanded { layout::SIDEBAR } else { layout::RAIL },
-        motion::MEDIUM,
+        motion::medium(),
     )
 }
 
@@ -582,7 +582,7 @@ fn focus_overlay(
             ControlsSide::Right => Rect::from_min_size(pos2(screen.max.x - 140.0, screen.min.y), vec2(140.0, 48.0)),
         };
         let near = pointer.is_some_and(|p| zone.contains(p));
-        let tc = ui.ctx().animate_bool_with_time(Id::unique("eve-focus-caps"), near, motion::SHORT);
+        let tc = ui.ctx().animate_bool_with_time(Id::unique("eve-focus-caps"), near, motion::short());
         if tc > 0.0 {
             let card = match st.controls {
                 ControlsSide::Left => Rect::from_min_size(screen.min + vec2(g, g), vec2(96.0, 36.0)),
@@ -620,17 +620,17 @@ fn drag_area(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug
 }
 
 fn panel(ui: &Ui, pal: &Look, rect: Rect) {
-    pal.card(ui.painter(), rect, radius::PANEL, Depth::Panel);
+    pal.card(ui.painter(), rect, radius::panel(), Depth::Panel);
 }
 
 /// 아이콘 버튼 (32×32, 마우스를 올리면 옅은 면, 누르면 살짝 작아짐)
 fn icon_button(ui: &mut Ui, pal: &Look, rect: Rect, icon: Icon, enabled: bool, label: &str) -> bool {
     let id = Id::unique(("eve-ib", label, rect.min.x as i32, rect.min.y as i32));
     let r = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
-    let t = ui.ctx().animate_bool_with_time(id.with("h"), enabled && r.hovered(), motion::COLOR);
+    let t = ui.ctx().animate_bool_with_time(id.with("h"), enabled && r.hovered(), motion::color());
     let press = if r.is_pointer_button_down_on() { 0.94 } else { 1.0 };
     let p = ui.painter();
-    p.rect_filled(rect.shrink(1.0), radius::CONTROL, lerp(Color32::TRANSPARENT, pal.hover, t));
+    p.rect_filled(rect.shrink(1.0), radius::control(), lerp(Color32::TRANSPARENT, pal.hover, t));
     let color = if !enabled { pal.text_faint.gamma_multiply(0.5) } else { lerp(pal.text_dim, pal.text, t) };
     let ir = Rect::from_center_size(rect.center(), vec2(16.0, 16.0) * press);
     icons::paint(p, ir, icon, color);
@@ -657,7 +657,7 @@ fn window_controls(ui: &mut Ui, pal: &Look, rect: Rect, st: &ChromeState, out: &
     let caps = Rect::from_center_size(rect.center(), vec2(w, 24.0));
     let id = Id::unique("eve-wc");
     let hover_any = ui.rect_contains_pointer(caps);
-    let t = ui.ctx().animate_bool_with_time(id, hover_any, motion::SHORT);
+    let t = ui.ctx().animate_bool_with_time(id, hover_any, motion::short());
     let p = ui.painter();
     p.rect_filled(caps, 12.0_f32, pal.hover);
     p.rect_stroke(caps, 12.0_f32, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
@@ -666,7 +666,7 @@ fn window_controls(ui: &mut Ui, pal: &Look, rect: Rect, st: &ChromeState, out: &
         let hit = Rect::from_center_size(c, vec2(step.min(20.0), 20.0));
         let r = ui.interact(hit, id.with(i), Sense::click());
         // 30ms씩 늦게 피어난다
-        let ti = ((t * motion::SHORT - i as f32 * 0.03) / (motion::SHORT - 0.06)).clamp(0.0, 1.0);
+        let ti = ((t * motion::short() - i as f32 * 0.03) / (motion::short() - 0.06)).clamp(0.0, 1.0);
         let radius = 4.0 + 2.0 * ti;
         let fill = lerp(pal.text_faint.gamma_multiply(0.8), color, ti);
         let p = ui.painter();
@@ -778,7 +778,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     let hl_y = ui.ctx().animate_value_with_time(
         Id::unique("eve-rail-hl"),
         y + f.active.saturating_sub(first) as f32 * (tile + space::S),
-        motion::MEDIUM,
+        motion::medium(),
     );
     if !f.tabs.is_empty() {
         let hl = Rect::from_min_size(pos2(x - tile / 2.0, hl_y), vec2(tile, tile));
@@ -789,7 +789,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
         let r = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
         let id = Id::unique(("eve-rail-tab", i));
         let resp = ui.interact(r, id, Sense::click());
-        let h = ui.ctx().animate_bool_with_time(id, resp.hovered() && i != f.active, motion::COLOR);
+        let h = ui.ctx().animate_bool_with_time(id, resp.hovered() && i != f.active, motion::color());
         let p = ui.painter();
         if i != f.active {
             p.rect_filled(r, 10.0_f32, lerp(pal.hover.gamma_multiply(0.5), pal.hover, h));
@@ -804,7 +804,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
                 p.image(tex, ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
             }
             None => {
-                p.text(r.center(), Align2::CENTER_CENTER, t.initial(), FontId::proportional(13.0), color);
+                p.text(r.center(), Align2::CENTER_CENTER, t.initial(), crate::tokens::font(13.0), color);
             }
         }
         lamp(ui, pal, pos2(r.min.x - 7.0, r.center().y), t.lamp, t.loading && i == f.active, 3.0);
@@ -821,7 +821,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     let add = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
     if add.max.y <= bottom_reserved {
         let resp = ui.interact(add, Id::unique("eve-rail-add"), Sense::click());
-        let h = ui.ctx().animate_bool_with_time(Id::unique("eve-rail-add-h"), resp.hovered(), motion::COLOR);
+        let h = ui.ctx().animate_bool_with_time(Id::unique("eve-rail-add-h"), resp.hovered(), motion::color());
         ui.painter().rect_stroke(
             add,
             10.0_f32,
@@ -877,7 +877,7 @@ fn space_dots(ui: &mut Ui, pal: &Look, f: &Frame, rect: Rect, y: f32, out: &mut 
         let hit = Rect::from_center_size(c, vec2(step, step));
         let id = Id::unique(("eve-space-dot", i));
         let r = ui.interact(hit, id, Sense::click());
-        let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::COLOR);
+        let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::color());
         let p = ui.painter();
         if i == f.active_space {
             p.circle_filled(c, 3.5, pal.accent);
@@ -895,7 +895,7 @@ fn space_dots(ui: &mut Ui, pal: &Look, f: &Frame, rect: Rect, y: f32, out: &mut 
 
 /// 사이드바의 공간 줄: 이름을 글자로, 지금 공간에만 밑줄. 오른쪽 끝에 새 공간 버튼
 fn space_tabs(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, r: Rect, out: &mut Vec<Action>) {
-    let font = FontId::proportional(12.0);
+    let font = crate::tokens::font(12.0);
     let plus = Rect::from_min_size(pos2(r.max.x - 24.0, r.center().y - 12.0), vec2(24.0, 24.0));
     let mut x = r.min.x + 4.0;
     for (i, name) in f.spaces.iter().enumerate() {
@@ -908,7 +908,7 @@ fn space_tabs(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, r: Rect,
         let hit = Rect::from_min_max(pos2(x - 4.0, r.min.y), pos2(x + w + 4.0, r.max.y));
         let id = Id::unique(("eve-space-tab", i));
         let resp = ui.interact(hit, id, Sense::click());
-        let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
+        let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::color());
         let color = if active { pal.text } else { lerp(pal.text_faint, pal.text_dim, h) };
         ui.painter().galley(pos2(x, r.center().y - g.size().y / 2.0), g, color);
         if active {
@@ -968,10 +968,10 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     // 주소 (누르면 주소 입력이 열린다)
     let addr = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), 32.0));
     let resp = ui.interact(addr, Id::unique("eve-side-addr"), Sense::click());
-    let h = ui.ctx().animate_bool_with_time(Id::unique("eve-side-addr-h"), resp.hovered(), motion::COLOR);
+    let h = ui.ctx().animate_bool_with_time(Id::unique("eve-side-addr-h"), resp.hovered(), motion::color());
     let p = ui.painter();
-    p.rect_filled(addr, radius::CONTROL, lerp(pal.hover, pal.selected, h));
-    p.rect_stroke(addr, radius::CONTROL, Stroke::new(1.0_f32, pal.edge_strong), StrokeKind::Inside);
+    p.rect_filled(addr, radius::control(), lerp(pal.hover, pal.selected, h));
+    p.rect_stroke(addr, radius::control(), Stroke::new(1.0_f32, pal.edge_strong), StrokeKind::Inside);
     icons::paint(p, Rect::from_min_size(addr.min + vec2(8.0, 8.0), vec2(16.0, 16.0)), Icon::Search, pal.text_faint);
     let shown = if f.url.is_empty() || f.url == "about:blank" {
         "검색 또는 주소 입력".to_string()
@@ -983,7 +983,7 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
         pos2(text_rect.min.x, addr.center().y),
         Align2::LEFT_CENTER,
         shown,
-        FontId::proportional(13.0),
+        crate::tokens::font(13.0),
         pal.text_faint,
     );
     if resp.on_hover_text("주소 입력 (Ctrl+L) · 검색·명령 (Ctrl+K)").clicked() {
@@ -1014,12 +1014,12 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     let hl_y = ui.ctx().animate_value_with_time(
         Id::unique("eve-side-hl"),
         y + f.active as f32 * (row_h + 2.0),
-        motion::MEDIUM,
+        motion::medium(),
     );
     if !f.tabs.is_empty() {
         let hl = Rect::from_min_size(pos2(inner.min.x, hl_y), vec2(inner.width(), row_h));
-        ui.painter().rect_filled(hl, radius::CONTROL, pal.selected);
-        ui.painter().rect_stroke(hl, radius::CONTROL, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
+        ui.painter().rect_filled(hl, radius::control(), pal.selected);
+        ui.painter().rect_stroke(hl, radius::control(), Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     }
     let list_bottom = inner.max.y - 32.0 - space::S;
     for (i, t) in f.tabs.iter().enumerate() {
@@ -1035,15 +1035,15 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     let add = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), row_h));
     if add.max.y <= list_bottom {
         let resp = ui.interact(add, Id::unique("eve-side-add"), Sense::click());
-        let h = ui.ctx().animate_bool_with_time(Id::unique("eve-side-add-h"), resp.hovered(), motion::COLOR);
+        let h = ui.ctx().animate_bool_with_time(Id::unique("eve-side-add-h"), resp.hovered(), motion::color());
         let p = ui.painter();
-        p.rect_filled(add, radius::CONTROL, lerp(Color32::TRANSPARENT, pal.hover, h));
+        p.rect_filled(add, radius::control(), lerp(Color32::TRANSPARENT, pal.hover, h));
         icons::paint(p, Rect::from_min_size(add.min + vec2(8.0, 8.0), vec2(16.0, 16.0)), Icon::Plus, pal.text_faint);
         p.text(
             add.min + vec2(32.0, row_h / 2.0),
             Align2::LEFT_CENTER,
             "새 탭",
-            FontId::proportional(13.0),
+            crate::tokens::font(13.0),
             pal.text_faint,
         );
         if resp.clicked() {
@@ -1098,9 +1098,9 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
     let id = Id::unique(("eve-tab", i));
     let resp = ui.interact(r, id, Sense::click());
     let hovered = ui.rect_contains_pointer(r);
-    let h = ui.ctx().animate_bool_with_time(id.with("h"), hovered && !active, motion::COLOR);
+    let h = ui.ctx().animate_bool_with_time(id.with("h"), hovered && !active, motion::color());
     let p = ui.painter();
-    p.rect_filled(r, radius::CONTROL, lerp(Color32::TRANSPARENT, pal.hover, h));
+    p.rect_filled(r, radius::control(), lerp(Color32::TRANSPARENT, pal.hover, h));
     // 상태 점, 그 옆에 사이트 아이콘 (있을 때)
     let text_left = if let Some(tex) = t.icon {
         lamp(ui, pal, pos2(r.min.x + 8.0, r.center().y), t.lamp, t.loading, 3.0);
@@ -1122,7 +1122,7 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
             _ => None,
         };
         if let Some(label) = label {
-            let g = ui.painter().layout_no_wrap(label, FontId::proportional(11.0), pal.text_faint);
+            let g = ui.painter().layout_no_wrap(label, crate::tokens::font(11.0), pal.text_faint);
             let gx = close.min.x - 4.0 - g.size().x;
             ui.painter().galley(pos2(gx, r.center().y - g.size().y / 2.0), g, pal.text_faint);
             text_max = gx - 6.0;
@@ -1148,7 +1148,7 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
     } else {
         lerp(pal.text_dim, pal.text, h)
     };
-    let font = FontId::proportional(13.0);
+    let font = crate::tokens::font(13.0);
     let tr = Rect::from_min_max(pos2(text_left, r.min.y), pos2(text_max, r.max.y));
     p.with_clip_rect(tr).text(pos2(tr.min.x, r.center().y), Align2::LEFT_CENTER, t.label(), font, color);
     if hovered {
@@ -1286,14 +1286,14 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
     let hl_x = ui.ctx().animate_value_with_time(
         Id::unique("eve-top-hl"),
         x + (f.active.saturating_sub(first)) as f32 * (tw + gap),
-        motion::MEDIUM,
+        motion::medium(),
     );
     let h = 32.0;
     let ty = inner.center().y - h / 2.0;
     if !f.tabs.is_empty() {
         let hl = Rect::from_min_size(pos2(hl_x, ty), vec2(tw, h));
-        ui.painter().rect_filled(hl, radius::CONTROL, pal.selected);
-        ui.painter().rect_stroke(hl, radius::CONTROL, Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
+        ui.painter().rect_filled(hl, radius::control(), pal.selected);
+        ui.painter().rect_stroke(hl, radius::control(), Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     }
     for (i, t) in f.tabs.iter().enumerate().skip(first).take(fit) {
         let r = Rect::from_min_size(pos2(x, ty), vec2(tw, h));
@@ -1310,10 +1310,10 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
 /// 상단 줄의 공간 이름. 누르면 공간 목록이 있는 팔레트가 열린다. 오른쪽 끝 x를 돌려준다
 fn space_chip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, left_center: egui::Pos2) -> f32 {
     let name = f.spaces.get(f.active_space).cloned().unwrap_or_default();
-    let g = ui.painter().layout_no_wrap(name, FontId::proportional(12.0), pal.text_dim);
+    let g = ui.painter().layout_no_wrap(name, crate::tokens::font(12.0), pal.text_dim);
     let r = Rect::from_min_size(pos2(left_center.x, left_center.y - 14.0), vec2(g.size().x + 36.0, 28.0));
     let resp = ui.interact(r, Id::unique("eve-space-chip"), Sense::click());
-    let h = ui.ctx().animate_bool_with_time(Id::unique("eve-space-chip-h"), resp.hovered(), motion::COLOR);
+    let h = ui.ctx().animate_bool_with_time(Id::unique("eve-space-chip-h"), resp.hovered(), motion::color());
     let p = ui.painter();
     p.rect_filled(r, 14.0_f32, lerp(pal.hover, pal.selected, h));
     icons::paint(p, Rect::from_min_size(r.min + vec2(9.0, 7.0), vec2(14.0, 14.0)), Icon::Spaces, pal.accent);
@@ -1382,6 +1382,8 @@ mod tests {
         st: &mut ChromeState,
         downloads: Option<&DownloadsView>,
     ) -> (Rect, Vec<Rect>, Vec<String>) {
+        // 디자인 값은 전역이다: 그것을 바꾸는 시험과 겹치지 않게 (기본값으로 그린다)
+        let _g = crate::tokens::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
         let pal = Palette::default_dark();
         pal.apply(&ctx);

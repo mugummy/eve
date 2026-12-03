@@ -159,10 +159,14 @@ impl AiUi {
 pub(crate) fn button(ui: &mut Ui, lk: &Look, r: Rect, open: bool) -> bool {
     let id = Id::unique(("eve-ai-toggle", r.min.x as i32, r.min.y as i32));
     let resp = ui.interact(r, id, Sense::click());
-    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), crate::tokens::motion::COLOR);
-    let t = ui.ctx().animate_bool_with_time(id.with("on"), open, crate::tokens::motion::SHORT);
+    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), crate::tokens::motion::color());
+    let t = ui.ctx().animate_bool_with_time(id.with("on"), open, crate::tokens::motion::short());
     let p = ui.painter();
-    p.rect_filled(r, radius::CONTROL, lerp(lerp(Color32::TRANSPARENT, lk.hover, h), lk.accent.gamma_multiply(0.22), t));
+    p.rect_filled(
+        r,
+        radius::control(),
+        lerp(lerp(Color32::TRANSPARENT, lk.hover, h), lk.accent.gamma_multiply(0.22), t),
+    );
     let color = lerp(lerp(lk.text_dim, lk.text, h), lk.accent, t);
     icons::paint(p, Rect::from_center_size(r.center(), vec2(16.0, 16.0)), Icon::Sparkle, color);
     let key = if cfg!(target_os = "macos") { "⌘J" } else { "Ctrl+J" };
@@ -181,7 +185,7 @@ fn caution(lk: &Look) -> Color32 {
 fn icon_btn(ui: &mut Ui, lk: &Look, r: Rect, icon: Icon, tip: &str, key: &str) -> bool {
     let resp = ui.interact(r, Id::unique(("eve-ai-btn", key)), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(radius::CONTROL), lk.hover);
+        ui.painter().rect_filled(r, CornerRadius::same(radius::control()), lk.hover);
     }
     icons::paint(
         ui.painter(),
@@ -202,7 +206,7 @@ fn text_btn(
     enabled: bool,
     key: &str,
 ) -> (bool, Rect) {
-    let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.5), lk.text);
+    let g = ui.painter().layout_no_wrap(label.to_string(), crate::tokens::font(12.5), lk.text);
     let r = Rect::from_min_max(pos2(right.x - g.size().x - 28.0, right.y), pos2(right.x, right.y + 30.0));
     let resp = ui.interact(r, Id::unique(("eve-ai-tbtn", key)), if enabled { Sense::click() } else { Sense::hover() });
     let fill = match (primary, enabled, resp.hovered()) {
@@ -225,14 +229,19 @@ fn text_btn(
     } else {
         lk.text_faint
     };
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.5), color);
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::tokens::font(12.5), color);
     (enabled && resp.clicked(), r)
 }
 
 /// 한 줄 입력칸
 fn field(ui: &mut Ui, lk: &Look, r: Rect, text: &mut String, id: &str, hint: &str, password: bool) {
-    ui.painter().rect_filled(r, CornerRadius::same(radius::CONTROL), lk.hover);
-    ui.painter().rect_stroke(r, CornerRadius::same(radius::CONTROL), Stroke::new(1.0_f32, lk.edge), StrokeKind::Inside);
+    ui.painter().rect_filled(r, CornerRadius::same(radius::control()), lk.hover);
+    ui.painter().rect_stroke(
+        r,
+        CornerRadius::same(radius::control()),
+        Stroke::new(1.0_f32, lk.edge),
+        StrokeKind::Inside,
+    );
     let inner = r.shrink2(vec2(10.0, 6.0));
     let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
     child.add_sized(
@@ -241,7 +250,7 @@ fn field(ui: &mut Ui, lk: &Look, r: Rect, text: &mut String, id: &str, hint: &st
             .id(Id::unique(("eve-ai-field", id)))
             .frame(egui::Frame::NONE)
             .password(password)
-            .font(FontId::proportional(13.0))
+            .font(crate::tokens::font(13.0))
             .text_color(lk.text)
             .hint_text(hint),
     );
@@ -249,22 +258,22 @@ fn field(ui: &mut Ui, lk: &Look, r: Rect, text: &mut String, id: &str, hint: &st
 
 /// 둘 중 하나 고르기 (알약 모양)
 fn segmented(ui: &mut Ui, lk: &Look, r: Rect, labels: &[&str], sel: usize, key: &str) -> Option<usize> {
-    ui.painter().rect_filled(r, CornerRadius::same(radius::CONTROL), lk.hover);
+    ui.painter().rect_filled(r, CornerRadius::same(radius::control()), lk.hover);
     let w = r.width() / labels.len() as f32;
     let mut out = None;
     for (i, l) in labels.iter().enumerate() {
         let cell = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height())).shrink(3.0);
         let resp = ui.interact(cell, Id::unique(("eve-ai-seg", key, i)), Sense::click());
         if i == sel {
-            lk.card(ui.painter(), cell, radius::CONTROL - 2, Depth::Panel);
+            lk.card(ui.painter(), cell, radius::control() - 2, Depth::Panel);
         } else if resp.hovered() {
-            ui.painter().rect_filled(cell, CornerRadius::same(radius::CONTROL - 2), lk.selected);
+            ui.painter().rect_filled(cell, CornerRadius::same(radius::control() - 2), lk.selected);
         }
         ui.painter().text(
             cell.center(),
             Align2::CENTER_CENTER,
             *l,
-            FontId::proportional(12.5),
+            crate::tokens::font(12.5),
             if i == sel { lk.text } else { lk.text_dim },
         );
         if resp.clicked() && i != sel {
@@ -279,7 +288,7 @@ fn md_job(text: &str, lk: &Look, width: f32) -> LayoutJob {
     let mut job =
         LayoutJob { wrap: egui::text::TextWrapping { max_width: width, ..Default::default() }, ..Default::default() };
     let base =
-        |size: f32, color: Color32| TextFormat { font_id: FontId::proportional(size), color, ..Default::default() };
+        |size: f32, color: Color32| TextFormat { font_id: crate::tokens::font(size), color, ..Default::default() };
     let mut in_code_block = false;
     for (n, raw) in text.lines().enumerate() {
         if n > 0 {
@@ -291,7 +300,7 @@ fn md_job(text: &str, lk: &Look, width: f32) -> LayoutJob {
         }
         if in_code_block {
             let mut f = base(12.5, lk.text);
-            f.font_id = FontId::monospace(12.5);
+            f.font_id = crate::tokens::mono(12.5);
             f.background = lk.hover;
             job.append(raw, 0.0, f);
             continue;
@@ -329,7 +338,7 @@ fn md_job(text: &str, lk: &Look, width: f32) -> LayoutJob {
                     let after = &rest[c + 1..];
                     let end = after.find('`').unwrap_or(after.len());
                     let mut f = base(size - 1.0, lk.text);
-                    f.font_id = FontId::monospace(size - 1.0);
+                    f.font_id = crate::tokens::mono(size - 1.0);
                     f.background = lk.hover;
                     job.append(&after[..end], 0.0, f);
                     rest = if end < after.len() { &after[end + 1..] } else { "" };
@@ -358,7 +367,7 @@ fn push_seg(job: &mut LayoutJob, s: &str, mut f: TextFormat, bold: bool, lk: &Lo
 /// 패널을 그린다. 바깥으로 낼 일은 `out`에
 pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rect, out: &mut Vec<Action>) {
     let p = ui.painter().clone();
-    lk.card(&p, rect, radius::PANEL, Depth::Panel);
+    lk.card(&p, rect, radius::panel(), Depth::Panel);
     let _ = ui.interact(rect, Id::unique("eve-ai-panel"), Sense::click());
     let pad = 14.0;
 
@@ -374,7 +383,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rec
         pos2(head.min.x + pad + 26.0, head.min.y + 11.0),
         Align2::LEFT_TOP,
         "AI 도우미",
-        FontId::proportional(14.0),
+        crate::tokens::font(14.0),
         lk.text,
     );
     let sub = if v.configured { v.provider.clone() } else { "연결 안 됨".into() };
@@ -382,7 +391,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rec
         pos2(head.min.x + pad + 26.0, head.min.y + 30.0),
         pos2(head.max.x - 110.0, head.min.y + 46.0),
     );
-    p.with_clip_rect(sub_r).text(sub_r.min, Align2::LEFT_TOP, sub, FontId::proportional(11.0), lk.text_faint);
+    p.with_clip_rect(sub_r).text(sub_r.min, Align2::LEFT_TOP, sub, crate::tokens::font(11.0), lk.text_faint);
     let mut bx = head.max.x - 8.0 - 30.0;
     let btn = |x: f32| Rect::from_min_size(pos2(x, head.min.y + 11.0), vec2(30.0, 30.0));
     if icon_btn(ui, lk, btn(bx), Icon::Close, "닫기 (Ctrl+J)", "close") {
@@ -453,7 +462,7 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
     if let Some(c) = &v.confirm {
         let w = input.width();
         let tint = if c.sensitive { danger(lk) } else { caution(lk) };
-        let detail_g = p.layout(c.detail.clone(), FontId::proportional(12.0), lk.text_dim, w - 28.0);
+        let detail_g = p.layout(c.detail.clone(), crate::tokens::font(12.0), lk.text_dim, w - 28.0);
         let h = 44.0 + detail_g.size().y + 48.0;
         let card = Rect::from_min_size(pos2(input.min.x, input.min.y - 10.0 - h), vec2(w, h));
         p.rect_filled(card, CornerRadius::same(12), lerp(lk.float, tint, if c.sensitive { 0.16 } else { 0.10 }));
@@ -470,7 +479,7 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
             tint,
         );
         let title_r = Rect::from_min_max(card.min + vec2(38.0, 12.0), pos2(card.max.x - 76.0, card.min.y + 32.0));
-        p.with_clip_rect(title_r).text(title_r.min, Align2::LEFT_TOP, &c.title, FontId::proportional(13.0), lk.text);
+        p.with_clip_rect(title_r).text(title_r.min, Align2::LEFT_TOP, &c.title, crate::tokens::font(13.0), lk.text);
         // 오른쪽 위: 권한 설정으로
         let link = Rect::from_min_size(pos2(card.max.x - 70.0, card.min.y + 10.0), vec2(60.0, 20.0));
         let lr = ui.interact(link, Id::unique("eve-ai-confirm-perm"), Sense::click());
@@ -478,7 +487,7 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
             link.right_center(),
             Align2::RIGHT_CENTER,
             "권한 설정",
-            FontId::proportional(11.5),
+            crate::tokens::font(11.5),
             if lr.hovered() { lk.text } else { lk.accent },
         );
         if lr.on_hover_text("AI가 할 수 있는 일 정하기").clicked() {
@@ -563,7 +572,7 @@ fn chat_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out:
             .id(id)
             .frame(egui::Frame::NONE)
             .desired_rows(1)
-            .font(FontId::proportional(13.5))
+            .font(crate::tokens::font(13.5))
             .text_color(lk.text)
             .hint_text(if v.confirm.is_some() {
                 "위 동작을 허용할지 골라 주세요"
@@ -602,12 +611,12 @@ fn empty_chat(ui: &mut Ui, lk: &Look, st: &mut AiUi, list: Rect, out: &mut Vec<A
     let p = ui.painter().clone();
     let c = pos2(list.center().x, list.min.y + list.height() * 0.30);
     icons::paint(&p, Rect::from_center_size(c, vec2(30.0, 30.0)), Icon::Sparkle, lk.accent);
-    p.text(c + vec2(0.0, 30.0), Align2::CENTER_TOP, "무엇을 도와드릴까요?", FontId::proportional(15.0), lk.text);
+    p.text(c + vec2(0.0, 30.0), Align2::CENTER_TOP, "무엇을 도와드릴까요?", crate::tokens::font(15.0), lk.text);
     p.text(
         c + vec2(0.0, 54.0),
         Align2::CENTER_TOP,
         "지금 페이지를 읽고, 요약하고, 대신 눌러 드려요",
-        FontId::proportional(12.0),
+        crate::tokens::font(12.0),
         lk.text_faint,
     );
     let suggestions = [
@@ -627,7 +636,7 @@ fn empty_chat(ui: &mut Ui, lk: &Look, st: &mut AiUi, list: Rect, out: &mut Vec<A
             if ext.is_some() { Icon::Puzzle } else { Icon::Sparkle },
             lk.text_faint,
         );
-        p.text(pos2(r.min.x + 34.0, r.center().y), Align2::LEFT_CENTER, *s, FontId::proportional(12.5), lk.text_dim);
+        p.text(pos2(r.min.x + 34.0, r.center().y), Align2::LEFT_CENTER, *s, crate::tokens::font(12.5), lk.text_dim);
         if resp.clicked() {
             if ext.is_some() {
                 st.tab = AiTab::Extensions;
@@ -644,7 +653,7 @@ fn empty_chat(ui: &mut Ui, lk: &Look, st: &mut AiUi, list: Rect, out: &mut Vec<A
 fn item(ui: &mut Ui, lk: &Look, it: &ChatItem, w: f32, i: usize) {
     match it {
         ChatItem::User(t) => {
-            let g = ui.painter().layout(t.clone(), FontId::proportional(13.5), lk.text, w * 0.82 - 24.0);
+            let g = ui.painter().layout(t.clone(), crate::tokens::font(13.5), lk.text, w * 0.82 - 24.0);
             let size = g.size() + vec2(24.0, 16.0);
             let (r, _) = ui.allocate_exact_size(vec2(w, size.y), Sense::hover());
             let b = Rect::from_min_size(pos2(r.max.x - size.x, r.min.y), size);
@@ -695,9 +704,9 @@ fn item(ui: &mut Ui, lk: &Look, it: &ChatItem, w: f32, i: usize) {
         }
         ChatItem::Notice { text, error } => {
             let color = if *error { danger(lk) } else { lk.text_dim };
-            let g = ui.painter().layout(text.clone(), FontId::proportional(12.0), color, w - 20.0);
+            let g = ui.painter().layout(text.clone(), crate::tokens::font(12.0), color, w - 20.0);
             let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 14.0), Sense::hover());
-            ui.painter().rect_filled(r, CornerRadius::same(radius::CONTROL), lerp(lk.hover, color, 0.08));
+            ui.painter().rect_filled(r, CornerRadius::same(radius::control()), lerp(lk.hover, color, 0.08));
             ui.painter().line_segment(
                 [pos2(r.min.x + 1.0, r.min.y + 5.0), pos2(r.min.x + 1.0, r.max.y - 5.0)],
                 Stroke::new(2.0_f32, color),
@@ -715,11 +724,11 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
     let x0 = body.min.x + pad;
     let w = body.width() - 2.0 * pad;
     let mut y = body.min.y + 4.0;
-    p.text(pos2(x0, y), Align2::LEFT_TOP, "AI 연결", FontId::proportional(15.0), lk.text);
+    p.text(pos2(x0, y), Align2::LEFT_TOP, "AI 연결", crate::tokens::font(15.0), lk.text);
     y += 24.0;
     let intro = p.layout(
         "쓸 AI를 고르세요. 로컬 LLM(Ollama 등)은 키 없이 쓸 수 있고, 쓸 때만 메모리에 올라갑니다.".to_string(),
-        FontId::proportional(12.0),
+        crate::tokens::font(12.0),
         lk.text_dim,
         w,
     );
@@ -756,7 +765,7 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
     }
     y += 46.0;
     let label = |y: f32, t: &str| {
-        p.text(pos2(x0, y), Align2::LEFT_TOP, t, FontId::proportional(12.0), lk.text_dim);
+        p.text(pos2(x0, y), Align2::LEFT_TOP, t, crate::tokens::font(12.0), lk.text_dim);
     };
     if s.kind == "claude" {
         label(y, "모델");
@@ -771,19 +780,19 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
             let resp = ui.interact(r, Id::unique(("eve-ai-model", id)), Sense::click());
             let on = s.model == id;
             if on || resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(radius::CONTROL), if on { lk.selected } else { lk.hover });
+                p.rect_filled(r, CornerRadius::same(radius::control()), if on { lk.selected } else { lk.hover });
             }
             let dot = pos2(r.min.x + 16.0, r.center().y);
             p.circle_stroke(dot, 6.0, Stroke::new(1.5_f32, if on { lk.accent } else { lk.text_faint }));
             if on {
                 p.circle_filled(dot, 3.2, lk.accent);
             }
-            p.text(pos2(r.min.x + 32.0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(13.0), lk.text);
+            p.text(pos2(r.min.x + 32.0, r.center().y), Align2::LEFT_CENTER, name, crate::tokens::font(13.0), lk.text);
             p.text(
                 pos2(r.max.x - 10.0, r.center().y),
                 Align2::RIGHT_CENTER,
                 detail,
-                FontId::proportional(11.5),
+                crate::tokens::font(11.5),
                 lk.text_faint,
             );
             if resp.clicked() {
@@ -820,7 +829,7 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
             pos2(x0, y),
             Align2::LEFT_TOP,
             "키는 console.anthropic.com에서 만들 수 있습니다",
-            FontId::proportional(11.0),
+            crate::tokens::font(11.0),
             lk.text_faint,
         );
         y += 18.0;
@@ -849,7 +858,7 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
         let tip = p.layout(
             "Ollama: 'ollama pull llama3.2'로 모델을 받은 뒤 그대로 쓰면 됩니다. 도구를 쓰는 모델(llama3.1 이상, qwen2.5 등)이어야 브라우저 조작이 됩니다."
                 .to_string(),
-            FontId::proportional(11.0),
+            crate::tokens::font(11.0),
             lk.text_faint,
             w,
         );
@@ -866,7 +875,7 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
         pos2(x0 + 18.0, by - 30.0),
         Align2::LEFT_TOP,
         "키는 비밀번호 보관함에 암호화해 저장합니다",
-        FontId::proportional(11.0),
+        crate::tokens::font(11.0),
         lk.text_faint,
     );
     let needs_key = s.kind == "claude" && s.key.trim().is_empty() && !(v.has_key && v.setup.kind == "claude");
@@ -889,7 +898,7 @@ fn setup_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out
 /// 허용·묻기·막기 고르기 (민감한 것은 허용을 고를 수 없다). 바뀌었으면 새 값
 fn policy_pick(ui: &mut Ui, lk: &Look, r: Rect, sel: u8, sensitive: bool, key: &str) -> Option<u8> {
     let p = ui.painter().clone();
-    p.rect_filled(r, CornerRadius::same(radius::CONTROL), lk.hover);
+    p.rect_filled(r, CornerRadius::same(radius::control()), lk.hover);
     let labels = ["허용", "묻기", "막기"];
     let w = r.width() / 3.0;
     let mut out = None;
@@ -908,9 +917,9 @@ fn policy_pick(ui: &mut Ui, lk: &Look, r: Rect, sel: u8, sensitive: bool, key: &
                 1 => caution(lk),
                 _ => danger(lk),
             };
-            p.rect_filled(cell, CornerRadius::same(radius::CONTROL - 2), lerp(lk.float, c, 0.35));
+            p.rect_filled(cell, CornerRadius::same(radius::control() - 2), lerp(lk.float, c, 0.35));
         } else if resp.hovered() && !locked {
-            p.rect_filled(cell, CornerRadius::same(radius::CONTROL - 2), lk.selected);
+            p.rect_filled(cell, CornerRadius::same(radius::control() - 2), lk.selected);
         }
         let color = if locked {
             lk.text_faint.gamma_multiply(0.6)
@@ -919,7 +928,7 @@ fn policy_pick(ui: &mut Ui, lk: &Look, r: Rect, sel: u8, sensitive: bool, key: &
         } else {
             lk.text_dim
         };
-        p.text(cell.center(), Align2::CENTER_CENTER, *l, FontId::proportional(12.0), color);
+        p.text(cell.center(), Align2::CENTER_CENTER, *l, crate::tokens::font(12.0), color);
         if locked {
             resp.on_hover_text("민감한 항목은 늘 허용할 수 없습니다 (매번 묻거나 막기)");
         } else if resp.clicked() && !on {
@@ -968,14 +977,14 @@ fn perms_view(ui: &mut Ui, lk: &Look, _st: &mut AiUi, v: &AiView, body: Rect, ou
                         pos2(tr.min.x, r.min.y + 8.0),
                         Align2::LEFT_TOP,
                         row.label,
-                        FontId::proportional(13.0),
+                        crate::tokens::font(13.0),
                         lk.text,
                     );
                     pc.text(
                         pos2(tr.min.x, r.min.y + 27.0),
                         Align2::LEFT_TOP,
                         row.detail,
-                        FontId::proportional(11.0),
+                        crate::tokens::font(11.0),
                         lk.text_faint,
                     );
                     let resp = ui.interact(tr, Id::unique(("eve-ai-perm-row", row.key)), Sense::hover());
@@ -1005,7 +1014,7 @@ fn perms_view(ui: &mut Ui, lk: &Look, _st: &mut AiUi, v: &AiView, body: Rect, ou
                         pos2(r.min.x + 4.0, r.center().y),
                         Align2::LEFT_CENTER,
                         h,
-                        FontId::proportional(12.5),
+                        crate::tokens::font(12.5),
                         lk.text,
                     );
                     let del = Rect::from_min_size(pos2(r.max.x - 28.0, r.min.y + 2.0), vec2(26.0, 26.0));
@@ -1040,14 +1049,14 @@ fn perms_view(ui: &mut Ui, lk: &Look, _st: &mut AiUi, v: &AiView, body: Rect, ou
                     r.min + vec2(0.0, 4.0),
                     Align2::LEFT_TOP,
                     "카드 번호·주민번호 가리기",
-                    FontId::proportional(13.0),
+                    crate::tokens::font(13.0),
                     lk.text,
                 );
                 p.text(
                     r.min + vec2(0.0, 23.0),
                     Align2::LEFT_TOP,
                     "페이지를 AI에게 보내기 전에 가립니다",
-                    FontId::proportional(11.0),
+                    crate::tokens::font(11.0),
                     lk.text_faint,
                 );
                 let sw = Rect::from_min_size(pos2(r.max.x - 40.0, r.min.y + 8.0), vec2(36.0, 20.0));
@@ -1081,7 +1090,7 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
     let x0 = body.min.x + pad;
     let w = body.width() - 2.0 * pad;
     let mut y = body.min.y + 6.0;
-    p.text(pos2(x0, y), Align2::LEFT_TOP, "어떤 기능이 필요하세요?", FontId::proportional(13.5), lk.text);
+    p.text(pos2(x0, y), Align2::LEFT_TOP, "어떤 기능이 필요하세요?", crate::tokens::font(13.5), lk.text);
     y += 24.0;
     let box_r = Rect::from_min_size(pos2(x0, y), vec2(w, 84.0));
     p.rect_filled(box_r, CornerRadius::same(12), lk.hover);
@@ -1093,7 +1102,7 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
         egui::TextEdit::multiline(&mut st.ext_input)
             .id(Id::unique("eve-ai-ext-input"))
             .frame(egui::Frame::NONE)
-            .font(FontId::proportional(13.0))
+            .font(crate::tokens::font(13.0))
             .text_color(lk.text)
             .hint_text("예: 유튜브에서 쇼츠 숨기기\n예: 모든 사이트에서 글자를 조금 크게"),
     );
@@ -1118,12 +1127,12 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
         pos2(x0, r.center().y),
         Align2::LEFT_CENTER,
         "설치 전에 코드와 권한을 보여 드려요",
-        FontId::proportional(11.0),
+        crate::tokens::font(11.0),
         lk.text_faint,
     );
     y = r.max.y + 12.0;
     if let Some(e) = v.ext_error {
-        let g = p.layout(e.to_string(), FontId::proportional(12.0), danger(lk), w);
+        let g = p.layout(e.to_string(), crate::tokens::font(12.0), danger(lk), w);
         let h = g.size().y;
         p.galley(pos2(x0, y), g, danger(lk));
         y += h + 10.0;
@@ -1136,12 +1145,12 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
         pos2(x0, y),
         Align2::LEFT_TOP,
         format!("설치된 확장 {}", v.extensions.len()),
-        FontId::proportional(12.0),
+        crate::tokens::font(12.0),
         lk.text_dim,
     );
     y += 24.0;
     if v.extensions.is_empty() {
-        p.text(pos2(x0, y), Align2::LEFT_TOP, "아직 없습니다", FontId::proportional(12.0), lk.text_faint);
+        p.text(pos2(x0, y), Align2::LEFT_TOP, "아직 없습니다", crate::tokens::font(12.0), lk.text_faint);
         return;
     }
     let list = Rect::from_min_max(pos2(body.min.x + 4.0, y), pos2(body.max.x - 4.0, body.max.y - 8.0));
@@ -1157,7 +1166,7 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
                 pos2(tr.min.x, tr.min.y + 8.0),
                 Align2::LEFT_TOP,
                 &e.name,
-                FontId::proportional(13.0),
+                crate::tokens::font(13.0),
                 if e.enabled { lk.text } else { lk.text_faint },
             );
             let detail =
@@ -1166,7 +1175,7 @@ fn ext_view(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, body: Rect, out: 
                 pos2(tr.min.x, tr.min.y + 28.0),
                 Align2::LEFT_TOP,
                 detail,
-                FontId::proportional(11.0),
+                crate::tokens::font(11.0),
                 lk.text_faint,
             );
             let sw = Rect::from_min_size(pos2(row.max.x - 76.0, row.center().y - 10.0), vec2(36.0, 20.0));
@@ -1279,7 +1288,7 @@ fn code_box(ui: &mut Ui, lk: &Look, text: &mut String, key: &str, w: f32, h: f32
     egui::Frame::NONE
         .fill(lk.hover)
         .stroke(Stroke::new(1.0_f32, lk.edge))
-        .corner_radius(CornerRadius::same(radius::CONTROL))
+        .corner_radius(CornerRadius::same(radius::control()))
         .inner_margin(8.0)
         .show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt(("eve-ai-code", key)).max_height(h).show(ui, |ui| {
@@ -1289,7 +1298,7 @@ fn code_box(ui: &mut Ui, lk: &Look, text: &mut String, key: &str, w: f32, h: f32
                         .id(Id::unique(("eve-ai-code-edit", key)))
                         .frame(egui::Frame::NONE)
                         .code_editor()
-                        .font(FontId::monospace(11.5))
+                        .font(crate::tokens::mono(11.5))
                         .text_color(lk.text),
                 );
             });

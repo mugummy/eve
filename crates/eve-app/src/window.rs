@@ -2275,7 +2275,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let window_wallpaper = self.window_wallpaper;
         let see_through = self.chrome.glass && self.glass_ok;
         // 창 유리: 페이지 모서리를 둥글게 깎는다 (그 밖으로 바탕화면이 비친다)
-        let corner = if see_through { eve_ui::tokens::layout::PAGE_RADIUS } else { 0.0 };
+        let corner = if see_through { eve_ui::tokens::radius::page() } else { 0.0 };
         let frame = Frame {
             see_through,
             desk: if see_through { self.desk.as_ref() } else { None },
@@ -2334,7 +2334,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                     View::Dashboard => {
                         // 창이 단색이면 배경 그림은 새 탭 카드 안에만 깐다
                         if !window_wallpaper && let Some(bd) = lk.backdrop {
-                            bd.paint_in(ui.painter(), lk.screen, rect, eve_ui::tokens::layout::PAGE_RADIUS);
+                            bd.paint_in(ui.painter(), lk.screen, rect, eve_ui::tokens::radius::page());
                         }
                         let o = dashboard::draw(ui, lk, dash_ui, dash, rect, now, &recent);
                         painted.dock = o.search;

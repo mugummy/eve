@@ -4,7 +4,7 @@
 //! - 사이트 패널: 광고 차단(이 사이트), 다크 모드로 보기, 복사·선택 막기 풀기, 사용자 CSS, 저장된 로그인
 //! - 로그인 카드: 로그인 폼을 보내면 "저장할까요?", 저장된 로그인이 있는 페이지면 "채우기"
 
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::backdrop::{Depth, Look};
 use crate::chrome::{Action, ChromeState};
@@ -65,10 +65,14 @@ fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
 pub(crate) fn moon_button(ui: &mut Ui, lk: &Look, r: Rect, on: bool) -> bool {
     let id = Id::unique(("eve-moon-btn", r.min.x as i32, r.min.y as i32));
     let resp = ui.interact(r, id, Sense::click());
-    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
-    let t = ui.ctx().animate_bool_with_time(id.with("on"), on, motion::SHORT);
+    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::color());
+    let t = ui.ctx().animate_bool_with_time(id.with("on"), on, motion::short());
     let p = ui.painter();
-    p.rect_filled(r, radius::CONTROL, lerp(lerp(Color32::TRANSPARENT, lk.hover, h), lk.accent.gamma_multiply(0.22), t));
+    p.rect_filled(
+        r,
+        radius::control(),
+        lerp(lerp(Color32::TRANSPARENT, lk.hover, h), lk.accent.gamma_multiply(0.22), t),
+    );
     let color = lerp(lerp(lk.text_dim, lk.text, h), lk.accent, t);
     icons::paint(p, Rect::from_center_size(r.center(), vec2(16.0, 16.0)), Icon::Moon, color);
     let key = if cfg!(target_os = "macos") { "⌘⇧D" } else { "Ctrl+Shift+D" };
@@ -84,9 +88,9 @@ pub(crate) fn moon_button(ui: &mut Ui, lk: &Look, r: Rect, on: bool) -> bool {
 pub(crate) fn shield_button(ui: &mut Ui, lk: &Look, r: Rect, blocked: u32, on: bool) -> bool {
     let id = Id::unique(("eve-shield-btn", r.min.x as i32, r.min.y as i32));
     let resp = ui.interact(r, id, Sense::click());
-    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
+    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::color());
     let p = ui.painter();
-    p.rect_filled(r, radius::CONTROL, lerp(Color32::TRANSPARENT, lk.hover, h));
+    p.rect_filled(r, radius::control(), lerp(Color32::TRANSPARENT, lk.hover, h));
     let color = if on { lerp(lk.text_dim, lk.text, h) } else { lk.text_faint.gamma_multiply(0.7) };
     let ir = Rect::from_center_size(r.center() - vec2(if blocked > 0 { 5.0 } else { 0.0 }, 0.0), vec2(16.0, 16.0));
     icons::paint(p, ir, Icon::Shield, color);
@@ -96,7 +100,7 @@ pub(crate) fn shield_button(ui: &mut Ui, lk: &Look, r: Rect, blocked: u32, on: b
             pos2(ir.max.x + 1.0, r.center().y + 1.0),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(10.0),
+            crate::tokens::font(10.0),
             lk.text_faint,
         );
     }
@@ -119,13 +123,13 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     let y = (anchor.max.y + 8.0).clamp(screen.min.y + 8.0, screen.max.y - 8.0 - h);
     let card = Rect::from_min_size(pos2(x, y), vec2(w, h));
     let p = ui.painter().clone();
-    lk.card(&p, card, radius::FLOAT, Depth::Float);
+    lk.card(&p, card, radius::float(), Depth::Float);
     let _ = ui.interact(card, Id::unique("eve-site-card"), Sense::click());
     let pad = 16.0;
     let mut yy = card.min.y + pad;
     let title = if s.host.is_empty() { "이 페이지".to_string() } else { s.host.clone() };
     let tr = Rect::from_min_max(pos2(card.min.x + pad, yy), pos2(card.max.x - 44.0, yy + 20.0));
-    p.with_clip_rect(tr).text(tr.min, Align2::LEFT_TOP, title, FontId::proportional(14.0), lk.text);
+    p.with_clip_rect(tr).text(tr.min, Align2::LEFT_TOP, title, crate::tokens::font(14.0), lk.text);
     let close = Rect::from_min_size(pos2(card.max.x - 36.0, card.min.y + 10.0), vec2(26.0, 26.0));
     let cr = ui.interact(close, Id::unique("eve-site-close"), Sense::click());
     if cr.hovered() {
@@ -143,7 +147,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
             pos2(card.min.x + pad, yy + 2.0),
             Align2::LEFT_TOP,
             label,
-            FontId::proportional(13.0),
+            crate::tokens::font(13.0),
             if enabled { lk.text } else { lk.text_faint },
         );
         if !detail.is_empty() {
@@ -151,7 +155,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
                 pos2(card.min.x + pad, yy + 20.0),
                 Align2::LEFT_TOP,
                 detail,
-                FontId::proportional(11.0),
+                crate::tokens::font(11.0),
                 lk.text_faint,
             );
         }
@@ -202,14 +206,14 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     let css_row = Rect::from_min_size(pos2(card.min.x + 8.0, yy), vec2(w - 16.0, 30.0));
     let resp = ui.interact(css_row, Id::unique("eve-site-css-row"), Sense::click());
     if resp.hovered() {
-        p.rect_filled(css_row, CornerRadius::same(radius::CONTROL), lk.hover);
+        p.rect_filled(css_row, CornerRadius::same(radius::control()), lk.hover);
     }
     let label = if s.css.trim().is_empty() { "사용자 CSS 추가" } else { "사용자 CSS 고치기" };
     p.text(
         pos2(css_row.min.x + 8.0, css_row.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(13.0),
+        crate::tokens::font(13.0),
         lk.text_dim,
     );
     icons::paint(
@@ -224,22 +228,22 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     yy += 34.0;
     if let Some(draft) = st.css_draft.as_mut() {
         let er = Rect::from_min_size(pos2(card.min.x + pad, yy), vec2(w - 2.0 * pad, 104.0));
-        p.rect_filled(er, CornerRadius::same(radius::CONTROL), lk.hover);
-        p.rect_stroke(er, CornerRadius::same(radius::CONTROL), Stroke::new(1.0_f32, lk.edge), StrokeKind::Inside);
+        p.rect_filled(er, CornerRadius::same(radius::control()), lk.hover);
+        p.rect_stroke(er, CornerRadius::same(radius::control()), Stroke::new(1.0_f32, lk.edge), StrokeKind::Inside);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(er.shrink(6.0)));
         child.add_sized(
             er.shrink(6.0).size(),
             egui::TextEdit::multiline(draft)
                 .id(Id::unique("eve-site-css"))
                 .frame(egui::Frame::NONE)
-                .font(FontId::monospace(12.0))
+                .font(crate::tokens::mono(12.0))
                 .text_color(lk.text)
                 .hint_text("body { font-size: 18px }"),
         );
         let apply = Rect::from_min_size(pos2(card.max.x - pad - 64.0, er.max.y + 8.0), vec2(64.0, 28.0));
         let ar = ui.interact(apply, Id::unique("eve-site-css-apply"), Sense::click());
         p.rect_filled(apply, 14.0_f32, if ar.hovered() { lk.accent.gamma_multiply(0.85) } else { lk.accent });
-        p.text(apply.center(), Align2::CENTER_CENTER, "적용", FontId::proportional(12.0), lk.on_accent);
+        p.text(apply.center(), Align2::CENTER_CENTER, "적용", crate::tokens::font(12.0), lk.on_accent);
         if ar.clicked() {
             out.push(Action::Command(Command::SetSiteCss(draft.clone())));
             st.css_draft = None;
@@ -261,7 +265,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
         pos2(lr.min.x, lr.center().y),
         Align2::LEFT_CENTER,
         logins,
-        FontId::proportional(12.0),
+        crate::tokens::font(12.0),
         if lresp.hovered() { lk.text } else { lk.text_dim },
     );
     if lresp.on_hover_text("팔레트에서 비밀번호 보기").clicked() {
@@ -269,7 +273,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     }
     let g = p.layout_no_wrap(
         if s.shield_enabled { "광고 차단 전체 끄기" } else { "광고 차단 켜기" }.to_string(),
-        FontId::proportional(12.0),
+        crate::tokens::font(12.0),
         lk.text_dim,
     );
     let b = Rect::from_min_size(pos2(card.max.x - pad - g.size().x - 16.0, by + 3.0), vec2(g.size().x + 16.0, 24.0));
@@ -287,21 +291,21 @@ pub(crate) fn save_login_card(ui: &mut Ui, lk: &Look, page: Rect, s: &SaveLogin,
     let w = 330.0f32.min(page.width() - 24.0);
     let card = Rect::from_min_size(pos2(page.max.x - w - 12.0, page.min.y + 12.0), vec2(w, 112.0));
     let p = ui.painter().clone();
-    lk.card(&p, card, radius::FLOAT, Depth::Float);
+    lk.card(&p, card, radius::float(), Depth::Float);
     let _ = ui.interact(card, Id::unique("eve-login-card"), Sense::click());
     icons::paint(&p, Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(16.0, 16.0)), Icon::Key, lk.accent);
     let title = if s.update { "비밀번호를 바꿔 저장할까요?" } else { "비밀번호를 저장할까요?" };
-    p.text(card.min + vec2(40.0, 16.0), Align2::LEFT_TOP, title, FontId::proportional(13.0), lk.text);
+    p.text(card.min + vec2(40.0, 16.0), Align2::LEFT_TOP, title, crate::tokens::font(13.0), lk.text);
     let detail = format!("{} · {}", s.username, s.origin.split("://").nth(1).unwrap_or(&s.origin));
     let dr = Rect::from_min_max(card.min + vec2(40.0, 36.0), pos2(card.max.x - 12.0, card.min.y + 54.0));
-    p.with_clip_rect(dr).text(dr.min, Align2::LEFT_TOP, detail, FontId::proportional(11.0), lk.text_faint);
+    p.with_clip_rect(dr).text(dr.min, Align2::LEFT_TOP, detail, crate::tokens::font(11.0), lk.text_faint);
     let mut x = card.max.x - 12.0;
     for (label, primary, cmd) in [
         ("저장", true, Command::SaveLogin),
         ("안 함", false, Command::DismissLogin),
         ("이 사이트 안 함", false, Command::NeverSaveSite),
     ] {
-        let g = p.layout_no_wrap(label.to_string(), FontId::proportional(12.0), lk.text);
+        let g = p.layout_no_wrap(label.to_string(), crate::tokens::font(12.0), lk.text);
         let b = Rect::from_min_size(pos2(x - g.size().x - 24.0, card.max.y - 40.0), vec2(g.size().x + 24.0, 28.0));
         let r = ui.interact(b, Id::unique(("eve-login-btn", label)), Sense::click());
         let fill = if primary {
@@ -369,7 +373,7 @@ pub(crate) fn login_menu(ui: &mut Ui, lk: &Look, page: Rect, m: &LoginMenu, out:
         yy += row_h;
         let resp = ui.interact(r, Id::unique(("eve-login-menu-row", key)), Sense::click());
         if resp.hovered() {
-            p.rect_filled(r, CornerRadius::same(radius::CONTROL), lk.selected);
+            p.rect_filled(r, CornerRadius::same(radius::control()), lk.selected);
         }
         icons::paint(
             &p,
@@ -379,12 +383,12 @@ pub(crate) fn login_menu(ui: &mut Ui, lk: &Look, page: Rect, m: &LoginMenu, out:
         );
         let tr = Rect::from_min_max(pos2(r.min.x + 36.0, r.min.y), pos2(r.max.x - 8.0, r.max.y));
         let pc = p.with_clip_rect(tr);
-        pc.text(pos2(tr.min.x, r.center().y - 7.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), lk.text);
+        pc.text(pos2(tr.min.x, r.center().y - 7.0), Align2::LEFT_CENTER, title, crate::tokens::font(13.0), lk.text);
         pc.text(
             pos2(tr.min.x, r.center().y + 9.0),
             Align2::LEFT_CENTER,
             detail,
-            FontId::proportional(11.0),
+            crate::tokens::font(11.0),
             lk.text_faint,
         );
         resp.clicked()
@@ -410,11 +414,11 @@ pub(crate) fn login_menu(ui: &mut Ui, lk: &Look, page: Rect, m: &LoginMenu, out:
         pos2(fr.min.x + 10.0, fr.center().y),
         Align2::LEFT_CENTER,
         "비밀번호 관리…",
-        FontId::proportional(12.0),
+        crate::tokens::font(12.0),
         if resp.hovered() { lk.text } else { lk.text_dim },
     );
     let key = if cfg!(target_os = "macos") { "⌘⇧L 바로 채우기" } else { "Ctrl+Shift+L 바로 채우기" };
-    p.text(pos2(fr.max.x - 8.0, fr.center().y), Align2::RIGHT_CENTER, key, FontId::proportional(11.0), lk.text_faint);
+    p.text(pos2(fr.max.x - 8.0, fr.center().y), Align2::RIGHT_CENTER, key, crate::tokens::font(11.0), lk.text_faint);
     if resp.clicked() {
         out.push(Action::Command(Command::ShowPasswords));
     }
@@ -427,7 +431,7 @@ pub(crate) fn fill_chips(ui: &mut Ui, lk: &Look, page: Rect, users: &[String], o
     let mut rects = Vec::new();
     for (i, u) in users.iter().take(3).enumerate() {
         let label = format!("{u} 로 로그인 채우기");
-        let g = p.layout_no_wrap(label, FontId::proportional(12.0), lk.text);
+        let g = p.layout_no_wrap(label, crate::tokens::font(12.0), lk.text);
         let r = Rect::from_min_size(
             pos2(page.max.x - g.size().x - 52.0, page.min.y + 12.0 + i as f32 * 36.0),
             vec2(g.size().x + 40.0, 30.0),

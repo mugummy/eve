@@ -3,7 +3,7 @@
 //! - 버튼: 이번 실행에서 다운로드가 있었을 때만 보인다. 받는 중이면 둘레에 진행 고리, 다 받았는데 아직 안 봤으면 점 하나
 //! - 패널: 버튼 근처에 붙는 카드. 최근 8개, 받는 중인 것은 일시정지·취소 버튼이 늘 보이고 끝난 것은 마우스를 올리면 보인다
 
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::backdrop::{Depth, Look};
 use crate::chrome::{Action, ChromeState};
@@ -153,10 +153,14 @@ pub(crate) fn shortcut_label() -> &'static str {
 pub(crate) fn button(ui: &mut Ui, lk: &Look, r: Rect, v: &DownloadsView, open: bool) -> bool {
     let id = Id::unique(("eve-dl-toggle", r.min.x as i32, r.min.y as i32));
     let resp = ui.interact(r, id, Sense::click());
-    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
-    let t = ui.ctx().animate_bool_with_time(id.with("on"), open, motion::SHORT);
+    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::color());
+    let t = ui.ctx().animate_bool_with_time(id.with("on"), open, motion::short());
     let p = ui.painter();
-    p.rect_filled(r, radius::CONTROL, lerp(lerp(Color32::TRANSPARENT, lk.hover, h), lk.accent.gamma_multiply(0.22), t));
+    p.rect_filled(
+        r,
+        radius::control(),
+        lerp(lerp(Color32::TRANSPARENT, lk.hover, h), lk.accent.gamma_multiply(0.22), t),
+    );
     let busy = v.running > 0;
     let color = if busy || open { lk.accent } else { lerp(lk.text_dim, lk.text, h) };
     icons::paint(p, Rect::from_center_size(r.center(), vec2(16.0, 16.0)), Icon::Download, color);
@@ -240,7 +244,7 @@ pub(crate) fn panel(
     let h = 48.0 + list_h + if hidden > 0 { 22.0 } else { 0.0 } + 60.0;
     let card = place(screen, st.dl_anchor, w, h);
     let p = ui.painter().clone();
-    lk.card(&p, card, radius::FLOAT, Depth::Float);
+    lk.card(&p, card, radius::float(), Depth::Float);
     let _blocker = ui.interact(card, Id::unique("eve-dl-card"), Sense::click());
 
     let pad = 16.0;
@@ -248,7 +252,7 @@ pub(crate) fn panel(
         pos2(card.min.x + pad, card.min.y + 18.0),
         Align2::LEFT_TOP,
         "다운로드",
-        FontId::proportional(13.0),
+        crate::tokens::font(13.0),
         lk.text_dim,
     );
     let close = Rect::from_min_size(pos2(card.max.x - 36.0, card.min.y + 12.0), vec2(26.0, 26.0));
@@ -267,7 +271,7 @@ pub(crate) fn panel(
             pos2(card.center().x, y + ROW_H / 2.0),
             Align2::CENTER_CENTER,
             "받은 파일이 없습니다",
-            FontId::proportional(13.0),
+            crate::tokens::font(13.0),
             lk.text_faint,
         );
     }
@@ -279,7 +283,7 @@ pub(crate) fn panel(
         let live = matches!(d.status, DlStatus::Running | DlStatus::Paused);
         let openable = d.status == DlStatus::Done && d.file_exists;
         if hov {
-            p.rect_filled(row, CornerRadius::same(radius::CONTROL), lk.hover);
+            p.rect_filled(row, CornerRadius::same(radius::control()), lk.hover);
         }
         // 확장자 배지
         let b = Rect::from_min_size(pos2(row.min.x + 8.0, row.center().y - 16.0), vec2(32.0, 32.0));
@@ -296,7 +300,7 @@ pub(crate) fn panel(
                 b.center(),
                 Align2::CENTER_CENTER,
                 ext,
-                FontId::proportional(size),
+                crate::tokens::font(size),
                 if d.risky { caution(lk) } else { lk.text_dim },
             );
         }
@@ -338,7 +342,7 @@ pub(crate) fn panel(
             pos2(tx, row.min.y + 8.0),
             Align2::LEFT_TOP,
             &d.name,
-            FontId::proportional(13.0),
+            crate::tokens::font(13.0),
             name_color,
         );
         let sub = subline(d);
@@ -348,7 +352,7 @@ pub(crate) fn panel(
             pos2(tx, row.min.y + 27.0),
             Align2::LEFT_TOP,
             sub,
-            FontId::proportional(11.0),
+            crate::tokens::font(11.0),
             sub_color,
         );
         if live {
@@ -377,7 +381,7 @@ pub(crate) fn panel(
             pos2(card.min.x + pad, y + 2.0),
             Align2::LEFT_TOP,
             format!("외 {hidden}개"),
-            FontId::proportional(11.0),
+            crate::tokens::font(11.0),
             lk.text_faint,
         );
     }
@@ -389,7 +393,7 @@ pub(crate) fn panel(
         [("폴더 열기", true, Command::OpenDownloadFolder), ("끝난 항목 지우기", any_finished, Command::ClearDownloads)];
     let mut bx = card.min.x + pad;
     for (label, enabled, cmd) in buttons {
-        let g = p.layout_no_wrap(label.to_string(), FontId::proportional(12.0), lk.text);
+        let g = p.layout_no_wrap(label.to_string(), crate::tokens::font(12.0), lk.text);
         let b = Rect::from_min_size(pos2(bx, by), vec2(g.size().x + 20.0, 28.0));
         let r = ui.interact(b, Id::unique(("eve-dl-btn", label)), Sense::click());
         p.rect_filled(b, 14.0_f32, if r.hovered() && enabled { lk.selected } else { lk.hover });

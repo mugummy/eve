@@ -4,7 +4,7 @@
 //! - 마우스: 행에 올리면 강조, 누르면 실행. 바깥을 누르면 닫힌다
 //! - 한글 초성으로도 찾는다 ("ㅅㄹ" → "새로고침")
 
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 use crate::backdrop::{Depth, Look};
 use crate::chrome::{Action, Frame, TabLayout};
@@ -843,7 +843,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
         ),
     };
     let p = ui.painter().clone();
-    lk.card(&p, card, radius::FLOAT, Depth::Float);
+    lk.card(&p, card, radius::float(), Depth::Float);
     icons::paint(&p, Rect::from_min_size(card.min + vec2(18.0, 16.0), vec2(20.0, 20.0)), Icon::Search, lk.text_faint);
 
     // 입력칸
@@ -855,7 +855,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
         egui::TextEdit::singleline(&mut ps.text)
             .id(edit_id)
             .frame(egui::Frame::NONE)
-            .font(FontId::proportional(15.0))
+            .font(crate::tokens::font(15.0))
             .text_color(lk.text)
             .hint_text("검색어, 주소, 탭, 명령")
             .desired_width(edit_rect.width()),
@@ -891,7 +891,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
                     pos2(card.min.x + 20.0, y + HEAD / 2.0 + 2.0),
                     Align2::LEFT_CENTER,
                     it.section,
-                    FontId::proportional(11.0),
+                    crate::tokens::font(11.0),
                     lk.text_faint,
                 );
             }
@@ -908,8 +908,8 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
             ps.sel = i;
         }
         let on = ps.sel == i;
-        let t = ui.ctx().animate_bool_with_time(Id::unique(("eve-pal-row-h", i)), on, motion::COLOR);
-        p.rect_filled(row, CornerRadius::same(radius::CONTROL), lerp(Color32::TRANSPARENT, lk.selected, t));
+        let t = ui.ctx().animate_bool_with_time(Id::unique(("eve-pal-row-h", i)), on, motion::color());
+        p.rect_filled(row, CornerRadius::same(radius::control()), lerp(Color32::TRANSPARENT, lk.selected, t));
         let mut tx = row.min.x + 12.0;
         if let Some(icon) = it.icon {
             icons::paint(
@@ -925,12 +925,12 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
         let right = if it.hint.is_empty() {
             row.max.x - 12.0
         } else {
-            let g = p.layout_no_wrap(it.hint.clone(), FontId::proportional(11.0), lk.text_faint);
+            let g = p.layout_no_wrap(it.hint.clone(), crate::tokens::font(11.0), lk.text_faint);
             let hw = g.size().x;
             p.galley(pos2(row.max.x - 12.0 - hw, row.center().y - g.size().y / 2.0), g, lk.text_faint);
             row.max.x - 24.0 - hw
         };
-        let title_font = FontId::proportional(13.0);
+        let title_font = crate::tokens::font(13.0);
         let tg = p.layout_no_wrap(it.title.clone(), title_font, if on { lk.text } else { lk.text_dim });
         let title_w = tg.size().x.min((right - tx) * if it.detail.is_empty() { 1.0 } else { 0.62 });
         let clip = Rect::from_min_max(pos2(tx, row.min.y), pos2(tx + title_w, row.max.y));
@@ -942,7 +942,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
                 pos2(dx, row.center().y),
                 Align2::LEFT_CENTER,
                 &it.detail,
-                FontId::proportional(12.0),
+                crate::tokens::font(12.0),
                 lk.text_faint,
             );
         }

@@ -4,7 +4,7 @@
 //! - 숫자는 앱이 몇 초마다만 바꿔 준다 (숫자가 계속 움직이지 않게)
 //! - 전체 사용량을 누르면 메모리 창: 탭별 사용량, 탭 재우기, 안 쓰는 탭 모두 재우기, 재우기 시간, 보관함
 
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::backdrop::{Depth, Look};
 use crate::chrome::{Action, Frame, Lamp};
@@ -37,11 +37,11 @@ pub const SLEEP_CHOICES: [(u32, &str); 5] = [(15, "15분"), (30, "30분"), (60, 
 pub(crate) fn total_label(ui: &mut Ui, lk: &Look, m: &MemoryView, at: egui::Pos2, align: Align2) -> (Rect, bool) {
     let text = fmt_bytes(m.total);
     let over = m.budget > 0 && m.total > m.budget;
-    let g = ui.painter().layout_no_wrap(text, FontId::proportional(11.0), lk.text_faint);
+    let g = ui.painter().layout_no_wrap(text, crate::tokens::font(11.0), lk.text_faint);
     let r = align.anchor_size(at, g.size() + vec2(12.0, 8.0));
     let id = Id::unique("eve-mem-total");
     let resp = ui.interact(r, id, Sense::click());
-    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::COLOR);
+    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::color());
     let p = ui.painter();
     p.rect_filled(r, 6.0_f32, lerp(Color32::TRANSPARENT, lk.hover, h));
     // 예산을 넘으면 점 하나로만 알린다 (색 경고로 화면을 시끄럽게 하지 않는다)
@@ -74,13 +74,13 @@ pub(crate) fn panel(
     let y = if anchor.center().y > screen.center().y { anchor.min.y - 8.0 - h } else { anchor.max.y + 8.0 };
     let card = Rect::from_min_size(pos2(x, y.clamp(screen.min.y + 8.0, screen.max.y - 8.0 - h)), vec2(w, h));
     let p = ui.painter().clone();
-    lk.card(&p, card, radius::FLOAT, Depth::Float);
+    lk.card(&p, card, radius::float(), Depth::Float);
     let blocker = ui.interact(card, Id::unique("eve-mem-card"), Sense::click());
     let _ = blocker;
 
     let pad = 16.0;
     let mut yy = card.min.y + pad;
-    p.text(pos2(card.min.x + pad, yy), Align2::LEFT_TOP, "메모리", FontId::proportional(13.0), lk.text_dim);
+    p.text(pos2(card.min.x + pad, yy), Align2::LEFT_TOP, "메모리", crate::tokens::font(13.0), lk.text_dim);
     let close = Rect::from_min_size(pos2(card.max.x - 36.0, card.min.y + 10.0), vec2(26.0, 26.0));
     let cr = ui.interact(close, Id::unique("eve-mem-close"), Sense::click());
     if cr.hovered() {
@@ -91,13 +91,13 @@ pub(crate) fn panel(
         return None;
     }
     yy += 22.0;
-    p.text(pos2(card.min.x + pad, yy), Align2::LEFT_TOP, fmt_bytes(m.total), FontId::proportional(24.0), lk.text);
+    p.text(pos2(card.min.x + pad, yy), Align2::LEFT_TOP, fmt_bytes(m.total), crate::tokens::font(24.0), lk.text);
     if m.budget > 0 {
         p.text(
             pos2(card.max.x - pad, yy + 8.0),
             Align2::RIGHT_TOP,
             format!("예산 {}", fmt_bytes(m.budget)),
-            FontId::proportional(11.0),
+            crate::tokens::font(11.0),
             lk.text_faint,
         );
         // 막대: 예산 대비
@@ -115,7 +115,7 @@ pub(crate) fn panel(
         pos2(card.min.x + pad, yy),
         Align2::LEFT_TOP,
         "탭 (페이지가 쓰는 몫)",
-        FontId::proportional(11.0),
+        crate::tokens::font(11.0),
         lk.text_faint,
     );
     yy += 20.0;
@@ -128,7 +128,7 @@ pub(crate) fn panel(
         let resp = ui.interact(row, id, Sense::click());
         let hov = resp.hovered();
         if hov {
-            p.rect_filled(row, CornerRadius::same(radius::CONTROL), lk.hover);
+            p.rect_filled(row, CornerRadius::same(radius::control()), lk.hover);
         }
         let c = pos2(row.min.x + 12.0, row.center().y);
         match t.lamp {
@@ -149,14 +149,14 @@ pub(crate) fn panel(
             (_, Some(b)) => fmt_bytes(b),
             _ => "—".to_string(),
         };
-        p.text(pos2(right, row.center().y), Align2::RIGHT_CENTER, &size, FontId::proportional(12.0), lk.text_faint);
+        p.text(pos2(right, row.center().y), Align2::RIGHT_CENTER, &size, crate::tokens::font(12.0), lk.text_faint);
         let tr = Rect::from_min_max(pos2(row.min.x + 24.0, row.min.y), pos2(right - 56.0, row.max.y));
         let color = if t.lamp == Lamp::Asleep { lk.text_faint } else { lk.text };
         p.with_clip_rect(tr).text(
             pos2(tr.min.x, row.center().y),
             Align2::LEFT_CENTER,
             t.label(),
-            FontId::proportional(13.0),
+            crate::tokens::font(13.0),
             color,
         );
         if hov && can_sleep {
@@ -168,7 +168,7 @@ pub(crate) fn panel(
                 Stroke::new(1.0_f32, if br.hovered() { lk.accent } else { lk.edge_strong }),
                 StrokeKind::Inside,
             );
-            p.text(b.center(), Align2::CENTER_CENTER, "재우기", FontId::proportional(11.0), lk.text_dim);
+            p.text(b.center(), Align2::CENTER_CENTER, "재우기", crate::tokens::font(11.0), lk.text_dim);
             if br.on_hover_text("이 탭을 엔진에서 내립니다. 누르면 다시 불러옵니다").clicked() {
                 out.push(Action::Command(Command::SleepTab(i)));
             }
@@ -182,7 +182,7 @@ pub(crate) fn panel(
             pos2(card.min.x + pad, yy),
             Align2::LEFT_TOP,
             format!("외 {}개", f.tabs.len() - rows),
-            FontId::proportional(11.0),
+            crate::tokens::font(11.0),
             lk.text_faint,
         );
     }
@@ -193,12 +193,12 @@ pub(crate) fn panel(
         pos2(card.min.x + pad, by + 12.0),
         Align2::LEFT_CENTER,
         "안 보면 재우기",
-        FontId::proportional(11.0),
+        crate::tokens::font(11.0),
         lk.text_faint,
     );
     let mut cx = card.min.x + pad + 84.0;
     for (mins, label) in SLEEP_CHOICES {
-        let g = p.layout_no_wrap(label.to_string(), FontId::proportional(11.0), lk.text);
+        let g = p.layout_no_wrap(label.to_string(), crate::tokens::font(11.0), lk.text);
         let chip = Rect::from_min_size(pos2(cx, by + 1.0), vec2(g.size().x + 14.0, 22.0));
         let id = Id::unique(("eve-mem-chip", mins));
         let r = ui.interact(chip, id, Sense::click());
@@ -224,7 +224,7 @@ pub(crate) fn panel(
         [("안 쓰는 탭 모두 재우기", true), (if m.archived > 0 { "보관함" } else { "보관함 비어 있음" }, false)];
     let mut bx = card.min.x + pad;
     for (label, primary) in buttons {
-        let g = p.layout_no_wrap(label.to_string(), FontId::proportional(12.0), lk.text);
+        let g = p.layout_no_wrap(label.to_string(), crate::tokens::font(12.0), lk.text);
         let label_w = g.size().x + if !primary && m.archived > 0 { 30.0 } else { 20.0 };
         let b = Rect::from_min_size(pos2(bx, by + 34.0), vec2(label_w, 28.0));
         let r = ui.interact(b, Id::unique(("eve-mem-btn", label)), Sense::click());
@@ -250,7 +250,7 @@ pub(crate) fn panel(
                 pos2(b.max.x - 10.0, b.center().y),
                 Align2::RIGHT_CENTER,
                 m.archived.to_string(),
-                FontId::proportional(11.0),
+                crate::tokens::font(11.0),
                 lk.text_faint,
             );
         }

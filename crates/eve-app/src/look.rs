@@ -27,7 +27,7 @@ pub fn build(ctx: &egui::Context, theme: &str, file: Option<&str>) -> Result<(Pa
         }
     };
     let palette = Palette::from_theme(&theme);
-    let bd = Backdrop::new(ctx, &img, theme);
+    let bd = Backdrop::new(ctx, &img, theme, eve_ui::tokens::style().blur as f32);
     eprintln!("배경 준비: {:?} ({}×{})", t0.elapsed(), img.width, img.height);
     Ok((palette, bd))
 }

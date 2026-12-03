@@ -11,7 +11,7 @@
 //! └────┴────┘   └────┴────┘       └────┴────┘
 //! ```
 
-use egui::{Align2, Color32, CornerRadius, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::backdrop::{Depth, Look};
 use crate::icons::{self, Icon};
@@ -75,7 +75,7 @@ pub fn chrome(
         let id = Id::unique(("eve-tile-div", axis));
         let r = ui.interact(bar, id, Sense::click_and_drag());
         let hot = r.hovered() || r.dragged();
-        let t = ui.ctx().animate_bool_with_time(id, hot, motion::COLOR);
+        let t = ui.ctx().animate_bool_with_time(id, hot, motion::color());
         if t > 0.0 {
             let line = if axis == 0 {
                 Rect::from_center_size(bar.center(), vec2(2.0, (bar.height() * 0.1).clamp(32.0, 64.0)))
@@ -114,7 +114,7 @@ pub fn chrome(
             let b = Rect::from_min_size(pos2(pane.max.x - 34.0, pane.min.y + 8.0), vec2(26.0, 26.0));
             let id = Id::unique(("eve-tile-x", k));
             let r = ui.interact(b, id, Sense::click());
-            let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::COLOR);
+            let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::color());
             lk.card(&p, b, 13, Depth::Float);
             icons::paint(&p, b.shrink(7.0), Icon::Close, lerp(lk.text_dim, lk.text, h));
             if r.on_hover_text("타일에서 빼기 (탭은 남음)").clicked() {
@@ -126,7 +126,7 @@ pub fn chrome(
 }
 
 fn layout_radius() -> CornerRadius {
-    CornerRadius::same(crate::tokens::layout::PAGE_RADIUS as u8)
+    CornerRadius::same(crate::tokens::radius::page() as u8)
 }
 
 /// 덮개 버튼 자리 (페이지로 가는 마우스에서 빼야 하는 곳)
@@ -157,14 +157,14 @@ const PEEK_BAR: f32 = 44.0;
 
 /// Peek: 페이지 위에 창 폭 80% 카드로 띄우고 뒤를 어둡게. 오른쪽 위에 탭으로 열기·옆에 타일로·닫기
 pub fn peek(ui: &mut Ui, lk: &Look, screen: Rect, title: &str, url: &str) -> PeekOut {
-    let t = ui.ctx().animate_bool_with_time(Id::unique("eve-peek-in"), true, motion::MEDIUM);
+    let t = ui.ctx().animate_bool_with_time(Id::unique("eve-peek-in"), true, motion::medium());
     let scrim = ui.interact(screen, Id::unique("eve-peek-scrim"), Sense::click());
     ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha((110.0 * t) as u8));
     let size = vec2(screen.width() * 0.8, screen.height() * 0.86);
     // 살짝 아래에서 떠오른다
     let card = Rect::from_center_size(screen.center() + vec2(0.0, 12.0 * (1.0 - t)), size * (0.97 + 0.03 * t));
     let p = ui.painter().clone();
-    lk.card(&p, card, radius::FLOAT, Depth::Float);
+    lk.card(&p, card, radius::float(), Depth::Float);
 
     let bar = Rect::from_min_size(card.min, vec2(card.width(), PEEK_BAR));
     let buttons: [(&str, Icon, &str); 3] = [
@@ -179,8 +179,8 @@ pub fn peek(ui: &mut Ui, lk: &Look, screen: Rect, title: &str, url: &str) -> Pee
         let b = Rect::from_min_size(pos2(x, bar.center().y - 16.0), vec2(32.0, 32.0));
         let id = Id::unique(("eve-peek-btn", *key));
         let r = ui.interact(b, id, Sense::click());
-        let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::COLOR);
-        p.rect_filled(b, radius::CONTROL, lerp(Color32::TRANSPARENT, lk.hover, h));
+        let h = ui.ctx().animate_bool_with_time(id, r.hovered(), motion::color());
+        p.rect_filled(b, radius::control(), lerp(Color32::TRANSPARENT, lk.hover, h));
         icons::paint(&p, Rect::from_center_size(b.center(), vec2(16.0, 16.0)), *icon, lerp(lk.text_dim, lk.text, h));
         if r.on_hover_text(*label).clicked() {
             match *key {
@@ -194,12 +194,12 @@ pub fn peek(ui: &mut Ui, lk: &Look, screen: Rect, title: &str, url: &str) -> Pee
     let text_r = Rect::from_min_max(pos2(bar.min.x + 16.0, bar.min.y), pos2(x - 8.0, bar.max.y));
     let shown = if title.trim().is_empty() { crate::chrome::short_url(url) } else { title.to_string() };
     let pc = p.with_clip_rect(text_r);
-    pc.text(pos2(text_r.min.x, bar.center().y - 7.0), Align2::LEFT_CENTER, shown, FontId::proportional(13.0), lk.text);
+    pc.text(pos2(text_r.min.x, bar.center().y - 7.0), Align2::LEFT_CENTER, shown, crate::tokens::font(13.0), lk.text);
     pc.text(
         pos2(text_r.min.x, bar.center().y + 9.0),
         Align2::LEFT_CENTER,
         crate::chrome::short_url(url),
-        FontId::proportional(11.0),
+        crate::tokens::font(11.0),
         lk.text_faint,
     );
     out.page = Rect::from_min_max(pos2(card.min.x + 6.0, bar.max.y), card.max - vec2(6.0, 6.0));

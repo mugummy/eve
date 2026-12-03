@@ -28,8 +28,9 @@ pub struct Backdrop {
 
 impl Backdrop {
     /// `img`로 배경을 만든다. `theme`은 이 배경에 맞춘 색 (글자 대비 계산에 쓴다).
-    pub fn new(ctx: &egui::Context, img: &Image, theme: Theme) -> Self {
-        let mut blurred = wallpaper::blurred(img, 24.0);
+    /// `blur`: 유리 뒤 흐림 (px, 꾸미기의 "흐림" 값)
+    pub fn new(ctx: &egui::Context, img: &Image, theme: Theme, blur: f32) -> Self {
+        let mut blurred = wallpaper::blurred(img, blur);
         saturate(&mut blurred.rgba, 1.5);
         let grid = luma_grid(&blurred);
         let opts = egui::TextureOptions::LINEAR;
@@ -161,12 +162,16 @@ impl Look<'_> {
     pub fn card(&self, p: &Painter, r: Rect, radius: u8, depth: Depth) {
         let cr = CornerRadius::same(radius);
         let dark = self.pal.dark;
+        let st = crate::tokens::style();
+        let glass = self.glass && st.glass;
+        // 꾸미기의 "불투명도": 자동 값 위에 더하기만 한다 (읽히는 최소값보다 투명해지지 않게)
+        let boost = st.opacity as f32 / 100.0;
         // 6. 그림자 두 겹
         let far = if depth == Depth::Float { 0.32 } else { 0.22 };
         p.add(Shadow { offset: [0, 12], blur: 32, spread: 0, color: black(far) }.as_shape(r, cr));
         p.add(Shadow { offset: [0, 1], blur: 2, spread: 0, color: black(0.12) }.as_shape(r, cr));
 
-        match (self.glass, self.backdrop) {
+        match (glass, self.backdrop) {
             // 창 유리: 흐린 바탕화면 위에 테마 색을 덮은 유리 카드 (떠 있는 창은 글이 잘 읽히게 더 진하게).
             // 바탕화면 그림이 없으면 반투명 카드
             (true, _) if self.see_through => {
@@ -174,10 +179,10 @@ impl Look<'_> {
                 match self.desk {
                     Some(d) => {
                         p.add(RectShape::filled(r, cr, Color32::WHITE).with_texture(d.tex.id(), d.uv(r)));
-                        p.rect_filled(r, cr, with_alpha(face, a));
+                        p.rect_filled(r, cr, with_alpha(face, (a + boost).min(0.96)));
                     }
                     None => {
-                        p.rect_filled(r, cr, with_alpha(face, a.max(0.82)));
+                        p.rect_filled(r, cr, with_alpha(face, (a.max(0.82) + boost).min(0.96)));
                     }
                 }
             }
@@ -188,8 +193,9 @@ impl Look<'_> {
                 // 4. 면: 바탕색 × 자동 불투명도
                 let mut a = bd.alpha_behind(self.screen, r);
                 if depth == Depth::Float {
-                    a = (a + 0.18).min(0.96);
+                    a += 0.18;
                 }
+                let a = (a + boost).min(0.96);
                 let bg = self.pal.bg;
                 p.rect_filled(r, cr, Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), (a * 255.0) as u8));
             }
@@ -200,10 +206,10 @@ impl Look<'_> {
         }
         // 3. 테두리
         let edge = if dark { white(0.14) } else { white(0.65) };
-        let edge = if self.glass { edge } else { self.pal.edge };
+        let edge = if glass { edge } else { self.pal.edge };
         p.rect_stroke(r, cr, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
         // 2. 가장자리 빛: 안쪽 위 1px
-        if self.glass {
+        if glass && st.edge_light {
             let hl = if dark { white(0.10) } else { white(0.75) };
             let inset = radius as f32;
             p.line_segment(
@@ -319,7 +325,7 @@ mod tests {
         let ctx = egui::Context::default();
         let img = wallpaper::render("ink", 320, 200);
         let theme = eve_theme::generate(&eve_theme::builtin("ink").unwrap());
-        let bd = Backdrop::new(&ctx, &img, theme);
+        let bd = Backdrop::new(&ctx, &img, theme, 24.0);
         let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1600.0, 1000.0));
         let moon = Rect::from_center_size(pos2(0.74 * 1600.0, 0.24 * 1000.0), egui::vec2(120.0, 120.0));
         let sky = Rect::from_min_size(pos2(40.0, 40.0), egui::vec2(160.0, 120.0));
