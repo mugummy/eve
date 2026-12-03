@@ -85,11 +85,17 @@ pub const DEFAULT_SWITCHES: &[&str] = &[
     "disable-background-networking",
 ];
 
+/// 창 없는 렌더링의 화면 속도 기본값. macOS는 120: 60이면 가상 GPU에서 엔진이 화면을 초당 약 10장만 냈고,
+/// 120이면 2배 넘게 냈다 (계획 3 Task 8, CI 측정). 화면 박자는 앱이 모니터 주사율로 따로 넣으므로 이 값은 상한이다
+pub fn default_frame_rate(macos: bool) -> u32 {
+    if macos { 120 } else { 60 }
+}
+
 impl CefConfig {
     pub fn new(cache_dir: PathBuf) -> CefConfig {
         CefConfig {
             cache_dir,
-            frame_rate: 60,
+            frame_rate: default_frame_rate(cfg!(target_os = "macos")),
             gpu: true,
             sandbox: true,
             cef_dir: None,
@@ -532,6 +538,14 @@ impl Engine for CefEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_defaults_include_the_faster_compositor() {
+        // macOS 가상 GPU에서 60이면 엔진이 화면을 초당 약 10장만 냈다. 120이면 2배 넘게 (계획 3 Task 8 측정)
+        assert_eq!(default_frame_rate(true), 120);
+        assert_eq!(default_frame_rate(false), 60);
+        assert_eq!(CefConfig::new("/c".into()).frame_rate, default_frame_rate(cfg!(target_os = "macos")));
+    }
 
     #[test]
     fn diagnostic_overrides_merge_features_and_set_frame_rate() {
