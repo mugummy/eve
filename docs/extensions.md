@@ -43,7 +43,7 @@ Eve 확장은 두 부분으로 되어 있습니다. 둘 중 하나만 있어도 
 | `ui` | `{id, value}` | 패널을 조작했을 때 (스위치는 `'true'`/`'false'`, 입력칸은 Enter를 누른 글) |
 | `alarm` | `{name}` | 예약한 시각이 됐을 때 |
 
-탭은 `{id, url, title, space, active}`입니다. `start`에서는 아직 탭 목록이 비어 있고, 이때 낸 탭 요청은 무시됩니다.
+탭은 `{id, url, title, space, active}`입니다. 탭 사건 세 가지(`tabCreated`·`tabUpdated`·`tabClosed`)는 `tabs.read` 권한이 있는 확장에만 갑니다. `start`에서는 아직 탭 목록이 비어 있고, 이때 낸 탭 요청은 무시됩니다.
 
 ## 함수
 

@@ -2,7 +2,6 @@
 //!
 //! 사건은 큐에 쌓았다가 루프마다 최대 [`BATCH`]개만 처리한다 (확장끼리 사건을 주고받아도 화면이 멈추지 않게).
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -95,10 +94,24 @@ pub(super) fn key_char(code: winit::keyboard::KeyCode) -> Option<char> {
     }
 }
 
-/// 큐 앞에서 최대 [`BATCH`]개
-pub(super) fn take_batch<T>(q: &mut VecDeque<T>) -> Vec<T> {
-    let n = q.len().min(BATCH);
-    q.drain(..n).collect()
+/// 한 루프에서 확장 사건에 쓰는 최대 시간 (넘으면 남은 사건은 다음 루프로: 화면이 멈추지 않게)
+pub(super) const PUMP_BUDGET: Duration = Duration::from_millis(20);
+
+/// `pop`이 내주는 것을 최대 [`BATCH`]개, `budget`을 넘기 전까지 `f`로 처리한다 (적어도 하나는 처리)
+pub(super) fn drain_within<S, T>(
+    s: &mut S,
+    mut pop: impl FnMut(&mut S) -> Option<T>,
+    budget: Duration,
+    mut f: impl FnMut(&mut S, T),
+) {
+    let start = Instant::now();
+    for _ in 0..BATCH {
+        let Some(x) = pop(s) else { break };
+        f(s, x);
+        if start.elapsed() >= budget {
+            break;
+        }
+    }
 }
 
 /// 확장 저장소 파일 (`<프로필>/ext-data/<id>.json`). id의 파일 이름에 못 쓰는 글자는 바꾼다
@@ -220,22 +233,26 @@ impl Browser {
             return;
         }
         let world = self.ext_world();
-        let mut reqs: Vec<(String, Request)> = self.ext_host.tick(Instant::now(), &world);
-        let batch = take_batch(&mut self.ext_queue);
-        let busy = !batch.is_empty() || !reqs.is_empty();
-        for (target, ev) in batch {
-            let world = self.ext_world();
-            match target {
-                Some(id) => reqs.extend(self.ext_host.dispatch(&id, &ev, &world).into_iter().map(|r| (id.clone(), r))),
-                None => reqs.extend(self.ext_host.broadcast(&ev, &world)),
-            }
-            for (id, r) in std::mem::take(&mut reqs) {
-                self.ext_apply(&id, r);
-            }
-        }
+        let reqs: Vec<(String, Request)> = self.ext_host.tick(Instant::now(), &world);
+        let busy = !self.ext_queue.is_empty() || !reqs.is_empty();
         for (id, r) in reqs {
             self.ext_apply(&id, r);
         }
+        drain_within(
+            self,
+            |b| b.ext_queue.pop_front(),
+            PUMP_BUDGET,
+            |b, (target, ev)| {
+                let world = b.ext_world();
+                let reqs: Vec<(String, Request)> = match target {
+                    Some(id) => b.ext_host.dispatch(&id, &ev, &world).into_iter().map(|r| (id.clone(), r)).collect(),
+                    None => b.ext_host.broadcast(&ev, &world),
+                };
+                for (id, r) in reqs {
+                    b.ext_apply(&id, r);
+                }
+            },
+        );
         let faults = self.ext_host.take_faults();
         if !faults.is_empty() {
             for (id, msg) in &faults {
@@ -429,6 +446,7 @@ impl Browser {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::VecDeque;
 
     fn spaces() -> Vec<SpaceTabs> {
         vec![
@@ -489,14 +507,37 @@ mod tests {
     }
 
     #[test]
+    fn pump_stops_when_time_budget_is_spent() {
+        let mut q: VecDeque<u32> = (0..10).collect();
+        let mut seen = vec![];
+        drain_within(
+            &mut q,
+            |q| q.pop_front(),
+            Duration::from_millis(25),
+            |_, x| {
+                seen.push(x);
+                std::thread::sleep(Duration::from_millis(10));
+            },
+        );
+        // 10 ms씩 걸리면 25 ms 안에 셋까지 (넘은 뒤엔 다음 루프로)
+        assert_eq!(seen, vec![0, 1, 2]);
+        assert_eq!(q.len(), 7);
+        // 빠르면 최대 64개
+        let mut q: VecDeque<u32> = (0..100).collect();
+        let mut n = 0;
+        drain_within(&mut q, |q| q.pop_front(), Duration::from_millis(25), |_, _| n += 1);
+        assert_eq!((n, q.len()), (BATCH, 100 - BATCH));
+    }
+
+    #[test]
     fn queue_drains_at_most_64_per_pump() {
         let mut q: VecDeque<u32> = (0..100).collect();
-        let a = take_batch(&mut q);
-        assert_eq!(a.len(), BATCH);
-        assert_eq!(a[0], 0);
+        let mut a = vec![];
+        drain_within(&mut q, |q| q.pop_front(), PUMP_BUDGET, |_, x| a.push(x));
+        assert_eq!((a.len(), a[0]), (BATCH, 0));
         assert_eq!(q.len(), 100 - BATCH);
-        assert_eq!(take_batch(&mut q).len(), 100 - BATCH);
-        assert!(take_batch(&mut q).is_empty());
+        drain_within(&mut q, |q| q.pop_front(), PUMP_BUDGET, |_, _| {});
+        assert!(q.is_empty());
     }
 
     #[test]

@@ -214,7 +214,7 @@ Declare in `perms` exactly the permissions the code uses; calling an API without
 
 Events: eve.on(name, fn) where name is one of
   'start' (once, when the extension loads: declare buttons, panels, commands, keys, alarms here),
-  'tabCreated' (tab), 'tabUpdated' (tab, after a page finished loading), 'tabClosed' ({id}),
+  'tabCreated' (tab), 'tabUpdated' (tab, after a page finished loading), 'tabClosed' ({id}) (these three need tabs.read),
   'button' (the user opened this extension in the extensions menu), 'command' ({id}), 'key' ({id}),
   'ui' ({id, value}: a panel control was used; toggles send 'true'/'false', inputs send their text on Enter),
   'alarm' ({name}).

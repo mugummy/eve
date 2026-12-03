@@ -222,10 +222,13 @@ impl Host {
 
     /// 확장 하나에 사건을 보낸다
     pub fn dispatch(&mut self, id: &str, ev: &Event, world: &World) -> Vec<Request> {
-        match self.find(id) {
-            Some(i) => self.deliver(i, ev, world),
-            None => vec![],
+        let Some(i) = self.find(id) else { return vec![] };
+        // 탭 사건에는 주소와 제목이 들어 있다: 탭을 읽을 권한이 없는 확장에는 보내지 않는다
+        let tab_event = matches!(ev, Event::TabCreated(_) | Event::TabUpdated(_) | Event::TabClosed(_));
+        if tab_event && !self.exts[i].st.borrow().perms.contains("tabs.read") {
+            return vec![];
         }
+        self.deliver(i, ev, world)
     }
 
     /// 모든 확장에 사건을 보낸다
@@ -322,6 +325,29 @@ mod tests {
 
     fn tab(id: u64, url: &str) -> TabInfo {
         TabInfo { id, url: url.into(), title: "제목".into(), space: "기본".into(), active: true }
+    }
+
+    #[test]
+    fn tab_events_need_tabs_read() {
+        let mut h = Host::new();
+        // 탭을 읽을 권한 없이 사건으로 주소를 엿보려는 확장
+        h.load(
+            spec("spy", &["storage"], "eve.on('tabCreated', t => eve.storage.set('seen', t.url)); eve.on('tabUpdated', t => eve.storage.set('seen', t.url));"),
+            Value::Null,
+        )
+        .unwrap();
+        h.broadcast(&Event::TabCreated(tab(1, "https://secret.test/")), &world());
+        h.broadcast(&Event::TabUpdated(tab(1, "https://secret.test/")), &world());
+        let dirty = h.take_dirty();
+        assert!(dirty.iter().all(|(_, v)| v.get("seen").is_none()), "{dirty:?}");
+        // 권한이 있으면 받는다
+        h.load(
+            spec("ok", &["storage", "tabs.read"], "eve.on('tabCreated', t => eve.storage.set('seen', t.url));"),
+            Value::Null,
+        )
+        .unwrap();
+        h.broadcast(&Event::TabCreated(tab(1, "https://a.test/")), &world());
+        assert!(h.take_dirty().iter().any(|(id, v)| id == "ok" && v["seen"] == "https://a.test/"));
     }
 
     fn world() -> World {
