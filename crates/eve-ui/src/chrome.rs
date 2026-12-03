@@ -1479,7 +1479,7 @@ mod tests {
             running: 1,
             show_button: true,
             unseen: false,
-            folder: "/home/me/Downloads".into(),
+            folder: "Downloads".into(),
         };
         let size = egui::vec2(1280.0, 800.0);
         let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
