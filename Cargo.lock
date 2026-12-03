@@ -946,6 +946,7 @@ dependencies = [
 name = "eve-ai"
 version = "0.2.0"
 dependencies = [
+ "eve-ext",
  "eve-net",
  "eve-theme",
  "serde_json",
@@ -960,6 +961,7 @@ dependencies = [
  "egui-winit",
  "eve-ai",
  "eve-engine",
+ "eve-ext",
  "eve-lifecycle",
  "eve-memory",
  "eve-shield",
