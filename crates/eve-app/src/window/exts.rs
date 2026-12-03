@@ -519,9 +519,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             },
         );
-        // 10 ms씩 걸리면 25 ms 안에 셋까지 (넘은 뒤엔 다음 루프로)
-        assert_eq!(seen, vec![0, 1, 2]);
-        assert_eq!(q.len(), 7);
+        // 10 ms씩 걸리면 25 ms를 넘긴 뒤 멈춘다 (잠이 길어지는 OS도 있어 개수는 1~3), 나머지는 다음 루프로
+        assert!((1..=3).contains(&seen.len()), "{seen:?}");
+        assert_eq!(seen, (0..seen.len() as u32).collect::<Vec<_>>());
+        assert_eq!(q.len(), 10 - seen.len());
         // 빠르면 최대 64개
         let mut q: VecDeque<u32> = (0..100).collect();
         let mut n = 0;
