@@ -72,6 +72,8 @@ pub enum Command {
     AiCleanSite,
     AiCleanApply,
     AiCleanUndo,
+    /// 읽기 모드 켜기/끄기 (F9)
+    ToggleReader,
     /// 제안한 로그인을 저장 / 안 함
     SaveLogin,
     DismissLogin,
@@ -892,6 +894,15 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             ));
         }
     }
+    if f.url.starts_with("http") && f.os_engine.is_none() {
+        cmds.push(c(
+            if f.reading { "읽기 모드 닫기" } else { "읽기 모드" },
+            "reader reading mode 읽기 모드 본문 깔끔하게 보기",
+            "F9",
+            Icon::Note,
+            cmd(Command::ToggleReader),
+        ));
+    }
     if f.url.starts_with("http") {
         if f.os_engine.is_some() {
             cmds.push(c(
@@ -1219,6 +1230,7 @@ mod tests {
             os_capable: false,
             zapping: false,
             clean: None,
+            reading: false,
         }
     }
 
@@ -1235,6 +1247,29 @@ mod tests {
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "다시 보이기"), &Command::UnhideAll));
         f.zapping = true;
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "숨기기 끝내기"), &Command::ZapEnd));
+    }
+
+    #[test]
+    fn palette_offers_reader_on_web_pages() {
+        let spaces = ["개인".to_string()];
+        let find = |r: &[Item], want: &Command| {
+            r.iter().find(|i| matches!(&i.run, Run::Act(Action::Command(c)) if c == want)).map(|i| i.title.clone())
+        };
+        let mut f = frame(&[], &[], &spaces);
+        assert!(
+            find(&build(&f, TabLayout::Vertical, false, false, true, "읽기 모드"), &Command::ToggleReader).is_none(),
+            "웹 페이지가 아니면 없다"
+        );
+        f.url = "https://news.test/a";
+        assert_eq!(
+            find(&build(&f, TabLayout::Vertical, false, false, true, "읽기 모드"), &Command::ToggleReader).as_deref(),
+            Some("읽기 모드")
+        );
+        f.reading = true;
+        assert_eq!(
+            find(&build(&f, TabLayout::Vertical, false, false, true, "읽기 모드"), &Command::ToggleReader).as_deref(),
+            Some("읽기 모드 닫기")
+        );
     }
 
     #[test]

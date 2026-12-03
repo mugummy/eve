@@ -61,6 +61,7 @@ mod input;
 mod ostab;
 mod pages;
 mod pip;
+mod reader;
 mod update;
 
 /// 수명 주기·예산 점검 주기
@@ -398,6 +399,9 @@ struct Browser {
     zapping: Option<TabId>,
     /// AI 정리 진행
     clean: boost::Clean,
+    /// 읽기 모드인 탭 / 읽기 모드를 부탁하고 답을 기다리는 탭
+    reading: HashSet<TabId>,
+    reader_asked: HashSet<TabId>,
     /// `EVE_DEBUG`: Eve 스크립트의 진단 메시지를 출력
     debug: bool,
     /// 연기 시험 (`--smoke`): 단계와 결과
@@ -775,6 +779,8 @@ impl Browser {
             os_pending: vec![],
             zapping: None,
             clean: boost::Clean::Idle,
+            reading: HashSet::new(),
+            reader_asked: HashSet::new(),
             debug: std::env::var_os("EVE_DEBUG").is_some(),
             smoke: smoke.then(|| Smoke::new(url.as_ref().map(|u| u.to_string()).unwrap_or_default())),
             video_until: (mode == Mode::Video).then(|| Instant::now() + VIDEO_TIMEOUT),
@@ -1942,6 +1948,9 @@ impl Browser {
             }
             KeyCode::KeyR if cmd => self.pages.engine.reload(page?),
             KeyCode::F5 => self.pages.engine.reload(page?),
+            KeyCode::F9 => {
+                let _ = self.command(Command::ToggleReader);
+            }
             KeyCode::Tab if m.control_key() => {
                 let n = self.tabs.len();
                 let next = if m.shift_key() { (self.active + n - 1) % n } else { (self.active + 1) % n };
@@ -2191,6 +2200,7 @@ impl Browser {
                 self.inject(page, &url, LoadPhase::Started);
                 self.zap_navigated(tab);
                 self.clean_left(Some(tab));
+                self.reader_navigated(tab);
                 self.os_check_url(tab, &url);
                 if let Some(js) = self.os_watch_js() {
                     self.pages.engine.eval(page, js);
@@ -2217,6 +2227,11 @@ impl Browser {
                 }
             }
             PageEvent::Console { text, .. } if ostab::is_drm_denied(&text) => self.os_denied(tab),
+            PageEvent::Console { text, .. } if text.starts_with("__eve_read__:") => {
+                if let Some(sig) = crate::reader::parse_read(&text) {
+                    self.reader_signal(tab, sig);
+                }
+            }
             PageEvent::Console { text, .. } if text.starts_with("__eve_zap") => {
                 if let Some(sig) = sitejs::parse_zap(&text) {
                     self.zap_signal(tab, sig);
@@ -2477,6 +2492,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             os_capable: eve_osweb::supported(),
             zapping: self.zapping.is_some_and(|z| self.tabs.get(self.active).is_some_and(|t| t.id == z)),
             clean: self.clean.view(self.tabs.get(self.active).map(|t| t.id)),
+            reading: self.active_reading(),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2722,6 +2738,7 @@ impl Browser {
             || self.custom_command(&c)
             || self.os_command(&c)
             || self.boost_command(&c)
+            || self.reader_command(&c)
         {
             return Flow::Continue;
         }
@@ -2946,7 +2963,8 @@ impl Browser {
             | Command::SetSiteHue(_)
             | Command::AiCleanSite
             | Command::AiCleanApply
-            | Command::AiCleanUndo => {}
+            | Command::AiCleanUndo
+            | Command::ToggleReader => {}
             // 다운로드 명령은 위의 `download_command`가 이미 처리했다
             Command::ToggleDownloads
             | Command::Download(..)
@@ -3358,6 +3376,14 @@ enum SmokeStage {
     BoostCheck(TabId, agent::Slot),
     /// AI 정리에 보낼 구조 요약을 실제 페이지에서 읽는다
     BoostOutline(agent::Slot),
+    /// 읽기 모드: 시험 글을 다 불러오길 기다린다 → 읽기 모드를 연다
+    ReaderLoad(TabId, Instant),
+    /// 읽기 모드가 열렸다는 신호를 기다린다
+    ReaderOpen(TabId, Instant),
+    /// 덮개 안을 확인한다
+    ReaderCheck(TabId, agent::Slot),
+    /// 닫혔다는 신호를 기다린다
+    ReaderClose(TabId, Instant),
 }
 
 impl Smoke {
@@ -3372,6 +3398,14 @@ impl Smoke {
         }
     }
 }
+
+/// 연기 시험: 읽기 모드 덮개 안을 센다
+const READER_PROBE_JS: &str = "(function(){var r=document.getElementById('eve-reader');if(!r||!r.shadowRoot)return 'none';\
+var d=r.shadowRoot.querySelector('.doc');var a=[].slice.call(d.querySelectorAll('a'));\
+return 'p'+d.querySelectorAll('p').length+' ad'+(d.textContent.indexOf('광고입니다')>=0?1:0)+\
+' share'+(d.textContent.indexOf('공유하기')>=0?1:0)+' script'+d.querySelectorAll('script').length+\
+' js'+a.filter(function(x){return (x.getAttribute('href')||'').indexOf('javascript')===0;}).length+\
+' on'+d.querySelectorAll('[onclick]').length+' safe'+a.filter(function(x){return /done\\.html$/.test(x.href);}).length;})()";
 
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 연기 시험 확장 id
@@ -3771,7 +3805,61 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
                             return Flow::Exit;
                         }
                     }
+                    let Some(url) = self.smoke.as_ref().and_then(|sm| Url::parse(&sm.sibling("article.html")).ok())
+                    else {
+                        return Flow::Exit;
+                    };
+                    self.new_tab(url);
+                    let id = self.tabs[self.active].id;
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::ReaderLoad(id, Instant::now());
+                    }
+                }
+            }
+            SmokeStage::ReaderLoad(id, t) => {
+                let loaded = self.pages.state(id).is_some_and(|s| !s.loading && s.url.ends_with("article.html"));
+                if loaded && t.elapsed() > Duration::from_millis(300) {
+                    let _ = self.command(Command::ToggleReader);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::ReaderOpen(id, Instant::now());
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 시험 글을 불러오지 못함");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::ReaderOpen(id, t) => {
+                if self.reading.contains(&id) {
+                    let slot = agent::js_slot(&mut self.pages, id, READER_PROBE_JS);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::ReaderCheck(id, slot);
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 읽기 모드가 열리지 않음 ({:?})", self.note.as_ref().map(|n| &n.0));
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::ReaderCheck(id, ref slot) => {
+                let got = slot.borrow_mut().take();
+                if let Some(r) = got {
+                    // 문단 5개, 광고·공유·스크립트·위험한 링크·onclick 없음, 안전한 링크 있음
+                    if r.as_deref() != Ok("p5 ad0 share0 script0 js0 on0 safe1") {
+                        eprintln!("smoke: 읽기 모드 내용이 이상함: {r:?}");
+                        return Flow::Exit;
+                    }
+                    let _ = self.command(Command::ToggleReader);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::ReaderClose(id, Instant::now());
+                    }
+                }
+            }
+            SmokeStage::ReaderClose(id, t) => {
+                if !self.reading.contains(&id) {
+                    println!("reader ok");
                     return self.smoke_os_start();
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 읽기 모드가 닫히지 않음");
+                    return Flow::Exit;
                 }
             }
             SmokeStage::OsEngine(id, t) => {

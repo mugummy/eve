@@ -15,6 +15,7 @@ mod glass;
 mod look;
 mod media;
 mod osprobe;
+mod reader;
 mod reveal;
 mod sandbox;
 mod settings;

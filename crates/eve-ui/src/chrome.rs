@@ -151,6 +151,8 @@ pub struct Frame<'a> {
     pub zapping: bool,
     /// AI 정리 진행·미리보기 카드 (페이지 위 가운데)
     pub clean: Option<crate::boost::CleanView>,
+    /// 지금 탭이 읽기 모드인가
+    pub reading: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1628,6 +1630,7 @@ pub(crate) mod tests {
             os_capable: true,
             zapping: false,
             clean: None,
+            reading: false,
         };
         let mut f = f;
         tweak(&mut f);

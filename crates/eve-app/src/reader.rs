@@ -1,0 +1,129 @@
+//! 읽기 도구: 읽기 모드 (설계 18).
+//!
+//! 페이지에 넣는 JS가 본문을 골라 허락한 태그·속성만 새 요소로 옮겨 페이지 위 덮개(`#eve-reader`, Shadow DOM)에 그린다.
+//! 덮개의 버튼은 콘솔 신호(`__eve_read__:…`)로 앱에 알린다. 다른 기능(요약·소리 내어 읽기)은 `window.__eveReader`를 쓴다.
+
+/// 읽기 모드 켜기/끄기. 본문이 없으면 `__eve_read__:none`
+pub const READER_JS: &str = r#"(function(){
+var old=document.getElementById('eve-reader');if(old&&window.__eveReader){window.__eveReader.close();return;}
+function plen(el){var n=0;el.querySelectorAll('p').forEach(function(p){n+=p.textContent.trim().length;});return n;}
+var cand=document.querySelector('article')||document.querySelector('[role=main]')||document.querySelector('main');
+if(!cand||plen(cand)<200){var m=new Map(),best=null,bs=0;
+document.querySelectorAll('p').forEach(function(p){var t=p.textContent.trim().length;if(t<40)return;var a=p.parentElement;if(!a)return;
+m.set(a,(m.get(a)||0)+t);if(a.parentElement)m.set(a.parentElement,(m.get(a.parentElement)||0)+t/2);});
+m.forEach(function(v,k){if(v>bs){bs=v;best=k;}});cand=best&&plen(best)>=200?best:(cand&&plen(cand)>=200?cand:null);}
+if(!cand){console.log('__eve_read__:none');return;}
+var keep={P:'p',H1:'h1',H2:'h2',H3:'h3',H4:'h4',H5:'h5',H6:'h6',UL:'ul',OL:'ol',LI:'li',BLOCKQUOTE:'blockquote',PRE:'pre',CODE:'code',
+FIGURE:'figure',FIGCAPTION:'figcaption',IMG:'img',A:'a',EM:'em',STRONG:'strong',B:'b',I:'i',BR:'br',HR:'hr',TABLE:'table',THEAD:'thead',
+TBODY:'tbody',TR:'tr',TD:'td',TH:'th',SUP:'sup',SUB:'sub',DL:'dl',DT:'dt',DD:'dd',MARK:'mark',SMALL:'small',SPAN:'span'};
+var drop={SCRIPT:1,STYLE:1,NOSCRIPT:1,IFRAME:1,OBJECT:1,EMBED:1,FORM:1,INPUT:1,BUTTON:1,SELECT:1,TEXTAREA:1,NAV:1,ASIDE:1,FOOTER:1,
+SVG:1,CANVAS:1,VIDEO:1,AUDIO:1,LINK:1,META:1,TEMPLATE:1,DIALOG:1};
+var junk=/(^|[-_\s])(ad|ads|advert|advertisement|promo|sponsor|sponsored|share|social|related|recommend|newsletter|banner|popup|comments?)([-_\s]|$)/i;
+function web(u){try{var x=new URL(u,location.href);return (x.protocol==='https:'||x.protocol==='http:')?x.href:'';}catch(e){return '';}}
+function clean(src){
+if(src.nodeType===3)return document.createTextNode(src.nodeValue);
+if(src.nodeType!==1)return null;var t=src.tagName.toUpperCase();if(drop[t])return null;
+if(junk.test((typeof src.className==='string'?src.className:'')+' '+(src.id||'')))return null;
+var cs=getComputedStyle(src);if(cs.display==='none'||cs.visibility==='hidden')return null;
+var out=document.createElement(keep[t]||'div');
+if(t==='A'){var h=web(src.getAttribute('href')||'');if(h)out.setAttribute('href',h);}
+if(t==='IMG'){var s=web(src.currentSrc||src.getAttribute('src')||'');if(!s||(src.naturalWidth&&src.naturalWidth<60))return null;
+out.setAttribute('src',s);out.setAttribute('alt',src.getAttribute('alt')||'');return out;}
+if(t==='BR'||t==='HR')return out;
+for(var c=src.firstChild;c;c=c.nextSibling){var k=clean(c);if(k)out.appendChild(k);}
+if(!out.textContent.trim()&&!out.querySelector('img'))return null;return out;}
+var body=clean(cand);if(!body){console.log('__eve_read__:none');return;}
+var host=document.createElement('div');host.id='eve-reader';
+host.style.cssText='position:fixed;inset:0;z-index:2147483646;';
+var root=host.attachShadow({mode:'open'});
+var dark=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches;
+var st=document.createElement('style');
+st.textContent=':host{all:initial}.wrap{position:absolute;inset:0;overflow:auto;background:'+(dark?'#16171c':'#fbfaf7')+';color:'+(dark?'#e4e4ea':'#1f1f24')+
+';font:var(--size,19px)/1.75 -apple-system,"Segoe UI","Noto Sans KR","Malgun Gothic",sans-serif}'+
+'.bar{position:sticky;top:0;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;padding:10px 12px;background:'+(dark?'rgba(22,23,28,.92)':'rgba(251,250,247,.92)')+
+';border-bottom:1px solid '+(dark?'#2a2b33':'#e6e3dc')+';z-index:1}'+
+'button{font:13px -apple-system,"Segoe UI","Noto Sans KR",sans-serif;padding:6px 12px;border-radius:14px;border:0;cursor:pointer;background:'+(dark?'#2a2b33':'#ece9e2')+';color:inherit}'+
+'button:hover{filter:brightness(1.08)}button.close{background:#4f8cff;color:#fff}'+
+'.doc{max-width:680px;margin:0 auto;padding:32px 20px 120px}.site{font-size:13px;opacity:.6;margin-bottom:6px}'+
+'.sum{display:none;margin:0 0 24px;padding:14px 18px;border-radius:12px;font-size:.9em;background:'+(dark?'#20222b':'#f0ede6')+'}.sum.on{display:block}'+
+'.sum ul{margin:6px 0 0;padding-left:20px}img{max-width:100%;height:auto;border-radius:8px}a[href]{color:#4f8cff}'+
+'pre{overflow:auto;padding:12px;border-radius:8px;background:'+(dark?'#20222b':'#f0ede6')+';font-size:.85em}'+
+'blockquote{margin:1em 0;padding-left:16px;border-left:3px solid #4f8cff;opacity:.85}h1{font-size:1.8em;line-height:1.3}'+
+'table{border-collapse:collapse}td,th{border:1px solid '+(dark?'#2a2b33':'#e6e3dc')+';padding:4px 8px}.speaking{background:rgba(79,140,255,.16);border-radius:6px}';
+root.appendChild(st);
+var wrap=document.createElement('div');wrap.className='wrap';root.appendChild(wrap);
+var bar=document.createElement('div');bar.className='bar';wrap.appendChild(bar);
+function btn(text,f,cls){var b=document.createElement('button');b.textContent=text;if(cls)b.className=cls;b.addEventListener('click',f);bar.appendChild(b);return b;}
+var size=19;
+btn('AI 요약',function(){console.log('__eve_read__:summary');});
+var speak=btn('소리 내어 읽기',function(){console.log('__eve_read__:speak');});
+btn('가−',function(){size=Math.max(14,size-1);wrap.style.setProperty('--size',size+'px');});
+btn('가+',function(){size=Math.min(28,size+1);wrap.style.setProperty('--size',size+'px');});
+btn('닫기 (Esc)',function(){close();},'close');
+var doc=document.createElement('div');doc.className='doc';wrap.appendChild(doc);
+var site=document.createElement('div');site.className='site';site.textContent=location.hostname;doc.appendChild(site);
+if(!body.querySelector('h1')){var h=document.createElement('h1');h.textContent=document.title;doc.appendChild(h);}
+var sum=document.createElement('div');sum.className='sum';doc.appendChild(sum);
+doc.appendChild(body);
+var overflow=document.documentElement.style.overflow;document.documentElement.style.overflow='hidden';
+function key(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}}
+window.addEventListener('keydown',key,true);
+function close(){window.removeEventListener('keydown',key,true);host.remove();document.documentElement.style.overflow=overflow;
+window.__eveReader=null;console.log('__eve_read__:close');}
+window.__eveReader={close:close,body:body,wrap:wrap,speakButton:speak,
+summary:function(title,points){sum.textContent='';var b=document.createElement('b');b.textContent=title;sum.appendChild(b);
+if(points&&points.length){var ul=document.createElement('ul');points.forEach(function(p){var li=document.createElement('li');li.textContent=p;ul.appendChild(li);});sum.appendChild(ul);}
+sum.className='sum on';}};
+(document.body||document.documentElement).appendChild(host);wrap.focus&&wrap.focus();
+console.log('__eve_read__:open');})()"#;
+
+/// 읽기 모드 신호
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadSignal {
+    /// 본문을 찾지 못했다
+    None,
+    Open,
+    Close,
+    /// 덮개의 "AI 요약"
+    Summary,
+    /// 덮개의 "소리 내어 읽기"
+    Speak,
+}
+
+pub fn parse_read(msg: &str) -> Option<ReadSignal> {
+    Some(match msg.strip_prefix("__eve_read__:")? {
+        "none" => ReadSignal::None,
+        "open" => ReadSignal::Open,
+        "close" => ReadSignal::Close,
+        "summary" => ReadSignal::Summary,
+        "speak" => ReadSignal::Speak,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_signals() {
+        assert_eq!(parse_read("__eve_read__:none"), Some(ReadSignal::None));
+        assert_eq!(parse_read("__eve_read__:open"), Some(ReadSignal::Open));
+        assert_eq!(parse_read("__eve_read__:close"), Some(ReadSignal::Close));
+        assert_eq!(parse_read("__eve_read__:summary"), Some(ReadSignal::Summary));
+        assert_eq!(parse_read("__eve_read__:speak"), Some(ReadSignal::Speak));
+        assert_eq!(parse_read("__eve_read__:other"), None);
+        assert_eq!(parse_read("hello"), None);
+    }
+
+    #[test]
+    fn reader_rebuilds_a_clean_copy() {
+        for part in ["__eve_read__:none", "__eve_read__:open", "__eve_read__:close", "Escape", "attachShadow", "SCRIPT"]
+        {
+            assert!(READER_JS.contains(part), "{part}");
+        }
+        // 원본을 통째로 복사하지 않고 허락한 속성만 새 요소에 옮긴다 (on* 속성·javascript: 주소가 따라오지 않게)
+        assert!(!READER_JS.contains("innerHTML") && !READER_JS.contains("cloneNode"));
+        assert!(READER_JS.contains("protocol==='https:'"));
+    }
+}
