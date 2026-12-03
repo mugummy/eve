@@ -3430,6 +3430,8 @@ enum SmokeStage {
     ReaderCheck(TabId, agent::Slot),
     /// 닫혔다는 신호를 기다린다
     ReaderClose(TabId, Instant),
+    /// 글자 고르기 칩: 글을 고르면 칩이 뜨고, 칩 신호로 검색 탭이 열리길 기다린다
+    Pick(Instant),
 }
 
 impl Smoke {
@@ -3444,6 +3446,12 @@ impl Smoke {
         }
     }
 }
+
+/// 연기 시험: 본문 첫 문단을 고르고 마우스를 뗀다. 칩이 뜨면 칩과 같은 검색 신호를 보낸다
+const PICK_PROBE_JS: &str = "(function(){var p=document.querySelector('article p');var r=document.createRange();\
+r.selectNodeContents(p);var s=getSelection();s.removeAllRanges();s.addRange(r);\
+p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));\
+setTimeout(function(){console.log(document.getElementById('eve-pick')?'__eve_pick__:search:eve%20smoke':'smoke-nochip');},100);})()";
 
 /// 연기 시험: 읽기 모드 덮개 안을 센다
 const READER_PROBE_JS: &str = "(function(){var r=document.getElementById('eve-reader');if(!r||!r.shadowRoot)return 'none';\
@@ -3902,9 +3910,23 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
             SmokeStage::ReaderClose(id, t) => {
                 if !self.reading.contains(&id) {
                     println!("reader ok");
-                    return self.smoke_os_start();
+                    if let Some(p) = self.pages.page(id) {
+                        self.run_js(Some(p), PICK_PROBE_JS);
+                    }
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::Pick(Instant::now());
+                    }
                 } else if t.elapsed() > Duration::from_secs(10) {
                     eprintln!("smoke: 10초 안에 읽기 모드가 닫히지 않음");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::Pick(t) => {
+                if self.tabs.iter().any(|t| t.url.contains("?q=eve+smoke")) {
+                    println!("pick ok");
+                    return self.smoke_os_start();
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 칩 검색 탭이 열리지 않음");
                     return Flow::Exit;
                 }
             }
