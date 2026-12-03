@@ -52,6 +52,7 @@ use pages::Pages;
 
 mod agent;
 mod compose;
+mod dl;
 mod hooks;
 mod input;
 mod pages;
@@ -422,8 +423,12 @@ struct Browser {
     login_pages: HashMap<PageId, String>,
     /// 페이지 위의 마우스 커서
     page_cursor: CursorKind,
-    /// 받는 중인 다운로드 (이름, 받은 양, 전체)
-    downloads: HashMap<u32, (String, u64, Option<u64>)>,
+    /// 다운로드 목록 (기록은 프로필의 `downloads.txt`)
+    dl: crate::downloads::Downloads,
+    /// 다 받은 뒤 아직 패널을 열어 보지 않았다 (버튼에 점)
+    dl_unseen: bool,
+    /// 엔진이 저장하는 다운로드 폴더
+    dl_dir: PathBuf,
     /// 창이 가려졌다 (OS가 알림)
     occluded: bool,
     /// 받은 페이지 화면 수 (연기 시험)
@@ -554,6 +559,16 @@ impl Browser {
         // 크롬 엔진: 깨워 달라고 하면 시계에 적고 이벤트 루프를 깨운다
         let clock = PumpClock::new(PUMP_MAX_IDLE);
         let mut engine_cfg = engine_config(dir.as_deref());
+        // 연기 시험은 사용자의 다운로드 폴더를 건드리지 않는다
+        if smoke && let Some(d) = &dir {
+            engine_cfg.download_dir = d.join("downloads");
+        }
+        let dl_dir = engine_cfg.download_dir.clone();
+        let dl_history = dir
+            .as_deref()
+            .and_then(|d| settings::read(d, "downloads.txt"))
+            .map(|t| crate::downloads::Downloads::from_text(&t))
+            .unwrap_or_default();
         if no_sandbox() {
             engine_cfg.sandbox = false;
         } else if let Some(help) = crate::sandbox::check() {
@@ -727,7 +742,9 @@ impl Browser {
             generated_pw: None,
             login_pages: HashMap::new(),
             page_cursor: CursorKind::Default,
-            downloads: HashMap::new(),
+            dl: dl_history,
+            dl_unseen: false,
+            dl_dir,
             note: None,
             occluded: false,
             frames_seen: 0,
@@ -1777,6 +1794,9 @@ impl Browser {
             KeyCode::KeyD if cmd && m.shift_key() => {
                 let _ = self.command(Command::ToggleWebDark);
             }
+            KeyCode::KeyJ if input::downloads_key(code, cmd, m.shift_key()) => {
+                let _ = self.command(Command::ToggleDownloads);
+            }
             KeyCode::KeyJ if cmd => {
                 let _ = self.command(Command::ToggleAiPanel);
             }
@@ -1882,6 +1902,10 @@ impl Browser {
             if self.on_page_event(tab, ev, &mut logins) == Flow::Exit {
                 return Flow::Exit;
             }
+        }
+        for (page, ev) in self.pages.take_downloads() {
+            self.on_download(page, ev);
+            redraw = true;
         }
         for (reply, value) in self.pages.take_replies() {
             match reply {
@@ -2064,19 +2088,8 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                     eprintln!("팝업을 막았습니다: {url}");
                 }
             }
-            PageEvent::Download { id, name, received, total, state, .. } => match state {
-                eve_engine::DownloadState::InProgress | eve_engine::DownloadState::Paused => {
-                    self.downloads.insert(id, (name, received, total));
-                }
-                eve_engine::DownloadState::Done(path) => {
-                    self.downloads.remove(&id);
-                    self.note = Some((format!("받음: {}", path.display()), Instant::now()));
-                }
-                eve_engine::DownloadState::Failed | eve_engine::DownloadState::Canceled => {
-                    self.downloads.remove(&id);
-                    self.note = Some((format!("받지 못함: {name}"), Instant::now()));
-                }
-            },
+            // 다운로드 소식은 탭과 따로 온다 (`Pages::take_downloads`)
+            PageEvent::Download { .. } => {}
             // 페이지가 스스로 닫혔다 (window.close)
             PageEvent::Closed => {
                 if tab == PEEK_TAB {
@@ -2201,12 +2214,9 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let space_names: Vec<String> = self.spaces.iter().map(|s| s.name.clone()).collect();
         let active_id = self.tabs[self.active].id;
         let state = self.pages.state(active_id).cloned().unwrap_or_default();
-        // 상태 줄: 링크에 올린 마우스 > 받는 중인 다운로드 > 잠깐 알림
-        let download = self.downloads.values().next().map(|(name, got, total)| match total {
-            Some(t) if *t > 0 => format!("받는 중: {name} {}%", got * 100 / t),
-            _ => format!("받는 중: {name} {}", eve_memory::format_bytes(*got)),
-        });
-        let status = state.status.clone().or(download).or_else(|| self.note.as_ref().map(|(n, _)| n.clone()));
+        // 상태 줄: 링크에 올린 마우스 > 잠깐 알림 (받는 중인 다운로드는 다운로드 버튼의 고리가 보인다)
+        let status = state.status.clone().or_else(|| self.note.as_ref().map(|(n, _)| n.clone()));
+        let dl_view = self.downloads_view();
         let tile_pages: Vec<PageId> =
             self.tiles.iter().filter_map(|id| self.index_of(*id)).filter_map(|i| self.tabs[i].page).collect();
         let view = if self.tiles.len() >= 2 && self.tiles.contains(&active_id) && tile_pages.len() == self.tiles.len() {
@@ -2292,6 +2302,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             fill_users: &fill_users,
             login_menu,
             passwords: &passwords,
+            downloads: Some(&dl_view),
         };
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
@@ -2504,7 +2515,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
 
 impl Browser {
     fn command(&mut self, c: Command) -> Flow {
-        if self.ai_command(&c) || self.update_command(&c) {
+        if self.ai_command(&c) || self.update_command(&c) || self.download_command(&c) {
             return Flow::Continue;
         }
         match c {
@@ -2697,6 +2708,11 @@ impl Browser {
             | Command::ToggleUpdateCheck
             | Command::ShowAbout
             | Command::OpenUrl(_) => {}
+            // 다운로드 명령은 위의 `download_command`가 이미 처리했다
+            Command::ToggleDownloads
+            | Command::Download(..)
+            | Command::ClearDownloads
+            | Command::OpenDownloadFolder => {}
             Command::ToggleControlsSide => {
                 self.chrome.controls = match self.chrome.controls {
                     eve_ui::ControlsSide::Left => eve_ui::ControlsSide::Right,
@@ -3083,6 +3099,8 @@ enum SmokeStage {
     PipOpen(Instant),
     /// 새 탭으로 바꾼 뒤 PiP가 그린 화면 수를 센다 (시작 때의 수)
     PipCount(u64, Instant),
+    /// 스스로 파일을 내려받는 페이지를 열고 다 받길 기다린다
+    Download(Instant),
 }
 
 impl Smoke {
@@ -3099,6 +3117,8 @@ impl Smoke {
 }
 
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
+/// `tests/pages/download.txt`의 내용
+const SMOKE_DOWNLOAD_BODY: &str = "eve download smoke\n";
 
 impl Browser {
     /// 연기 시험 모드면 그 결과 (끝나지 않았으면 실패로 본다)
@@ -3267,9 +3287,31 @@ impl Browser {
                     return Flow::Exit;
                 }
                 println!("pip ok ({n} frames in 1s)");
-                sm.code = Some(0);
+                sm.stage = SmokeStage::Download(Instant::now());
+                let page = sm.sibling("download.html");
                 self.close_pip();
-                return Flow::Exit;
+                self.new_tab(Url::parse(&page).expect("시험 주소"));
+            }
+            SmokeStage::Download(t) => {
+                let done = self.dl.items.iter().find(|it| it.status == crate::downloads::Status::Done).cloned();
+                if let Some(it) = done {
+                    let body = it.path.as_deref().and_then(|p| std::fs::read_to_string(p).ok());
+                    let logged = self.dir.as_deref().and_then(|d| settings::read(d, "downloads.txt"));
+                    if body.as_deref() != Some(SMOKE_DOWNLOAD_BODY) {
+                        eprintln!("smoke: 받은 파일 내용이 다름 ({:?}: {body:?})", it.path);
+                        return Flow::Exit;
+                    }
+                    if !logged.is_some_and(|l| l.contains(&it.name)) {
+                        eprintln!("smoke: 다운로드 기록에 {}이 없음", it.name);
+                        return Flow::Exit;
+                    }
+                    println!("download ok ({})", it.name);
+                    sm.code = Some(0);
+                    return Flow::Exit;
+                } else if t.elapsed() > Duration::from_secs(15) {
+                    eprintln!("smoke: 15초 안에 다운로드가 끝나지 않음 ({:?})", self.dl.items);
+                    return Flow::Exit;
+                }
             }
             _ => {}
         }

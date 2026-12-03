@@ -285,8 +285,8 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             );
         }
         Icon::Pause => {
-            poly(p, rect, &[(9.0, 6.0), (9.0, 18.0)], stroke);
-            poly(p, rect, &[(15.0, 6.0), (15.0, 18.0)], stroke);
+            poly(p, rect, &[(8.5, 4.5), (8.5, 19.5)], stroke);
+            poly(p, rect, &[(15.5, 4.5), (15.5, 19.5)], stroke);
         }
         Icon::Play => {
             poly(p, rect, &[(8.0, 5.5), (18.5, 12.0), (8.0, 18.5), (8.0, 5.5)], stroke);

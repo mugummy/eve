@@ -237,6 +237,11 @@ pub fn ime(e: &Ime) -> Option<InputEvent> {
     }
 }
 
+/// 다운로드 패널: Ctrl+Shift+J (macOS ⌘⇧J). Ctrl+J는 AI 도우미가 쓴다
+pub fn downloads_key(code: KeyCode, cmd: bool, shift: bool) -> bool {
+    code == KeyCode::KeyJ && cmd && shift
+}
+
 /// 영상 단축키: Ctrl(macOS는 Cmd)+Alt와 함께 Space 재생·멈춤, ←/→ 10초, `,`/`.` 속도 0.25배, ↑/↓ 음량 10%,
 /// P 화면 속 화면. 두 수식키가 다 있어야 해서 페이지의 글 쓰기·단축키와 겹치지 않는다
 pub fn media_key(code: KeyCode, cmd: bool, alt: bool, _shift: bool) -> Option<crate::media::MediaCommand> {
@@ -261,6 +266,15 @@ pub fn media_key(code: KeyCode, cmd: bool, alt: bool, _shift: bool) -> Option<cr
 mod tests {
     use super::*;
     use crate::media::MediaCommand;
+
+    #[test]
+    fn downloads_key_is_cmd_shift_j() {
+        assert!(downloads_key(KeyCode::KeyJ, true, true));
+        // Ctrl+J는 AI 도우미
+        assert!(!downloads_key(KeyCode::KeyJ, true, false));
+        assert!(!downloads_key(KeyCode::KeyJ, false, true));
+        assert!(!downloads_key(KeyCode::KeyK, true, true));
+    }
 
     #[test]
     fn media_keys_need_cmd_and_alt() {

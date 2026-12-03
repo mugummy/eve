@@ -107,6 +107,8 @@ pub struct Pages<E: Engine, R> {
     queued: Vec<(TabId, PageEvent)>,
     pending: HashMap<EvalTicket, (TabId, R)>,
     replies: Vec<Reply<R>>,
+    /// 다운로드 소식: 탭과 상관없이 앱이 받는다 (탭을 닫아도 다운로드는 계속된다)
+    downloads: Vec<(PageId, PageEvent)>,
 }
 
 impl<E: Engine, R> Pages<E, R> {
@@ -120,6 +122,7 @@ impl<E: Engine, R> Pages<E, R> {
             queued: Vec::new(),
             pending: HashMap::new(),
             replies: Vec::new(),
+            downloads: Vec::new(),
         }
     }
 
@@ -208,6 +211,10 @@ impl<E: Engine, R> Pages<E, R> {
         self.engine.pump();
         let mut out = std::mem::take(&mut self.queued);
         for (page, ev) in self.engine.drain_events() {
+            if matches!(ev, PageEvent::Download { .. }) {
+                self.downloads.push((page, ev));
+                continue;
+            }
             if let PageEvent::NewPage { page: child, url, .. } = &ev {
                 self.unadopted.entry(*child).or_insert_with(|| (url.clone(), Vec::new()));
             }
@@ -228,6 +235,11 @@ impl<E: Engine, R> Pages<E, R> {
             }
         }
         out
+    }
+
+    /// 쌓인 다운로드 소식 (시작한 페이지, 소식)
+    pub fn take_downloads(&mut self) -> Vec<(PageId, PageEvent)> {
+        std::mem::take(&mut self.downloads)
     }
 
     pub fn take_replies(&mut self) -> Vec<Reply<R>> {
@@ -264,6 +276,35 @@ mod tests {
         let mut p = P::new(FakeEngine::default());
         let id = p.open(1, "https://a.example/", (800, 600), 1.0);
         (p, id)
+    }
+
+    #[test]
+    fn download_events_reach_the_app_even_without_a_tab() {
+        let (mut p, id) = opened();
+        let dl = |id| PageEvent::Download {
+            id,
+            name: "a".into(),
+            url: "u".into(),
+            received: 1,
+            total: None,
+            speed: 0,
+            state: eve_engine::DownloadState::InProgress,
+        };
+        p.engine.push_event(id, dl(1));
+        // 탭이 닫힌 페이지 (엔진이 다운로드가 끝날 때까지 남겨 둔 것)
+        p.engine.push_event(PageId(999), dl(2));
+        let out = p.update();
+        assert!(out.iter().all(|(_, ev)| !matches!(ev, PageEvent::Download { .. })), "탭 이벤트로 섞이지 않는다");
+        let got: Vec<(PageId, u32)> = p
+            .take_downloads()
+            .into_iter()
+            .filter_map(|(pg, ev)| match ev {
+                PageEvent::Download { id, .. } => Some((pg, id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got, vec![(id, 1), (PageId(999), 2)]);
+        assert!(p.take_downloads().is_empty());
     }
 
     #[test]
