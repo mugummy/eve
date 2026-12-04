@@ -209,6 +209,8 @@ pub struct Frame<'a> {
     pub translated: bool,
     /// 이 공간에 저장한 분할 배치 이름
     pub layouts: &'a [String],
+    /// 옆 패널에 고정한 웹 패널
+    pub web_panels: &'a [crate::side::WebPanelView],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -412,7 +414,8 @@ pub fn draw(
         st.edge_since = None;
     }
 
-    let ai_on = st.ai.open && f.ai.is_some();
+    // 옆 패널: AI 칸은 AI 정보가 있을 때만 (메모·웹 패널은 늘)
+    let ai_on = st.ai.open && (st.ai.pane != crate::side::SidePane::Ai || f.ai.is_some());
     let mut ai_rect = None;
     let content = if st.focus {
         // 집중 모드: 페이지가 창 전체. UI는 가장자리에 머물면 떠오른다. AI 패널은 오른쪽에 붙인다
@@ -550,8 +553,14 @@ pub fn draw(
             _ => st.ext_panel = false,
         }
     }
-    if let (Some(r), Some(v)) = (ai_rect, f.ai.as_ref()) {
-        ai::panel(ui, lk, &mut st.ai, v, r, &mut out);
+    if let Some(r) = ai_rect {
+        let pane = st.ai.pane;
+        let body = crate::side::panel(ui, lk, pane, f, r, &mut out);
+        match (pane, f.ai.as_ref()) {
+            (crate::side::SidePane::Ai, Some(v)) => ai::panel(ui, lk, &mut st.ai, v, body, &mut out),
+            (crate::side::SidePane::Notes, _) => {}
+            _ => {}
+        }
         covers.push(r);
     }
     if let Some(c) = &f.info {
@@ -2036,6 +2045,7 @@ pub(crate) mod tests {
             translate: None,
             translated: false,
             layouts: &[],
+            web_panels: &[],
         };
         let mut f = f;
         tweak(&mut f);
@@ -2326,6 +2336,37 @@ pub(crate) mod tests {
         // Esc로 그치면 아무것도 없다
         let shots = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, drag_events(c[1], to, true), &|_| {});
         assert!(acts(&shots).is_empty(), "{:?}", acts(&shots));
+    }
+
+    #[test]
+    fn side_panel_narrows_page_and_switches() {
+        use crate::side::{SidePane, WebPanelView};
+        let tabs = three();
+        let size = egui::vec2(1280.0, 800.0);
+        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
+        let closed = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &|_| {})[1].content;
+        st.ai.open = true;
+        st.ai.pane = SidePane::Notes;
+        // 그리기 틀의 Frame 수명에 맞춘다 (시험용이라 새어도 된다)
+        let webs: &'static [WebPanelView] =
+            Box::leak(Box::new([WebPanelView { title: "날씨".into(), url: "https://w.test/".into() }]));
+        let shots = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &|f| f.web_panels = webs);
+        let open = shots[1].content;
+        assert!((closed.width() - open.width() - crate::ai::PANEL_W).abs() < 20.0, "{closed:?} {open:?}");
+        let panel = Rect::from_min_max(pos2(open.max.x + 4.0, open.min.y), pos2(closed.max.x, closed.max.y));
+        assert!(shots[1].covers.iter().any(|c| c.contains_rect(panel.shrink(4.0))), "{:?}", shots[1].covers);
+        // 칩: AI·메모·웹·+·닫기 (AI 없이도 메모 칸은 열린다)
+        let panel = shots[1].covers.iter().copied().find(|c| c.min.x >= open.max.x).unwrap();
+        let c = crate::side::chips(panel, 1);
+        for (r, want) in [
+            (c.ai.center(), Command::ShowSide(SidePane::Ai)),
+            (c.web[0].center(), Command::ShowSide(SidePane::Web(0))),
+            (c.plus.unwrap().center(), Command::PinWebPanel),
+            (c.close.center(), Command::CloseSide),
+        ] {
+            let a = acts(&frames_tabs(size, &mut st, &tabs, click_at(r), &|f| f.web_panels = webs));
+            assert!(a.contains(&Action::Command(want.clone())), "{want:?}: {a:?}");
+        }
     }
 
     fn stacked() -> (Vec<TabView>, Vec<StackView>) {

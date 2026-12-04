@@ -111,6 +111,23 @@ impl SplitLayout {
     }
 }
 
+/// 웹 패널을 고정한다: http·https 주소만, 같은 주소는 하나, `MAX_WEB_PANELS`개까지
+pub fn pin_web_panel(list: &mut Vec<eve_ui::side::WebPanelView>, url: &str, title: &str) -> Result<(), &'static str> {
+    let url = url.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(['\t', '\n']) {
+        return Err("웹 주소만 옆 패널에 둘 수 있습니다");
+    }
+    if list.iter().any(|w| w.url == url) {
+        return Err("이미 옆 패널에 있습니다");
+    }
+    if list.len() >= eve_ui::side::MAX_WEB_PANELS {
+        return Err("웹 패널은 6개까지입니다");
+    }
+    let title: String = title.replace(['\n', '\r', '\t'], " ").trim().chars().take(60).collect();
+    list.push(eve_ui::side::WebPanelView { title, url: url.to_string() });
+    Ok(())
+}
+
 /// 배치를 저장한다: 같은 이름이면 덮어쓰고, 아니면 더한다 (가득 찼으면 false). 저장할 수 없는 배치도 false
 pub fn save_layout(list: &mut Vec<SplitLayout>, l: SplitLayout) -> bool {
     let Some(l) = l.clean() else { return false };
@@ -226,6 +243,10 @@ pub struct Settings {
     pub os_engine_auto: bool,
     /// 페이지에서 글자를 고르면 검색·번역·AI 칩을 띄운다
     pub pick_chip: bool,
+    /// 옆 패널에 고정한 웹 패널 (최대 `side::MAX_WEB_PANELS`)
+    pub web_panels: Vec<eve_ui::side::WebPanelView>,
+    /// 옆 패널을 마지막으로 둔 상태 (None이면 닫힘)
+    pub side: Option<eve_ui::side::SidePane>,
     /// AI가 할 수 있는 일의 범위
     pub ai_perms: eve_ai::perm::Permissions,
     /// 화면 속 화면을 마지막으로 둔 자리 (실제 픽셀, 모니터 좌표)
@@ -278,6 +299,8 @@ impl Default for Settings {
             update_skip: String::new(),
             os_engine_auto: true,
             pick_chip: true,
+            web_panels: Vec::new(),
+            side: None,
             ai_perms: eve_ai::perm::Permissions::default(),
             pip: None,
         }
@@ -362,6 +385,18 @@ impl Settings {
                 (None, "update_check") => s.update_check = flag(v),
                 (None, "os_engine_auto") => s.os_engine_auto = flag(v),
                 (None, "pick_chip") => s.pick_chip = flag(v),
+                (None, "web_panel") => {
+                    let (url, title) = v.split_once('\t').unwrap_or((v, ""));
+                    let _ = pin_web_panel(&mut s.web_panels, url, title);
+                }
+                (None, "side") => {
+                    use eve_ui::side::SidePane;
+                    s.side = match v {
+                        "ai" => Some(SidePane::Ai),
+                        "notes" => Some(SidePane::Notes),
+                        _ => v.strip_prefix("web:").and_then(|n| n.parse().ok()).map(SidePane::Web),
+                    };
+                }
                 (None, "update_last") => s.update_last = v.trim().parse().unwrap_or(0),
                 (None, "pip") => s.pip = PipPlace::parse(v),
                 (None, "update_skip") => s.update_skip = v.trim().to_string(),
@@ -410,6 +445,11 @@ impl Settings {
             }
         }
         s.active_space = s.active_space.min(s.spaces.len() - 1);
+        if let Some(eve_ui::side::SidePane::Web(n)) = s.side
+            && n >= s.web_panels.len()
+        {
+            s.side = None;
+        }
         s
     }
 
@@ -444,6 +484,18 @@ impl Settings {
             self.update_skip,
             b(self.os_engine_auto),
             b(self.pick_chip)
+        );
+        for w in &self.web_panels {
+            o += &format!("web_panel={}\t{}\n", w.url, w.title.replace(['\n', '\r', '\t'], " "));
+        }
+        o += &format!(
+            "side={}\n",
+            match self.side {
+                None => "off".to_string(),
+                Some(eve_ui::side::SidePane::Ai) => "ai".into(),
+                Some(eve_ui::side::SidePane::Notes) => "notes".into(),
+                Some(eve_ui::side::SidePane::Web(n)) => format!("web:{n}"),
+            }
         );
         o += &format!(
             "ai_kind={}\nai_model={}\nai_base={}\nai_effort={}\n",
@@ -655,6 +707,30 @@ mod tests {
         assert_eq!(Settings::parse(&s.to_text()).pip, s.pip);
         assert_eq!(Settings::parse("pip=1,2,x,4\n").pip, None, "깨진 값은 버린다");
         assert_eq!(Settings::parse("").pip, None);
+    }
+
+    #[test]
+    fn web_panels_round_trip_and_limits() {
+        use eve_ui::side::SidePane;
+        let mut s = Settings::default();
+        assert!(pin_web_panel(&mut s.web_panels, "https://w.test/", "날씨").is_ok());
+        assert!(pin_web_panel(&mut s.web_panels, "https://w.test/", "또").is_err(), "같은 주소는 하나");
+        assert!(pin_web_panel(&mut s.web_panels, "about:blank", "x").is_err(), "웹 주소만");
+        s.side = Some(SidePane::Web(0));
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.web_panels, s.web_panels);
+        assert_eq!(back.side, Some(SidePane::Web(0)));
+        let old = Settings::parse("");
+        assert!(old.web_panels.is_empty() && old.side.is_none(), "옛 설정 파일");
+        // 잘못된 줄·없는 웹 패널 번호는 버린다
+        let bad = Settings::parse("web_panel=javascript:x\tx\nside=web:3\n");
+        assert!(bad.web_panels.is_empty() && bad.side.is_none(), "{:?}", bad.side);
+        assert_eq!(Settings::parse("side=notes\n").side, Some(SidePane::Notes));
+        let mut full = Vec::new();
+        for i in 0..eve_ui::side::MAX_WEB_PANELS {
+            pin_web_panel(&mut full, &format!("https://{i}.test/"), "").unwrap();
+        }
+        assert!(pin_web_panel(&mut full, "https://x.test/", "").is_err(), "가득 참");
     }
 
     #[test]

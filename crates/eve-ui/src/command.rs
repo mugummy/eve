@@ -156,6 +156,13 @@ pub enum Command {
     OpenInDefaultBrowser,
     /// AI 패널 열기/닫기
     ToggleAiPanel,
+    /// 옆 패널에서 이것을 본다 (이미 보고 있으면 닫는다)
+    ShowSide(crate::side::SidePane),
+    CloseSide,
+    /// 지금 페이지를 옆 패널에 고정
+    PinWebPanel,
+    /// 웹 패널 n번을 옆 패널에서 뺀다
+    UnpinWebPanel(usize),
     /// 다운로드 패널 열기/닫기
     ToggleDownloads,
     /// 다운로드 목록 i번째에 할 일
@@ -857,6 +864,48 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         Icon::Sparkle,
         cmd(Command::ToggleAiPanel),
     ));
+    cmds.push(c(
+        "옆 패널: 메모",
+        "side panel notes memo 옆 패널 메모 사이드바",
+        "Ctrl+Shift+M",
+        Icon::Note,
+        cmd(Command::ShowSide(crate::side::SidePane::Notes)),
+    ));
+    cmds.push(c(
+        "옆 패널: AI",
+        "side panel ai 옆 패널 사이드바",
+        "Ctrl+J",
+        Icon::Sparkle,
+        cmd(Command::ShowSide(crate::side::SidePane::Ai)),
+    ));
+    for (i, w) in f.web_panels.iter().enumerate() {
+        let name = crate::side::label(w);
+        cmds.push(c(
+            &format!("옆 패널: {name}"),
+            "side panel web 옆 패널 웹 패널 사이드바",
+            "",
+            Icon::Expand,
+            cmd(Command::ShowSide(crate::side::SidePane::Web(i))),
+        ));
+        cmds.push(c(
+            &format!("옆 패널에서 빼기: {name}"),
+            "unpin side panel 옆 패널 빼기",
+            "",
+            Icon::Close,
+            cmd(Command::UnpinWebPanel(i)),
+        ));
+    }
+    if (f.url.starts_with("https://") || f.url.starts_with("http://"))
+        && f.web_panels.len() < crate::side::MAX_WEB_PANELS
+    {
+        cmds.push(c(
+            "이 사이트를 옆 패널에",
+            "pin side panel web 옆 패널 고정 사이드바",
+            "",
+            Icon::Plus,
+            cmd(Command::PinWebPanel),
+        ));
+    }
     cmds.push(c("AI에게 묻기…", "ai ask 질문 요약", "", Icon::Sparkle, Run::Prefill("ai ")));
     cmds.push(c(
         "확장 만들기…",
@@ -1402,6 +1451,7 @@ mod tests {
             translate: None,
             translated: false,
             layouts: &[],
+            web_panels: &[],
         }
     }
 
@@ -1688,6 +1738,28 @@ mod tests {
         let r = build(&f, TabLayout::Vertical, false, false, true, "배치 지우기");
         assert!(r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::DeleteLayout(0))))));
         assert!(r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::DeleteLayout(1))))));
+    }
+
+    #[test]
+    fn palette_side_panel() {
+        use crate::side::{SidePane, WebPanelView};
+        let spaces = ["개인".to_string()];
+        let tabs = vec![crate::chrome::tests::tab("하나", "https://a.test/x")];
+        let webs = [WebPanelView { title: "날씨".into(), url: "https://w.test/".into() }];
+        let mut f = frame(&tabs, &[], &spaces);
+        f.url = "https://a.test/x";
+        f.web_panels = &webs;
+        let has = |f: &Frame, q: &str, want: &Command| {
+            build(f, TabLayout::Vertical, false, false, true, q)
+                .iter()
+                .any(|i| matches!(&i.run, Run::Act(Action::Command(c)) if c == want))
+        };
+        assert!(has(&f, "옆 패널 메모", &Command::ShowSide(SidePane::Notes)));
+        assert!(has(&f, "옆 패널 날씨", &Command::ShowSide(SidePane::Web(0))));
+        assert!(has(&f, "이 사이트를 옆 패널에", &Command::PinWebPanel));
+        assert!(has(&f, "옆 패널에서 빼기", &Command::UnpinWebPanel(0)));
+        f.url = "about:blank";
+        assert!(!has(&f, "이 사이트를 옆 패널에", &Command::PinWebPanel), "웹 주소일 때만");
     }
 
     #[test]

@@ -127,7 +127,10 @@ pub enum AiTab {
 /// 패널이 프레임 사이에 기억하는 것
 #[derive(Default)]
 pub struct AiUi {
+    /// 옆 패널이 열려 있는가 (AI만이 아니라 메모·웹 패널도)
     pub open: bool,
+    /// 옆 패널에 보이는 것
+    pub pane: crate::side::SidePane,
     pub tab: AiTab,
     input: String,
     ext_input: String,
@@ -146,6 +149,7 @@ impl AiUi {
     /// 패널을 열고 입력칸에 커서를 둔다
     pub fn show(&mut self, tab: AiTab) {
         self.open = true;
+        self.pane = crate::side::SidePane::Ai;
         self.tab = tab;
         self.focus_input = true;
     }
@@ -159,6 +163,7 @@ impl AiUi {
     /// 패널을 열고 권한 설정을 보여 준다
     pub fn show_permissions(&mut self) {
         self.open = true;
+        self.pane = crate::side::SidePane::Ai;
         self.want_perms = true;
     }
 }
@@ -374,9 +379,8 @@ fn push_seg(job: &mut LayoutJob, s: &str, mut f: TextFormat, bold: bool, lk: &Lo
 
 /// 패널을 그린다. 바깥으로 낼 일은 `out`에
 pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rect, out: &mut Vec<Action>) {
+    // 카드·닫기는 옆 패널(`side::panel`)이 그린다. 여기는 칩 줄 아래 몸통
     let p = ui.painter().clone();
-    lk.card(&p, rect, radius::panel(), Depth::Panel);
-    let _ = ui.interact(rect, Id::unique("eve-ai-panel"), Sense::click());
     let pad = 14.0;
 
     // 머리
@@ -402,10 +406,6 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut AiUi, v: &AiView, rect: Rec
     p.with_clip_rect(sub_r).text(sub_r.min, Align2::LEFT_TOP, sub, crate::tokens::font(11.0), lk.text_faint);
     let mut bx = head.max.x - 8.0 - 30.0;
     let btn = |x: f32| Rect::from_min_size(pos2(x, head.min.y + 11.0), vec2(30.0, 30.0));
-    if icon_btn(ui, lk, btn(bx), Icon::Close, "닫기 (Ctrl+J)", "close") {
-        out.push(Action::Command(Command::ToggleAiPanel));
-    }
-    bx -= 32.0;
     if icon_btn(ui, lk, btn(bx), Icon::Gear, "AI 설정 (연결·권한)", "gear") {
         st.setup = if st.setup.is_some() { None } else { Some(v.setup.clone()) };
     }

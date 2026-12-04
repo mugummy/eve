@@ -30,6 +30,7 @@ pub mod memory;
 pub mod osbadge;
 pub mod panes;
 pub mod settings;
+pub mod side;
 pub mod site;
 pub mod tokens;
 pub mod translate;

@@ -242,6 +242,11 @@ pub fn downloads_key(code: KeyCode, cmd: bool, shift: bool) -> bool {
     code == KeyCode::KeyJ && cmd && shift
 }
 
+/// 옆 패널 메모: Ctrl+Shift+M (macOS ⌘⇧M)
+pub fn notes_key(code: KeyCode, cmd: bool, shift: bool) -> bool {
+    code == KeyCode::KeyM && cmd && shift
+}
+
 /// 설정 창: Ctrl+, (macOS ⌘,)
 pub fn settings_key(code: KeyCode, cmd: bool, shift: bool) -> bool {
     code == KeyCode::Comma && cmd && !shift
@@ -308,6 +313,13 @@ mod tests {
         }
         assert_eq!(dropped_file_kind(Path::new("c.txt")), None);
         assert_eq!(dropped_file_kind(Path::new("evetheme")), None);
+    }
+
+    #[test]
+    fn notes_key_is_cmd_shift_m() {
+        assert!(notes_key(KeyCode::KeyM, true, true));
+        assert!(!notes_key(KeyCode::KeyM, true, false));
+        assert!(!notes_key(KeyCode::KeyN, true, true));
     }
 
     #[test]

@@ -401,6 +401,8 @@ struct Browser {
     os_auto: bool,
     /// 글자를 고르면 검색 칩 (설정)
     pick_chip: bool,
+    /// 옆 패널에 고정한 웹 패널
+    web_panels: Vec<eve_ui::side::WebPanelView>,
     /// 마지막으로 받은 칩 신호 (페이지가 신호를 쏟아내도 탭을 마구 열지 않게)
     pick_last: Option<Instant>,
     /// 페이지 소식을 다 본 뒤 OS 엔진으로 바꿀 탭
@@ -727,6 +729,11 @@ impl Browser {
         chrome.sidebar_expanded = cfg.sidebar;
         chrome.focus = cfg.focus;
         chrome.glass = cfg.glass;
+        // 옆 패널: 마지막 상태로
+        if let Some(pane) = cfg.side {
+            chrome.ai.open = true;
+            chrome.ai.pane = pane;
+        }
         // 꾸민 디자인 값 (모서리·글자·움직임·흐림 등)
         eve_ui::tokens::set_style(eve_ui::tokens::Style { glass: cfg.glass, ..cfg.style });
         if cfg.controls_right {
@@ -809,6 +816,7 @@ impl Browser {
             os_shown: HashMap::new(),
             os_auto: cfg.os_engine_auto,
             pick_chip: cfg.pick_chip,
+            web_panels: cfg.web_panels.clone(),
             pick_last: None,
             os_pending: vec![],
             zapping: None,
@@ -1415,6 +1423,8 @@ impl Browser {
             update_skip: self.upd.skip.clone(),
             os_engine_auto: self.os_auto,
             pick_chip: self.pick_chip,
+            web_panels: self.web_panels.clone(),
+            side: self.chrome.ai.open.then_some(self.chrome.ai.pane),
             window_wallpaper: self.window_wallpaper,
             pip: self.pip_place,
         }
@@ -1995,6 +2005,9 @@ impl Browser {
             KeyCode::KeyJ if input::downloads_key(code, cmd, m.shift_key()) => {
                 let _ = self.command(Command::ToggleDownloads);
             }
+            KeyCode::KeyM if input::notes_key(code, cmd, m.shift_key()) => {
+                let _ = self.command(Command::ShowSide(eve_ui::side::SidePane::Notes));
+            }
             KeyCode::KeyJ if cmd => {
                 let _ = self.command(Command::ToggleAiPanel);
             }
@@ -2527,6 +2540,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let frame = Frame {
             stacks: &stacks,
             layouts: &layout_names,
+            web_panels: &self.web_panels,
             see_through,
             desk: if see_through { self.desk.as_ref() } else { None },
             info: self.upd.card.clone(),
@@ -3051,6 +3065,22 @@ impl Browser {
             | Command::ShowExtensions => {}
             Command::ToggleWindowWallpaper => self.window_wallpaper = !self.window_wallpaper,
             Command::TogglePickChip => self.toggle_pick_chip(),
+            Command::ShowSide(pane) => {
+                let ai = &mut self.chrome.ai;
+                if ai.open && ai.pane == pane {
+                    ai.open = false;
+                } else {
+                    ai.open = true;
+                    ai.pane = pane;
+                }
+                self.focus_page(self.active_page(), !self.chrome.ai.open);
+            }
+            Command::CloseSide => {
+                self.chrome.ai.open = false;
+                self.focus_page(self.active_page(), true);
+            }
+            Command::PinWebPanel => self.pin_web_panel(),
+            Command::UnpinWebPanel(i) => self.unpin_web_panel(i),
             // 업데이트·정보 명령은 위의 `update_command`가 이미 처리했다
             Command::UpdateCheckNow
             | Command::UpdateInstall
@@ -3200,6 +3230,37 @@ impl Browser {
             t.stack = *id;
         }
         self.spaces[self.cur_space].stacks.retain(|s| ids.contains(&Some(s.id)));
+    }
+
+    /// 지금 페이지를 옆 패널에 고정하고 그 패널을 연다
+    fn pin_web_panel(&mut self) {
+        let Some(t) = self.tabs.get(self.active) else { return };
+        let (url, title) = (t.url.clone(), t.title.clone());
+        match settings::pin_web_panel(&mut self.web_panels, &url, &title) {
+            Ok(()) => {
+                self.chrome.ai.open = true;
+                self.chrome.ai.pane = eve_ui::side::SidePane::Web(self.web_panels.len() - 1);
+                self.note = Some(("옆 패널에 고정했습니다".into(), Instant::now()));
+            }
+            Err(e) => self.note = Some((e.into(), Instant::now())),
+        }
+    }
+
+    /// 웹 패널 i번을 뺀다. 보고 있던 패널이면 옆 패널을 닫는다
+    fn unpin_web_panel(&mut self, i: usize) {
+        use eve_ui::side::SidePane;
+        if i >= self.web_panels.len() {
+            return;
+        }
+        self.web_panels.remove(i);
+        if let SidePane::Web(k) = self.chrome.ai.pane {
+            if k == i {
+                self.chrome.ai.open = false;
+                self.chrome.ai.pane = SidePane::Ai;
+            } else if k > i {
+                self.chrome.ai.pane = SidePane::Web(k - 1);
+            }
+        }
     }
 
     /// 탭을 페이지 위 왼쪽·오른쪽에 끌어 놓았다: 지금 탭(칸) 옆에 타일로

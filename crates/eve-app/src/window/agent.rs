@@ -939,7 +939,7 @@ impl Browser {
         use eve_ui::Command as C;
         match c {
             C::ToggleAiPanel => {
-                if self.chrome.ai.open {
+                if self.chrome.ai.open && self.chrome.ai.pane == eve_ui::side::SidePane::Ai {
                     self.chrome.ai.open = false;
                 } else {
                     self.chrome.ai.show(AiTab::Chat);
