@@ -3634,6 +3634,48 @@ impl Smoke {
     }
 }
 
+impl Browser {
+    /// 연기 시험: 탭 셋을 열어 끌기 대신 같은 명령으로 순서 바꾸기·쌓기·페이지에 놓아 분할을 하고,
+    /// 배치를 저장 → 타일 풀기 → 다시 열기 (열린 탭을 다시 쓴다)
+    fn smoke_stack_layout(&mut self) -> Result<(), String> {
+        let n0 = self.tabs.len();
+        let base = self.smoke.as_ref().map(|s| s.sibling("hello.html")).unwrap_or_default();
+        for k in ["a", "b", "c"] {
+            let url = Url::parse(&format!("{base}#{k}")).map_err(|e| e.to_string())?;
+            self.new_tab(url);
+        }
+        let ends = |b: &Browser, i: usize, k: &str| b.tabs.get(i).is_some_and(|t| t.url.ends_with(&format!("#{k}")));
+        let _ = self.apply(Action::MoveTab { from: n0 + 2, to: n0 });
+        if !(ends(self, n0, "c") && ends(self, n0 + 1, "a") && ends(self, n0 + 2, "b")) {
+            return Err("탭 순서가 바뀌지 않음".into());
+        }
+        let _ = self.command(Command::StackTabs { from: n0 + 1, onto: n0 });
+        let (s0, s1) = (self.tabs[n0].stack, self.tabs[n0 + 1].stack);
+        if s0.is_none() || s0 != s1 || self.tabs[n0 + 2].stack.is_some() {
+            return Err(format!("쌓기가 이상함: {s0:?} {s1:?}"));
+        }
+        println!("stack ok");
+        self.activate(n0);
+        let _ = self.command(Command::DropOnPage { tab: n0 + 2, side: eve_ui::command::Side::Right });
+        let want = vec![self.tabs[n0].id, self.tabs[n0 + 2].id];
+        if self.tiles != want {
+            return Err(format!("페이지에 놓아 분할하지 못함: {:?}", self.tiles));
+        }
+        let _ = self.command(Command::SaveLayout("smoke".into()));
+        let k =
+            self.spaces[self.cur_space].layouts.iter().position(|l| l.name == "smoke").ok_or("배치를 저장하지 못함")?;
+        let _ = self.command(Command::Untile);
+        let count = self.tabs.len();
+        let _ = self.command(Command::OpenLayout(k));
+        if self.tiles != want || self.tabs.len() != count {
+            return Err(format!("배치를 다시 열지 못함: {:?}, 탭 {count}→{}", self.tiles, self.tabs.len()));
+        }
+        let _ = self.command(Command::Untile);
+        println!("layout ok");
+        Ok(())
+    }
+}
+
 /// 연기 시험: 본문 첫 문단을 고르고 마우스를 뗀다. 칩이 뜨면 칩과 같은 검색 신호를 보낸다
 const PICK_PROBE_JS: &str = "(function(){var p=document.querySelector('article p');var r=document.createRange();\
 r.selectNodeContents(p);var s=getSelection();s.removeAllRanges();s.addRange(r);\
@@ -4111,6 +4153,10 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
             SmokeStage::Pick(t) => {
                 if self.tabs.iter().any(|t| t.url.contains("?q=eve+smoke")) {
                     println!("pick ok");
+                    if let Err(e) = self.smoke_stack_layout() {
+                        eprintln!("smoke: {e}");
+                        return Flow::Exit;
+                    }
                     return self.smoke_os_start();
                 } else if t.elapsed() > Duration::from_secs(10) {
                     eprintln!("smoke: 10초 안에 칩 검색 탭이 열리지 않음");
