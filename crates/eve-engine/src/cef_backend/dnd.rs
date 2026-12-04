@@ -40,7 +40,8 @@ pub(crate) fn cursor(shared: &Arc<Mutex<Shared>>, page: PageId, op: DragOperatio
     let mut s = shared.lock().unwrap();
     let Some(d) = s.drags.get_mut(&page) else { return };
     let op: cef::sys::cef_drag_operations_mask_t = op.into();
-    if d.session.set_op(op.0) {
+    #[allow(clippy::unnecessary_cast)] // Windows는 i32, 그 밖은 u32
+    if d.session.set_op(op.0 as u32) {
         let accepts = d.session.accepts();
         s.events.push((page, PageEvent::DragAccept(accepts)));
     }
@@ -103,7 +104,7 @@ pub(crate) fn cancel(shared: &Arc<Mutex<Shared>>, page: PageId, h: &BrowserHost)
 }
 
 fn finish(shared: &Arc<Mutex<Shared>>, page: PageId, h: &BrowserHost, d: ActiveDrag, end: DragEnd, at: (f32, f32)) {
-    let op = DragOperationsMask::from(cef::sys::cef_drag_operations_mask_t(end.op));
+    let op = DragOperationsMask::from(cef::sys::cef_drag_operations_mask_t(end.op as _));
     h.drag_source_ended_at(at.0.round() as _, at.1.round() as _, op);
     h.drag_source_system_drag_ended();
     let ActiveDrag { session, .. } = d;
