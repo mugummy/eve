@@ -64,6 +64,7 @@ impl Browser {
             focus: self.chrome.focus,
             window_wallpaper: self.window_wallpaper,
             pick_chip: self.pick_chip,
+            drag_search: self.drag_search,
             ai: self.ai.theme_state.clone(),
             ai_ready: self.ai_configured(),
         })

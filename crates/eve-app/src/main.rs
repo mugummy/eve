@@ -11,6 +11,7 @@
 
 mod cli;
 mod downloads;
+mod drag_search;
 mod glass;
 mod look;
 mod media;

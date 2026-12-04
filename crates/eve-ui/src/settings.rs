@@ -56,6 +56,8 @@ pub struct SettingsView {
     pub window_wallpaper: bool,
     /// 글자를 고르면 검색 칩
     pub pick_chip: bool,
+    /// 끌어서 검색
+    pub drag_search: bool,
     pub ai: AiThemeState,
     /// AI를 쓸 수 있게 설정했는가
     pub ai_ready: bool,
@@ -626,6 +628,18 @@ fn tabs_page(ui: &mut Ui, lk: &Look, v: &SettingsView, out: &mut Vec<Action>) {
     if crate::site::switch(ui, lk, ctrl(r, 36.0, 20.0), v.pick_chip, Id::unique("eve-set-pick")) {
         cmd(Command::TogglePickChip);
     }
+    let r = row(
+        ui,
+        lk,
+        ROW_H,
+        "끌어 놓아 검색",
+        "고른 글·링크를 페이지 빈 곳에 끌어 놓으면 새 탭에서 검색·열기",
+        36.0,
+        false,
+    );
+    if crate::site::switch(ui, lk, ctrl(r, 36.0, 20.0), v.drag_search, Id::unique("eve-set-drag")) {
+        cmd(Command::ToggleDragSearch);
+    }
 }
 
 #[cfg(test)]
@@ -653,6 +667,7 @@ mod tests {
             focus: false,
             window_wallpaper: false,
             pick_chip: true,
+            drag_search: true,
             ai: AiThemeState::Idle,
             ai_ready: true,
         }
@@ -759,6 +774,8 @@ mod tests {
         assert_eq!(c, [Command::ToggleControlsSide]);
         let c = click_switch(&tabs, "글자를 고르면 검색 칩");
         assert_eq!(c, [Command::TogglePickChip]);
+        let c = click_switch(&tabs, "끌어 놓아 검색");
+        assert_eq!(c, [Command::ToggleDragSearch]);
     }
 
     /// 흐림 줄의 오른쪽 절반을 이곳저곳 누른 명령

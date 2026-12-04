@@ -243,6 +243,8 @@ pub struct Settings {
     pub os_engine_auto: bool,
     /// 페이지에서 글자를 고르면 검색·번역·AI 칩을 띄운다
     pub pick_chip: bool,
+    /// 고른 글·링크를 끌어 놓으면 새 탭에서 검색·열기
+    pub drag_search: bool,
     /// 옆 패널에 고정한 웹 패널 (최대 `side::MAX_WEB_PANELS`)
     pub web_panels: Vec<eve_ui::side::WebPanelView>,
     /// 옆 패널을 마지막으로 둔 상태 (None이면 닫힘)
@@ -299,6 +301,7 @@ impl Default for Settings {
             update_skip: String::new(),
             os_engine_auto: true,
             pick_chip: true,
+            drag_search: true,
             web_panels: Vec::new(),
             side: None,
             ai_perms: eve_ai::perm::Permissions::default(),
@@ -385,6 +388,7 @@ impl Settings {
                 (None, "update_check") => s.update_check = flag(v),
                 (None, "os_engine_auto") => s.os_engine_auto = flag(v),
                 (None, "pick_chip") => s.pick_chip = flag(v),
+                (None, "drag_search") => s.drag_search = flag(v),
                 (None, "web_panel") => {
                     let (url, title) = v.split_once('\t').unwrap_or((v, ""));
                     let _ = pin_web_panel(&mut s.web_panels, url, title);
@@ -478,12 +482,13 @@ impl Settings {
             b(self.engine_notice_shown)
         );
         o += &format!(
-            "update_check={}\nupdate_last={}\nupdate_skip={}\nos_engine_auto={}\npick_chip={}\n",
+            "update_check={}\nupdate_last={}\nupdate_skip={}\nos_engine_auto={}\npick_chip={}\ndrag_search={}\n",
             b(self.update_check),
             self.update_last,
             self.update_skip,
             b(self.os_engine_auto),
-            b(self.pick_chip)
+            b(self.pick_chip),
+            b(self.drag_search)
         );
         for w in &self.web_panels {
             o += &format!("web_panel={}\t{}\n", w.url, w.title.replace(['\n', '\r', '\t'], " "));
@@ -731,6 +736,14 @@ mod tests {
             pin_web_panel(&mut full, &format!("https://{i}.test/"), "").unwrap();
         }
         assert!(pin_web_panel(&mut full, "https://x.test/", "").is_err(), "가득 참");
+    }
+
+    #[test]
+    fn drag_search_defaults_on_and_round_trips() {
+        assert!(Settings::default().drag_search, "기본은 켬");
+        assert!(Settings::parse("pick_chip=0\n").drag_search, "옛 설정 파일도 켬");
+        let s = Settings { drag_search: false, ..Settings::default() };
+        assert!(!Settings::parse(&s.to_text()).drag_search);
     }
 
     #[test]

@@ -201,6 +201,10 @@ pub struct Frame<'a> {
     pub clean: Option<crate::boost::CleanView>,
     /// 지금 탭이 읽기 모드인가
     pub reading: bool,
+    /// 끌어서 검색이 켜져 있다 (팔레트 글)
+    pub drag_search: bool,
+    /// 끄는 동안 마우스 옆 칩 ("검색: …"/"새 탭에서 열기")와 마우스 자리
+    pub drag_hint: Option<(&'a str, egui::Pos2)>,
     /// 지금 탭에서 소리 내어 읽는 중
     pub speaking: bool,
     /// 번역 카드 (고른 글 번역)
@@ -389,6 +393,20 @@ impl ChromeState {
 }
 
 /// 크롬을 그리고, 사용자가 한 일과 웹 페이지 영역을 돌려준다.
+/// 끄는 동안의 알약 칩. 창 밖으로 나가지 않게 안쪽으로 민다
+fn drag_hint(ui: &Ui, lk: &Look, screen: Rect, text: &str, at: egui::Pos2) {
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("eve-drag-hint")));
+    let galley = p.layout_no_wrap(text.to_string(), crate::tokens::font(12.5), lk.text);
+    let size = galley.size() + vec2(24.0, 12.0);
+    let mut min = at + vec2(14.0, 14.0);
+    min.x = min.x.min(screen.max.x - size.x - 4.0);
+    min.y = min.y.min(screen.max.y - size.y - 4.0);
+    let r = Rect::from_min_size(min, size);
+    p.rect_filled(r, size.y / 2.0, lk.pal.float);
+    p.rect_stroke(r, size.y / 2.0, egui::Stroke::new(1.5_f32, lk.accent), egui::StrokeKind::Inside);
+    p.galley(pos2(r.min.x + 12.0, r.center().y - galley.size().y / 2.0), galley, lk.text);
+}
+
 pub fn draw(
     ui: &mut Ui,
     pal: &Palette,
@@ -619,6 +637,10 @@ pub fn draw(
     if st.palette.open {
         command::draw(ui, lk, st, f, &mut out);
         covers.push(screen);
+    }
+    // 끌어서 검색: 끄는 동안 마우스 오른쪽 아래에 무엇을 할지 (마우스를 받지 않는다, 덮개도 아님)
+    if let Some((text, at)) = f.drag_hint {
+        drag_hint(ui, lk, screen, text, at);
     }
     Drawn { actions: out, content, covers, side_page }
 }
@@ -2065,6 +2087,8 @@ pub(crate) mod tests {
             zapping: false,
             clean: None,
             reading: false,
+            drag_search: true,
+            drag_hint: None,
             speaking: false,
             translate: None,
             translated: false,
@@ -2448,6 +2472,19 @@ pub(crate) mod tests {
         let open = shot.visible("열기").expect("열기");
         let a = acts(&frames_tabs(size, &mut st, &tabs, click_at(open.center()), &tw));
         assert!(a.contains(&Action::Command(Command::OpenNoteSource(7))), "{a:?}");
+    }
+
+    #[test]
+    fn drag_hint_follows_the_pointer() {
+        let tabs = three();
+        let size = egui::vec2(1280.0, 800.0);
+        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
+        let tw = |f: &mut Frame<'_>| f.drag_hint = Some(("검색: 이브", pos2(600.0, 400.0)));
+        let shots = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &tw);
+        let r = shots[1].visible("검색: 이브").expect("끄는 동안 칩이 보인다");
+        assert!(r.min.x > 600.0 && r.min.y > 400.0, "마우스 오른쪽 아래: {r:?}");
+        let shots = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &|_| {});
+        assert!(shots[1].visible("검색: 이브").is_none());
     }
 
     #[test]

@@ -138,6 +138,8 @@ pub enum Command {
     ToggleWindowWallpaper,
     /// 글자를 고르면 검색 칩 켜고 끄기 (설정)
     TogglePickChip,
+    /// 끌어서 검색 켜고 끄기 (글·링크를 끌어 놓으면 새 탭에서 검색·열기)
+    ToggleDragSearch,
     /// 업데이트: 지금 확인 / 설치 / 바뀐 점 보기 / 나중에 / 이 버전 건너뛰기 / 자동 확인 켬·끔
     UpdateCheckNow,
     UpdateInstall,
@@ -1049,6 +1051,13 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             ));
         }
     }
+    cmds.push(c(
+        if f.drag_search { "끌어서 검색 끄기" } else { "끌어서 검색 켜기" },
+        "drag search 끌어서 검색 드래그 끌어 놓기 링크 새 탭",
+        "",
+        Icon::Search,
+        cmd(Command::ToggleDragSearch),
+    ));
     if f.url.starts_with("http") && f.os_engine.is_none() {
         cmds.push(c(
             if f.reading { "읽기 모드 닫기" } else { "읽기 모드" },
@@ -1460,6 +1469,8 @@ mod tests {
             zapping: false,
             clean: None,
             reading: false,
+            drag_search: true,
+            drag_hint: None,
             speaking: false,
             translate: None,
             translated: false,
@@ -1482,6 +1493,22 @@ mod tests {
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "다시 보이기"), &Command::UnhideAll));
         f.zapping = true;
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "숨기기 끝내기"), &Command::ZapEnd));
+    }
+
+    #[test]
+    fn palette_toggles_drag_search() {
+        let spaces = ["개인".to_string()];
+        let mut f = frame(&[], &[], &spaces);
+        let title = |f: &Frame| {
+            build(f, TabLayout::Vertical, false, false, true, "끌어서 검색")
+                .iter()
+                .find(|i| matches!(&i.run, Run::Act(Action::Command(Command::ToggleDragSearch))))
+                .map(|i| i.title.clone())
+        };
+        f.drag_search = true;
+        assert_eq!(title(&f).as_deref(), Some("끌어서 검색 끄기"));
+        f.drag_search = false;
+        assert_eq!(title(&f).as_deref(), Some("끌어서 검색 켜기"));
     }
 
     #[test]

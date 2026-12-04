@@ -55,6 +55,7 @@ mod boost;
 mod compose;
 mod custom;
 mod dl;
+mod dragsearch;
 mod exts;
 mod hooks;
 mod input;
@@ -405,6 +406,10 @@ struct Browser {
     os_auto: bool,
     /// 글자를 고르면 검색 칩 (설정)
     pick_chip: bool,
+    /// 끌어서 검색 (설정), 끄는 중인 것, 마우스 옆 칩
+    drag_search: bool,
+    drag_now: Option<dragsearch::DragNow>,
+    drag_hint: Option<(String, egui::Pos2)>,
     /// 옆 패널에 고정한 웹 패널
     web_panels: Vec<eve_ui::side::WebPanelView>,
     /// 열려 있는 웹 패널 페이지 (웹 패널 번호, 페이지)
@@ -835,6 +840,9 @@ impl Browser {
             os_shown: HashMap::new(),
             os_auto: cfg.os_engine_auto,
             pick_chip: cfg.pick_chip,
+            drag_search: cfg.drag_search,
+            drag_now: None,
+            drag_hint: None,
             web_panels: cfg.web_panels.clone(),
             side_page: None,
             panel_focus: false,
@@ -1447,6 +1455,7 @@ impl Browser {
             update_skip: self.upd.skip.clone(),
             os_engine_auto: self.os_auto,
             pick_chip: self.pick_chip,
+            drag_search: self.drag_search,
             web_panels: self.web_panels.clone(),
             side: self.chrome.ai.open.then_some(self.chrome.ai.pane),
             window_wallpaper: self.window_wallpaper,
@@ -1926,6 +1935,9 @@ impl Browser {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = position;
                 self.update_resize_edge();
+                if self.drag_now.is_some() {
+                    self.update_drag_hint();
+                }
                 if self.resize_dir.is_none()
                     && let Some((p, rect)) = self.page_at(position)
                 {
@@ -1951,6 +1963,10 @@ impl Browser {
                 {
                     let _ = self.window.drag_resize_window(dir);
                     return Flow::Continue;
+                }
+                if !down && button == winit::event::MouseButton::Left {
+                    let target = self.page_at(self.cursor_pos).map(|(p, _)| p);
+                    self.drag_released_on(target);
                 }
                 if let Some((p, rect)) = self.page_at(self.cursor_pos) {
                     if down {
@@ -2348,6 +2364,9 @@ impl Browser {
         {
             t.refresh_from(&s);
         }
+        if self.on_drag_event(page, &ev) {
+            return Flow::Continue;
+        }
         match ev {
             PageEvent::LoadStarted => {
                 if let Some(dark) = hooks::dark_for_url(&url, self.web_dark, &self.sites) {
@@ -2679,6 +2698,8 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             zapping: self.zapping.is_some_and(|z| self.tabs.get(self.active).is_some_and(|t| t.id == z)),
             clean: self.clean.view(self.tabs.get(self.active).map(|t| t.id)),
             reading: self.active_reading(),
+            drag_search: self.drag_search,
+            drag_hint: self.drag_hint.as_ref().map(|(t, p)| (t.as_str(), *p)),
             speaking: self.active_speaking(),
             translate: self.tr_view(),
             translated: self.tabs.get(self.active).is_some_and(|t| self.translated.contains(&t.id)),
@@ -3193,6 +3214,7 @@ impl Browser {
             | Command::ShowExtensions => {}
             Command::ToggleWindowWallpaper => self.window_wallpaper = !self.window_wallpaper,
             Command::TogglePickChip => self.toggle_pick_chip(),
+            Command::ToggleDragSearch => self.toggle_drag_search(),
             Command::ShowSide(pane) => {
                 let ai = &mut self.chrome.ai;
                 if ai.open && ai.pane == pane {
