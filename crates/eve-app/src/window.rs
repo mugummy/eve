@@ -62,6 +62,7 @@ mod ostab;
 mod pages;
 mod pip;
 mod reader;
+mod side;
 mod update;
 
 /// 수명 주기·예산 점검 주기
@@ -72,6 +73,8 @@ const PROBE_EVERY: Duration = Duration::from_secs(20);
 const PUMP_MAX_IDLE: Duration = Duration::from_millis(33);
 /// Peek 페이지를 `Pages`에 둘 때 쓰는 탭 번호 (실제 탭 번호와 겹치지 않는다)
 const PEEK_TAB: TabId = TabId::MAX;
+/// 옆 패널의 웹 패널 페이지 (`Pages`에는 이 번호로)
+const PANEL_TAB: TabId = TabId::MAX - 1;
 
 /// 페이지 스크립트 결과를 받을 곳
 pub(crate) enum Reply {
@@ -404,6 +407,10 @@ struct Browser {
     pick_chip: bool,
     /// 옆 패널에 고정한 웹 패널
     web_panels: Vec<eve_ui::side::WebPanelView>,
+    /// 열려 있는 웹 패널 페이지 (웹 패널 번호, 페이지)
+    side_page: Option<(usize, PageId)>,
+    /// 웹 패널 페이지를 눌렀다: 키보드가 웹 패널로 간다
+    panel_focus: bool,
     /// 마지막으로 받은 칩 신호 (페이지가 신호를 쏟아내도 탭을 마구 열지 않게)
     pick_last: Option<Instant>,
     /// 페이지 소식을 다 본 뒤 OS 엔진으로 바꿀 탭
@@ -829,6 +836,8 @@ impl Browser {
             os_auto: cfg.os_engine_auto,
             pick_chip: cfg.pick_chip,
             web_panels: cfg.web_panels.clone(),
+            side_page: None,
+            panel_focus: false,
             pick_last: None,
             os_pending: vec![],
             zapping: None,
@@ -1861,7 +1870,7 @@ impl Browser {
 
     /// 키보드가 갈 페이지: Peek가 열려 있으면 Peek
     fn key_target(&self) -> Option<PageId> {
-        self.peek.or_else(|| self.active_page())
+        side::key_target(self.panel_focus, self.side_page_id(), self.peek, self.active_page())
     }
 
     fn on_window_event(&mut self, event: WindowEvent) -> Flow {
@@ -1955,6 +1964,13 @@ impl Browser {
                             && i != self.active
                         {
                             self.activate(i);
+                        }
+                        // 웹 패널과 본 페이지 사이에서 키보드 포커스를 옮긴다
+                        let to_panel = self.side_page_id() == Some(p);
+                        if to_panel != self.panel_focus {
+                            let other = if to_panel { self.key_target() } else { self.side_page_id() };
+                            self.focus_page(other, false);
+                            self.panel_focus = to_panel;
                         }
                         self.focus_page(Some(p), true);
                     }
@@ -2271,6 +2287,10 @@ impl Browser {
                 let page = self.open_page(tab, &url);
                 if tab == PEEK_TAB {
                     self.peek = Some(page);
+                } else if tab == PANEL_TAB {
+                    if let Some((k, _)) = self.side_page {
+                        self.side_page = Some((k, page));
+                    }
                 } else if let Some(t) = self.tab_mut(tab) {
                     t.page = Some(page);
                 }
@@ -2397,6 +2417,11 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                 ConsoleAction::Login(sig) => logins.push((page, url, sig)),
                 ConsoleAction::Ignore => {}
             },
+            // 웹 패널이 연 새 페이지는 패널 안이 아니라 새 탭으로
+            PageEvent::NewPage { page: child, url: child_url, kind } if tab == PANEL_TAB => {
+                let kind = if kind == OpenKind::BackgroundTab { kind } else { OpenKind::ForegroundTab };
+                self.adopt_new_page(child, child_url, kind)
+            }
             PageEvent::NewPage { page: child, url: child_url, kind } => self.adopt_new_page(child, child_url, kind),
             PageEvent::PopupBlocked { url } => {
                 if self.debug {
@@ -2407,7 +2432,10 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             PageEvent::Download { .. } => {}
             // 페이지가 스스로 닫혔다 (window.close)
             PageEvent::Closed => {
-                if tab == PEEK_TAB {
+                if tab == PANEL_TAB {
+                    self.chrome.ai.open = false;
+                    self.sync_side_page();
+                } else if tab == PEEK_TAB {
                     self.close_peek();
                 } else if let Some(i) = self.index_of(tab) {
                     return self.close_tab(i);
@@ -2474,6 +2502,9 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         if self.tabs.is_empty() {
             return Flow::Exit;
         }
+        // 웹 패널 페이지를 옆 패널 상태에 맞춘다 (고르면 열고, 닫으면 닫는다)
+        self.sync_side_page();
+        self.side_title();
         if self.tabs[self.active].is_asleep() {
             self.activate(self.active);
         }
@@ -2652,6 +2683,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             translate: self.tr_view(),
             translated: self.tabs.get(self.active).is_some_and(|t| self.translated.contains(&t.id)),
         };
+        let side_p = self.side_page_id();
         let (palette, chrome, compose) = (&self.palette, &mut self.chrome, &self.compose);
         let (dash_ui, dash, ratio) = (&mut self.dash_ui, &mut self.spaces[self.cur_space].dash, &mut self.ratio);
         let mut actions = Vec::new();
@@ -2738,6 +2770,28 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                 painted
             };
             let drawn = eve_ui::chrome::draw(ui, palette, chrome, &frame, &mut paint_page);
+            // 웹 패널: 옆 패널이 잡아 둔 그림 자리에 페이지를 넣는다 (팔레트·설정 창보다 아래)
+            if let (Some((r, idx)), Some(p)) = (drawn.side_page, side_p) {
+                let shape = match compose.texture(p) {
+                    Some((id, _)) => egui::epaint::RectShape::filled(
+                        r,
+                        egui::CornerRadius::same(eve_ui::tokens::radius::control()),
+                        egui::Color32::WHITE,
+                    )
+                    .with_texture(id, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))),
+                    None => egui::epaint::RectShape::filled(
+                        r,
+                        egui::CornerRadius::same(eve_ui::tokens::radius::control()),
+                        egui::Color32::WHITE,
+                    ),
+                };
+                ui.painter().set(idx, shape);
+                if peek_out.is_some() {
+                    hidden_hits.push((r, p));
+                } else {
+                    hits.push((r, p));
+                }
+            }
             actions = drawn.actions;
             content = drawn.content;
             covers = drawn.covers;
@@ -3157,6 +3211,9 @@ impl Browser {
                 self.focus_page(self.active_page(), true);
             }
             Command::PinWebPanel => self.pin_web_panel(),
+            Command::SideBack => self.side_back(),
+            Command::SideReload => self.side_reload(),
+            Command::SideToTab => self.side_to_tab(),
             Command::AddNote(text) => {
                 self.add_note(&text);
             }

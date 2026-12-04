@@ -268,6 +268,8 @@ pub struct Drawn {
     pub content: Rect,
     /// 웹 페이지 위에 떠 있는 UI. 이 안의 마우스는 페이지로 보내지 않는다
     pub covers: Vec<Rect>,
+    /// 옆 패널의 웹 패널 자리와 그 그림 자리 (앱이 페이지 그림으로 바꾼다)
+    pub side_page: Option<(Rect, egui::layers::ShapeIdx)>,
 }
 
 /// UI가 프레임 사이에 기억하는 것
@@ -558,6 +560,7 @@ pub fn draw(
             _ => st.ext_panel = false,
         }
     }
+    let mut side_page = None;
     if let Some(r) = ai_rect {
         let pane = st.ai.pane;
         let body = crate::side::panel(ui, lk, pane, f, r, &mut out);
@@ -568,9 +571,20 @@ pub fn draw(
                     crate::notes::body(ui, lk, &mut st.notes, v, body, &mut out);
                 }
             }
+            (crate::side::SidePane::Web(k), _) if k < f.web_panels.len() => {
+                let (tools, page, idx) = crate::side::web_body(ui, lk, body, &mut out);
+                side_page = Some((page, idx));
+                // 웹 페이지 자리는 페이지로 마우스를 보낸다: 칩·도구 줄과 테두리만 덮개
+                covers.push(Rect::from_min_max(r.min, pos2(r.max.x, tools.max.y)));
+                covers.push(Rect::from_min_max(pos2(r.min.x, page.max.y), r.max));
+                covers.push(Rect::from_min_max(pos2(r.min.x, page.min.y), pos2(page.min.x, page.max.y)));
+                covers.push(Rect::from_min_max(pos2(page.max.x, page.min.y), pos2(r.max.x, page.max.y)));
+            }
             _ => {}
         }
-        covers.push(r);
+        if side_page.is_none() {
+            covers.push(r);
+        }
     }
     if let Some(c) = &f.info {
         covers.push(crate::info::draw(ui, lk, content, c, &mut out));
@@ -606,7 +620,7 @@ pub fn draw(
         command::draw(ui, lk, st, f, &mut out);
         covers.push(screen);
     }
-    Drawn { actions: out, content, covers }
+    Drawn { actions: out, content, covers, side_page }
 }
 
 /// 페이지를 그린 뒤: 둥근 모서리, 링크 주소 풍선, 팔레트 붙일 자리
@@ -1907,6 +1921,7 @@ pub(crate) mod tests {
         pub covers: Vec<Rect>,
         /// (글, 자리, 잘라 그리는 자리)
         pub texts: Vec<(String, Rect, Rect)>,
+        pub side_page: Option<(Rect, egui::layers::ShapeIdx)>,
     }
 
     impl Shot {
@@ -2067,13 +2082,15 @@ pub(crate) mod tests {
                 events,
                 ..Default::default()
             };
-            let mut shot = Shot { content: Rect::NOTHING, actions: vec![], covers: vec![], texts: vec![] };
+            let mut shot =
+                Shot { content: Rect::NOTHING, actions: vec![], covers: vec![], texts: vec![], side_page: None };
             // 앱과 같게 뿌리 Ui에 바로 그린다 (egui_glow의 `run`이 `run_ui`를 부른다)
             let mut out = ctx.run_ui(input, |ui| {
                 let d = draw(ui, &pal, st, &f, &mut |_, _, _| Painted::default());
                 shot.content = d.content;
                 shot.covers = d.covers;
                 shot.actions = d.actions;
+                shot.side_page = d.side_page;
             });
             // 그리는 쪽(GPU)이 없으니 글꼴 텍스처 갱신은 버린다 (egui 0.37은 처리하지 않은 갱신을 버리면 멈춘다)
             out.textures_delta.clear();
@@ -2431,6 +2448,40 @@ pub(crate) mod tests {
         let open = shot.visible("열기").expect("열기");
         let a = acts(&frames_tabs(size, &mut st, &tabs, click_at(open.center()), &tw));
         assert!(a.contains(&Action::Command(Command::OpenNoteSource(7))), "{a:?}");
+    }
+
+    #[test]
+    fn web_pane_reserves_page_and_tools() {
+        use crate::side::{SidePane, WebPanelView};
+        let tabs = three();
+        let size = egui::vec2(1280.0, 800.0);
+        let webs: &'static [WebPanelView] =
+            Box::leak(Box::new([WebPanelView { title: "날씨".into(), url: "https://w.test/".into() }]));
+        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
+        st.ai.open = true;
+        st.ai.pane = SidePane::Web(0);
+        let tw = |f: &mut Frame<'_>| f.web_panels = webs;
+        let mut d = None;
+        let shots = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &tw);
+        let shot = &shots[1];
+        // 페이지 자리: 본 페이지와 겹치지 않고, 그 자리는 덮개가 아니다 (페이지로 마우스가 간다)
+        let (r, _) = shot.side_page.expect("웹 패널 자리");
+        assert!(!r.intersects(shot.content), "{r:?} {:?}", shot.content);
+        assert!(r.width() > 300.0 && r.height() > 500.0, "{r:?}");
+        assert!(!shot.covers.iter().any(|c| c.contains(r.center())), "{:?}", shot.covers);
+        // 도구 줄: 뒤로·새로 고침·탭으로 열기
+        for (label, want) in
+            [("뒤로", Command::SideBack), ("새로 고침", Command::SideReload), ("탭으로 열기", Command::SideToTab)]
+        {
+            let b = shot.visible(label).unwrap_or_else(|| panic!("{label}"));
+            let a = acts(&frames_tabs(size, &mut st, &tabs, click_at(b.center()), &tw));
+            assert!(a.contains(&Action::Command(want.clone())), "{label}: {a:?}");
+            d = Some(b);
+        }
+        assert!(d.is_some_and(|b| b.max.y <= r.min.y), "도구 줄은 페이지 위");
+        // 메모 칸이면 자리가 없다
+        st.ai.pane = SidePane::Notes;
+        assert!(frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &tw)[1].side_page.is_none());
     }
 
     fn stacked() -> (Vec<TabView>, Vec<StackView>) {

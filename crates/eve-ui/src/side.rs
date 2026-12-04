@@ -110,6 +110,61 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, pane: SidePane, f: &Frame, rect: Rec
     Rect::from_min_max(pos2(rect.min.x, y + 1.0), rect.max)
 }
 
+/// 웹 패널 도구 줄 높이
+const TOOLS_H: f32 = 36.0;
+
+/// 웹 패널 칸: 위에 도구 줄(뒤로·새로 고침·탭으로 열기), 아래 페이지 자리.
+/// 페이지 그림은 앱이 넣는다: 그 자리를 그리기 순서 안에 잡아 두고(`ShapeIdx`) 돌려준다
+pub(crate) fn web_body(
+    ui: &mut Ui,
+    lk: &Look,
+    body: Rect,
+    out: &mut Vec<Action>,
+) -> (Rect, Rect, egui::layers::ShapeIdx) {
+    let tools = Rect::from_min_size(body.min + vec2(PAD, 4.0), vec2(body.width() - 2.0 * PAD, TOOLS_H - 8.0));
+    let mut x = tools.min.x;
+    for (icon, label, cmd) in
+        [(Icon::Back, "뒤로", Command::SideBack), (Icon::Reload, "새로 고침", Command::SideReload)]
+    {
+        let w = tool(ui, lk, pos2(x, tools.min.y), Some(icon), label, &mut || out.push(Action::Command(cmd.clone())));
+        x += w + 4.0;
+    }
+    let tab_w = text_w(ui, "탭으로 열기") + 20.0;
+    tool(ui, lk, pos2(tools.max.x - tab_w, tools.min.y), None, "탭으로 열기", &mut || {
+        out.push(Action::Command(Command::SideToTab))
+    });
+    let page = Rect::from_min_max(pos2(body.min.x + 6.0, body.min.y + TOOLS_H), body.max - vec2(6.0, 6.0));
+    // 페이지가 오기 전에는 옅은 바탕 (앱이 이 자리를 페이지로 바꾼다)
+    let idx = ui.painter().add(egui::Shape::rect_filled(page, radius::control(), lk.hover));
+    (Rect::from_min_max(body.min, pos2(body.max.x, page.min.y)), page, idx)
+}
+
+fn text_w(ui: &Ui, label: &str) -> f32 {
+    ui.painter().layout_no_wrap(label.into(), crate::tokens::font(12.0), Color32::WHITE).size().x
+}
+
+/// 도구 줄 단추 (아이콘 + 글). 폭을 돌려준다
+fn tool(ui: &mut Ui, lk: &Look, at: egui::Pos2, icon: Option<Icon>, label: &str, on: &mut dyn FnMut()) -> f32 {
+    let w = text_w(ui, label) + if icon.is_some() { 34.0 } else { 20.0 };
+    let r = Rect::from_min_size(at, vec2(w, TOOLS_H - 8.0));
+    let id = Id::unique(("eve-side-tool", label));
+    let resp = ui.interact(r, id, Sense::click());
+    let h = ui.ctx().animate_bool_with_time(id, resp.hovered(), motion::color());
+    let p = ui.painter();
+    p.rect_filled(r, radius::control(), lerp(Color32::TRANSPARENT, lk.hover, h));
+    let color = lerp(lk.text_dim, lk.text, h);
+    let mut tx = r.min.x + 10.0;
+    if let Some(icon) = icon {
+        icons::paint(p, Rect::from_center_size(pos2(r.min.x + 17.0, r.center().y), vec2(14.0, 14.0)), icon, color);
+        tx = r.min.x + 28.0;
+    }
+    p.text(pos2(tx, r.center().y), Align2::LEFT_CENTER, label, crate::tokens::font(12.0), color);
+    if resp.clicked() {
+        on();
+    }
+    w
+}
+
 /// 칩에 보일 이름: 제목, 없으면 사이트 이름
 pub(crate) fn label(w: &WebPanelView) -> String {
     if !w.title.trim().is_empty() { w.title.trim().to_string() } else { crate::chrome::short_url(&w.url) }

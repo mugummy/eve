@@ -163,6 +163,10 @@ pub enum Command {
     PinWebPanel,
     /// 웹 패널 n번을 옆 패널에서 뺀다
     UnpinWebPanel(usize),
+    /// 웹 패널: 뒤로 / 새로 고침 / 지금 주소를 탭으로 열기
+    SideBack,
+    SideReload,
+    SideToTab,
     /// 메모를 더한다 (지금 페이지 주소·제목을 붙인다)
     AddNote(String),
     /// 메모 글을 고친다 (빈 글이면 지운다)
