@@ -6,6 +6,8 @@
 //! - 필터 목록은 일주일마다 새로 받고, 컴파일한 엔진을 캐시해 다음 시작은 수 ms 안에 끝난다
 //! - 목록을 아직 못 받았으면 직접 만든 작은 기본 목록(잘 알려진 광고·추적 도메인)을 쓴다
 
+pub mod guard;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -271,7 +273,7 @@ pub fn update(dir: &Path) -> Result<usize, String> {
     Ok(got)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
