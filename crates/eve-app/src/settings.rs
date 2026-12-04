@@ -27,31 +27,45 @@ pub struct SavedTab {
     pub at: u64,
     /// OS 엔진 탭 (DRM 사이트)
     pub os: bool,
+    /// 탭 쌓기 번호 (공간의 `stacks`)
+    pub stack: Option<u32>,
 }
 
 impl SavedTab {
     pub fn new(url: &str, title: &str) -> Self {
-        SavedTab { url: url.into(), title: title.into(), at: 0, os: false }
+        SavedTab { url: url.into(), title: title.into(), at: 0, os: false, stack: None }
     }
 
     fn parse(v: &str) -> Option<Self> {
         let mut it = v.split('\t');
         let url = it.next()?.trim().to_string();
         let title = it.next().unwrap_or("").trim().to_string();
-        let at = it.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0);
-        let os = it.next().is_some_and(|x| x.trim() == "os");
-        (!url.is_empty()).then_some(SavedTab { url, title, at, os })
+        let (mut at, mut os, mut stack) = (0, false, None);
+        for x in it.map(str::trim) {
+            if x == "os" {
+                os = true;
+            } else if let Some(n) = x.strip_prefix("s=") {
+                stack = n.parse().ok();
+            } else if let Ok(n) = x.parse() {
+                at = n;
+            }
+        }
+        (!url.is_empty()).then_some(SavedTab { url, title, at, os, stack })
     }
 
     fn line(&self) -> String {
         let c = |v: &str| v.replace(['\n', '\r', '\t'], " ");
-        if self.os {
-            format!("{}\t{}\t{}\tos", c(&self.url), c(&self.title), self.at)
-        } else if self.at > 0 {
-            format!("{}\t{}\t{}", c(&self.url), c(&self.title), self.at)
-        } else {
-            format!("{}\t{}", c(&self.url), c(&self.title))
+        let mut o = format!("{}\t{}", c(&self.url), c(&self.title));
+        if self.at > 0 || self.os {
+            o += &format!("\t{}", self.at);
         }
+        if self.os {
+            o += "\tos";
+        }
+        if let Some(n) = self.stack {
+            o += &format!("\ts={n}");
+        }
+        o
     }
 }
 
@@ -72,6 +86,8 @@ pub struct SpaceCfg {
     pub dash: Dashboard,
     /// 타일로 나란히 보는 탭 번호 (2~4개, 없으면 빈 목록)
     pub tiles: Vec<usize>,
+    /// 탭 쌓기 (번호, 이름, 접힘)
+    pub stacks: Vec<(u32, String, bool)>,
     /// 타일 나눔 비율 (가로, 세로)
     pub ratio: [f32; 2],
     /// 밝기: 배경 따라 / 어둡게 / 밝게
@@ -96,6 +112,7 @@ impl SpaceCfg {
             archive: Vec::new(),
             dash: Dashboard::default(),
             tiles: Vec::new(),
+            stacks: Vec::new(),
             ratio: [0.5, 0.5],
             mode: eve_theme::ModeChoice::FollowBackground,
             accent: None,
@@ -244,6 +261,16 @@ impl Settings {
                 (Some(sp), "file") => sp.file = (!v.is_empty()).then(|| v.to_string()),
                 (Some(sp), "tab") => sp.tabs.extend(SavedTab::parse(v)),
                 (Some(sp), "archived") => sp.archive.extend(SavedTab::parse(v)),
+                (Some(sp), "stack") => {
+                    let f: Vec<&str> = v.split('\t').collect();
+                    if let [id, name, folded] = f[..]
+                        && let Ok(id) = id.trim().parse::<u32>()
+                        && sp.stacks.len() < 100
+                    {
+                        let name: String = name.trim().chars().take(40).collect();
+                        sp.stacks.push((id, name, folded.trim() == "1"));
+                    }
+                }
                 (Some(sp), "active") => sp.active = v.parse().unwrap_or(0),
                 (Some(sp), "tiles") => sp.tiles = v.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
                 (Some(sp), "ratio") => {
@@ -404,6 +431,9 @@ impl Settings {
             for t in &sp.archive {
                 o += &format!("archived={}\n", t.line());
             }
+            for (id, name, folded) in &sp.stacks {
+                o += &format!("stack={id}\t{}\t{}\n", name.replace(['\n', '\r', '\t'], " "), u8::from(*folded));
+            }
             if !sp.tiles.is_empty() {
                 let list: Vec<String> = sp.tiles.iter().map(|t| t.to_string()).collect();
                 o += &format!("tiles={}\nratio={:.3},{:.3}\n", list.join(","), sp.ratio[0], sp.ratio[1]);
@@ -473,6 +503,24 @@ pub fn write(dir: &Path, name: &str, text: &str) -> io::Result<()> {
 mod tests {
 
     #[test]
+    fn stacks_round_trip() {
+        let mut s = Settings::default();
+        let mut a = SavedTab::new("https://a.test/", "A");
+        a.stack = Some(3);
+        let mut b = SavedTab::new("https://b.test/", "B");
+        b.stack = Some(3);
+        s.spaces[0].tabs = vec![a, b, SavedTab::new("https://c.test/", "C")];
+        s.spaces[0].stacks = vec![(3, "읽을 거리".into(), true)];
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.spaces[0].tabs.iter().map(|t| t.stack).collect::<Vec<_>>(), [Some(3), Some(3), None]);
+        assert_eq!(back.spaces[0].stacks, [(3, "읽을 거리".to_string(), true)]);
+        let old = Settings::parse("[space]\ntab=https://a.test/\tA\n");
+        assert!(old.spaces[0].tabs[0].stack.is_none() && old.spaces[0].stacks.is_empty(), "옛 파일");
+        let bad = Settings::parse("[space]\nstack=x:y:1\nstack=5\n");
+        assert!(bad.spaces[0].stacks.is_empty(), "잘못된 줄은 버린다");
+    }
+
+    #[test]
     fn old_settings_file_shows_engine_notice_once() {
         // 0.1.0(Servo)이 쓴 파일에는 engine_notice가 없다 → 한 번 알린다
         let old = "sidebar=1\nfocus=0\nglass=1\nshield=1\nweb_dark=0\n";
@@ -504,7 +552,10 @@ mod tests {
 
     #[test]
     fn os_engine_tab_round_trips() {
-        let t = SavedTab { url: "https://www.netflix.com/".into(), title: "넷플릭스".into(), at: 0, os: true };
+        let t =
+            SavedTab {
+                url: "https://www.netflix.com/".into(), title: "넷플릭스".into(), at: 0, os: true, stack: None
+            };
         assert_eq!(t.line(), "https://www.netflix.com/\t넷플릭스\t0\tos");
         assert_eq!(SavedTab::parse(&t.line()), Some(t));
         // 예전 줄은 크롬 엔진
@@ -524,8 +575,13 @@ mod tests {
         let mut work = SpaceCfg::new("업무", "file");
         work.file = Some("C:\\사진\\산.jpg".into());
         work.tabs = vec![SavedTab::new("https://github.com/", "GitHub"), SavedTab::new("https://servo.org/", "")];
-        work.archive =
-            vec![SavedTab { url: "https://old.test/".into(), title: "옛 탭".into(), at: 1_790_000_000, os: false }];
+        work.archive = vec![SavedTab {
+            url: "https://old.test/".into(),
+            title: "옛 탭".into(),
+            at: 1_790_000_000,
+            os: false,
+            stack: None,
+        }];
         s.show_memory = false;
         s.sleep_after_min = 15;
         s.shield = false;

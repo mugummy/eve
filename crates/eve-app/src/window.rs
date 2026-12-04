@@ -299,6 +299,8 @@ struct Space {
     hue: f64,
     spec: Option<eve_theme::ThemeSpec>,
     glow: Vec<(u8, u8, u8)>,
+    /// 탭 쌓기 (이름·접힘). 탭은 `Tab::stack`으로 가리킨다
+    stacks: Vec<eve_ui::chrome::StackView>,
 }
 
 impl Space {
@@ -342,6 +344,7 @@ impl Space {
             hue: 262.0,
             spec: None,
             glow: Vec::new(),
+            stacks: Vec::new(),
         }
     }
 }
@@ -744,6 +747,7 @@ impl Browser {
                         let mut tab = Tab::asleep(id, t.url.clone(), t.title.clone());
                         // OS 엔진 탭은 깨울 때 OS 엔진으로 (지원하지 않는 OS면 크롬 엔진으로)
                         tab.os_want = t.os;
+                        tab.stack = t.stack.filter(|n| sp.stacks.iter().any(|s| s.0 == *n));
                         tab
                     })
                     .collect();
@@ -761,6 +765,15 @@ impl Browser {
                     hue: sp.hue,
                     spec: sp.spec,
                     glow: sp.glow.clone(),
+                    stacks: sp
+                        .stacks
+                        .iter()
+                        .map(|(id, name, collapsed)| eve_ui::chrome::StackView {
+                            id: *id,
+                            name: name.clone(),
+                            collapsed: *collapsed,
+                        })
+                        .collect(),
                     ..Space::new(sp.name.clone(), sp.theme.clone())
                 }
             })
@@ -1349,7 +1362,16 @@ impl Browser {
                     theme: look.theme,
                     file: look.file,
                     active,
-                    tabs: kept.iter().map(|t| SavedTab { os: t.os_want, ..SavedTab::new(&t.url, &t.title) }).collect(),
+                    tabs: kept
+                        .iter()
+                        .map(|t| SavedTab { os: t.os_want, stack: t.stack, ..SavedTab::new(&t.url, &t.title) })
+                        .collect(),
+                    stacks: sp
+                        .stacks
+                        .iter()
+                        .filter(|s| kept.iter().any(|t| t.stack == Some(s.id)))
+                        .map(|s| (s.id, s.name.clone(), s.collapsed))
+                        .collect(),
                     archive: sp.archive.clone(),
                     dash: sp.dash.clone(),
                     tiles: if tiles.len() >= 2 { tiles } else { Vec::new() },
@@ -1486,7 +1508,7 @@ impl Browser {
         let mut closed = None;
         let push = |archive: &mut Vec<SavedTab>, t: &Tab| {
             if !t.is_blank() {
-                archive.push(SavedTab { url: t.url.clone(), title: t.title.clone(), at, os: false });
+                archive.push(SavedTab { url: t.url.clone(), title: t.title.clone(), at, os: false, stack: None });
                 if archive.len() > ARCHIVE_MAX {
                     archive.remove(0);
                 }
@@ -2394,6 +2416,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         }
 
         self.sync_favicons();
+        self.fix_tab_stacks();
         let tabs: Vec<TabView> = (0..self.tabs.len())
             .map(|i| {
                 let t = &self.tabs[i];
@@ -2401,6 +2424,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                     icon: self.favicons.get(&t.id).map(|(_, tex)| tex.id()),
                     audible: self.pages.state(t.id).is_some_and(|s| tabs::audible(s, self.probes.get(&t.id))),
                     muted: self.muted.contains(&t.id),
+                    stack: t.stack,
                     title: t.title.clone(),
                     url: t.url.clone(),
                     loading: self.pages.state(t.id).is_some_and(|s| s.loading),
@@ -2493,7 +2517,9 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         let see_through = self.chrome.glass && self.glass_ok;
         // 창 유리: 페이지 모서리를 둥글게 깎는다 (그 밖으로 바탕화면이 비친다)
         let corner = if see_through { eve_ui::tokens::radius::page() } else { 0.0 };
+        let stacks = self.spaces[self.cur_space].stacks.clone();
         let frame = Frame {
+            stacks: &stacks,
             see_through,
             desk: if see_through { self.desk.as_ref() } else { None },
             info: self.upd.card.clone(),
@@ -2707,6 +2733,10 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             Action::MoveTab { from, to } => {
                 // 타일은 TabId로 기억하므로 그대로 둔다
                 self.active = tabs::move_item(&mut self.tabs, from, to, self.active);
+                let mut ids: Vec<Option<u32>> = self.tabs.iter().map(|t| t.stack).collect();
+                let at = to.min(ids.len().saturating_sub(1));
+                tabs::after_move(&mut ids, at);
+                self.set_stack_ids(&ids);
             }
             Action::ToggleMute(i) => {
                 if let Some(t) = self.tabs.get(i).map(|t| t.id) {
@@ -2857,6 +2887,24 @@ impl Browser {
                 self.dash_ui.edit = true;
             }
             Command::TileWith(i) => self.tile_with(i),
+            Command::StackTabs { from, onto } => self.stack_tabs(from, onto),
+            Command::Unstack(i) => {
+                let mut ids: Vec<Option<u32>> = self.tabs.iter().map(|t| t.stack).collect();
+                let (order, active) = tabs::unstack(&mut ids, i, self.active);
+                tabs::apply_order(&mut self.tabs, &order);
+                self.active = active;
+                self.set_stack_ids(&ids);
+            }
+            Command::ToggleStack(id) => {
+                if let Some(s) = self.spaces[self.cur_space].stacks.iter_mut().find(|s| s.id == id) {
+                    s.collapsed = !s.collapsed;
+                }
+            }
+            Command::RenameStack(id, name) => {
+                if let Some(s) = self.spaces[self.cur_space].stacks.iter_mut().find(|s| s.id == id) {
+                    s.name = name.chars().take(40).collect();
+                }
+            }
             Command::Untile => self.tiles.clear(),
             Command::Peek(u) => match Url::parse(&resolve_input(&u)) {
                 Ok(url) => self.open_peek(url),
@@ -3096,6 +3144,47 @@ impl Browser {
     }
 
     /// 지금 탭 옆에 `i`번째 탭을 타일로 놓는다 (최대 4개). 페이지마다 텍스처가 따로라 다시 열 필요가 없다
+    /// `from` 탭을 `onto` 탭과 쌓는다 (새 쌓기 이름은 `onto`의 사이트 이름)
+    fn stack_tabs(&mut self, from: usize, onto: usize) {
+        if from >= self.tabs.len() || onto >= self.tabs.len() || from == onto {
+            return;
+        }
+        let stacks = &self.spaces[self.cur_space].stacks;
+        let new_id = stacks.iter().map(|s| s.id).max().map_or(1, |m| m + 1);
+        let fresh = self.tabs[onto].stack.is_none();
+        let name = Url::parse(&self.tabs[onto].url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+            .unwrap_or_else(|| "쌓기".into());
+        let mut ids: Vec<Option<u32>> = self.tabs.iter().map(|t| t.stack).collect();
+        let (order, active) = tabs::stack_onto(&mut ids, from, onto, new_id, self.active);
+        tabs::apply_order(&mut self.tabs, &order);
+        self.active = active;
+        if fresh {
+            self.spaces[self.cur_space].stacks.push(eve_ui::chrome::StackView { id: new_id, name, collapsed: false });
+        }
+        self.set_stack_ids(&ids);
+    }
+
+    /// 탭마다 쌓기 번호를 넣고 바로잡는다
+    fn set_stack_ids(&mut self, ids: &[Option<u32>]) {
+        for (t, id) in self.tabs.iter_mut().zip(ids) {
+            t.stack = *id;
+        }
+        self.fix_tab_stacks();
+        self.window.request_redraw();
+    }
+
+    /// 쌓기를 바로잡고(떨어진 구성·혼자 남은 쌓기 풀기) 쓰지 않는 쌓기 정보를 지운다
+    fn fix_tab_stacks(&mut self) {
+        let mut ids: Vec<Option<u32>> = self.tabs.iter().map(|t| t.stack).collect();
+        tabs::fix_stacks(&mut ids);
+        for (t, id) in self.tabs.iter_mut().zip(&ids) {
+            t.stack = *id;
+        }
+        self.spaces[self.cur_space].stacks.retain(|s| ids.contains(&Some(s.id)));
+    }
+
     fn tile_with(&mut self, i: usize) {
         let (Some(a), Some(b)) = (self.tabs.get(self.active).map(|t| t.id), self.tabs.get(i).map(|t| t.id)) else {
             return;

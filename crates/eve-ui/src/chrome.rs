@@ -67,6 +67,52 @@ pub struct TabView {
     /// 소리가 나는 탭 / 소리를 끈 탭 (탭에 스피커, 누르면 끄고 켠다)
     pub audible: bool,
     pub muted: bool,
+    /// 쌓기 (같은 쌓기의 탭은 늘 붙어 있다)
+    pub stack: Option<u32>,
+}
+
+/// 탭 쌓기 하나
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StackView {
+    pub id: u32,
+    pub name: String,
+    pub collapsed: bool,
+}
+
+/// 세로 탭 목록의 한 줄
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Tab {
+        i: usize,
+        indent: bool,
+    },
+    /// 쌓기 머리 줄 (`first`: 첫 구성 탭 번호)
+    Stack {
+        id: u32,
+        count: usize,
+        first: usize,
+    },
+}
+
+/// 세로 탭 목록에 그릴 줄들. 쌓기마다 머리 줄, 펼친 쌓기는 그 아래 들여 쓴 탭들.
+/// 접힌 쌓기라도 지금 탭이 들어 있으면 펼친다 (지금 탭이 늘 보이게). 쌓기 정보가 없는 쌓기는 그냥 탭으로
+pub fn tab_rows(tabs: &[TabView], stacks: &[StackView], active: usize) -> Vec<Row> {
+    let mut out = Vec::with_capacity(tabs.len() + stacks.len());
+    let mut i = 0;
+    while i < tabs.len() {
+        let Some(sv) = tabs[i].stack.and_then(|id| stacks.iter().find(|s| s.id == id)) else {
+            out.push(Row::Tab { i, indent: false });
+            i += 1;
+            continue;
+        };
+        let end = (i..tabs.len()).find(|&k| tabs[k].stack != Some(sv.id)).unwrap_or(tabs.len());
+        out.push(Row::Stack { id: sv.id, count: end - i, first: i });
+        if !sv.collapsed || (i..end).contains(&active) {
+            out.extend((i..end).map(|k| Row::Tab { i: k, indent: true }));
+        }
+        i = end;
+    }
+    out
 }
 
 impl TabView {
@@ -96,6 +142,8 @@ impl TabView {
 /// 화면에 그릴 정보 (매 프레임 앱이 만든다)
 pub struct Frame<'a> {
     pub tabs: &'a [TabView],
+    /// 탭 쌓기 (이름·접힘)
+    pub stacks: &'a [StackView],
     pub active: usize,
     pub can_go_back: bool,
     pub can_go_forward: bool,
@@ -933,7 +981,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
         if resp.middle_clicked() {
             out.push(Action::Close(i));
         }
-        tab_menu(&resp, i, i == f.active, t.lamp == Lamp::Asleep, out);
+        tab_menu(&resp, i, i == f.active, t.lamp == Lamp::Asleep, t.stack.is_some(), out);
         y += tile + space::S;
     }
     let add = Rect::from_min_size(pos2(x - tile / 2.0, y), vec2(tile, tile));
@@ -1140,32 +1188,49 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     space_tabs(ui, pal, st, f, Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), 28.0)), out);
     y += 28.0 + space::S;
 
-    // 탭 목록 (행 32px). 선택 강조가 미끄러진다
+    // 탭 목록 (행 32px). 선택 강조가 미끄러진다. 쌓기는 머리 줄 + 들여 쓴 탭
     let row_h = layout::TAB_ROW;
+    let lines = tab_rows(f.tabs, f.stacks, f.active);
+    let at = lines.iter().position(|r| matches!(r, Row::Tab { i, .. } if *i == f.active));
+    let indent_of = |k: usize| matches!(lines.get(k), Some(Row::Tab { indent: true, .. }));
     let hl_y = ui.ctx().animate_value_with_time(
         Id::unique("eve-side-hl"),
-        y + f.active as f32 * (row_h + 2.0),
+        y + at.unwrap_or(0) as f32 * (row_h + 2.0),
         motion::medium(),
     );
-    if !f.tabs.is_empty() {
-        let hl = Rect::from_min_size(pos2(inner.min.x, hl_y), vec2(inner.width(), row_h));
+    if let Some(k) = at {
+        let dx = if indent_of(k) { STACK_INDENT } else { 0.0 };
+        let hl = Rect::from_min_size(pos2(inner.min.x + dx, hl_y), vec2(inner.width() - dx, row_h));
         ui.painter().rect_filled(hl, radius::control(), pal.selected);
         ui.painter().rect_stroke(hl, radius::control(), Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     }
     let list_bottom = inner.max.y - 32.0 - space::S;
     let mut rows = Vec::new();
-    for (i, t) in f.tabs.iter().enumerate() {
+    for line in &lines {
         let r = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), row_h));
         if r.max.y > list_bottom - row_h {
             break;
         }
-        let hit = tab_row(ui, pal, r, i, t, i == f.active, st.drag == Some(i), out);
-        if hit.drag {
-            st.drag = Some(i);
-        } else if hit.clicked {
-            out.push(Action::Activate(i));
+        match *line {
+            Row::Stack { id, count, first } => {
+                let name = f.stacks.iter().find(|s| s.id == id).map_or("", |s| s.name.as_str());
+                let open = lines.iter().any(|l| matches!(l, Row::Tab { i, indent: true } if *i == first));
+                if stack_row(ui, pal, r, id, name, count, open) {
+                    out.push(Action::Command(Command::ToggleStack(id)));
+                }
+            }
+            Row::Tab { i, indent } => {
+                let r = if indent { Rect::from_min_max(pos2(r.min.x + STACK_INDENT, r.min.y), r.max) } else { r };
+                let t = &f.tabs[i];
+                let hit = tab_row(ui, pal, r, i, t, i == f.active, st.drag == Some(i), out);
+                if hit.drag {
+                    st.drag = Some(i);
+                } else if hit.clicked {
+                    out.push(Action::Activate(i));
+                }
+                rows.push((i, r));
+            }
         }
-        rows.push((i, r));
         y += row_h + 2.0;
     }
     tab_drag(ui, pal, st, &rows, true, out);
@@ -1335,6 +1400,11 @@ fn tab_drag(
         return;
     }
     st.drag = None;
+    if let DropAt::Onto(k) = slot
+        && rows[k].0 != from
+    {
+        out.push(Action::Command(Command::StackTabs { from, onto: rows[k].0 }));
+    }
     if let DropAt::Between(k) = slot {
         // 목록의 k번 앞 = 탭 번호로는 rows[k]의 탭 앞 (끝이면 마지막 탭 뒤)
         let before = rows.get(k).map_or_else(|| rows.last().map_or(0, |r| r.0 + 1), |r| r.0);
@@ -1343,6 +1413,52 @@ fn tab_drag(
             out.push(Action::MoveTab { from, to });
         }
     }
+}
+
+/// 상단 탭의 쌓기 칩 오른쪽 끝 구성 수 배지 (마우스를 올리면 닫기 단추에 자리를 내준다)
+fn stack_badge(ui: &Ui, pal: &Look, r: Rect, count: usize) {
+    if ui.rect_contains_pointer(r) {
+        return;
+    }
+    let p = ui.painter();
+    let g = p.layout_no_wrap(count.to_string(), crate::tokens::font(10.0), pal.on_accent);
+    let w = (g.size().x + 10.0).max(18.0);
+    let b = Rect::from_min_size(pos2(r.max.x - 8.0 - w, r.center().y - 8.0), vec2(w, 16.0));
+    p.rect_filled(b, 8.0_f32, pal.accent);
+    p.galley(b.center() - g.size() / 2.0, g, pal.on_accent);
+}
+
+/// 쌓기 안 탭의 들여쓰기
+const STACK_INDENT: f32 = 14.0;
+
+/// 쌓기 머리 줄: 접힘 표시(삼각형)·이름·구성 수. 누르면 true (접고 펴기)
+fn stack_row(ui: &mut Ui, pal: &Look, r: Rect, id: u32, name: &str, count: usize, open: bool) -> bool {
+    let resp = ui.interact(r, Id::unique(("eve-stack", id)), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(r, radius::control(), pal.hover);
+    }
+    let c = pos2(r.min.x + 12.0, r.center().y);
+    let tri = if open {
+        vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)]
+    } else {
+        vec![c + vec2(-2.0, -4.0), c + vec2(3.0, 0.0), c + vec2(-2.0, 4.0)]
+    };
+    p.add(egui::Shape::convex_polygon(tri, pal.text_dim, Stroke::NONE));
+    let g = p.layout_no_wrap(count.to_string(), crate::tokens::font(11.0), pal.text_faint);
+    let badge = Rect::from_center_size(pos2(r.max.x - 16.0, r.center().y), vec2((g.size().x + 10.0).max(18.0), 16.0));
+    p.rect_filled(badge, 8.0_f32, pal.hover);
+    p.galley(badge.center() - g.size() / 2.0, g, pal.text_faint);
+    let tr = Rect::from_min_max(pos2(r.min.x + 24.0, r.min.y), pos2(badge.min.x - 6.0, r.max.y));
+    let label = if name.is_empty() { "쌓기" } else { name };
+    p.with_clip_rect(tr).text(
+        pos2(tr.min.x, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        crate::tokens::font(12.5),
+        pal.text_dim,
+    );
+    resp.on_hover_text(if open { "쌓기 접기" } else { "쌓기 펼치기" }).clicked()
 }
 
 /// 탭 행을 누른 결과
@@ -1440,13 +1556,17 @@ fn tab_row(
         out.push(Action::Close(i));
         return TabHit::default();
     }
-    tab_menu(&resp, i, active, t.lamp == Lamp::Asleep, out);
+    tab_menu(&resp, i, active, t.lamp == Lamp::Asleep, t.stack.is_some(), out);
     TabHit { clicked: resp.clicked(), drag: resp.drag_started_by(egui::PointerButton::Primary) }
 }
 
 /// 탭 오른쪽 클릭 메뉴
-fn tab_menu(resp: &egui::Response, i: usize, active: bool, asleep: bool, out: &mut Vec<Action>) {
+fn tab_menu(resp: &egui::Response, i: usize, active: bool, asleep: bool, stacked: bool, out: &mut Vec<Action>) {
     resp.context_menu(|ui| {
+        if stacked && ui.button("쌓기에서 빼기").clicked() {
+            out.push(Action::Command(Command::Unstack(i)));
+            ui.close();
+        }
         if !active && !asleep && ui.button("탭 재우기").clicked() {
             out.push(Action::Command(Command::SleepTab(i)));
             ui.close();
@@ -1568,14 +1688,26 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
     // 탭: 폭 96~200px, 남는 자리에 맞춰 줄어든다 (탭 사이 간격 4px까지 계산).
     // 그래도 다 안 들어가면 지금 탭이 늘 보이도록 보이는 범위를 옮긴다
     let gap = 4.0;
-    let n = f.tabs.len().max(1);
+    // 쌓기는 칩 하나: 지금 탭이 든 쌓기면 지금 탭, 아니면 첫 탭. (보일 탭 번호, 쌓기 구성 수)
+    let mut chips: Vec<(usize, usize)> = Vec::new();
+    for line in tab_rows(f.tabs, f.stacks, usize::MAX) {
+        match line {
+            Row::Tab { i, .. } => chips.push((i, 1)),
+            Row::Stack { count, first, .. } => {
+                let shown = if (first..first + count).contains(&f.active) { f.active } else { first };
+                chips.push((shown, count));
+            }
+        }
+    }
+    let at = chips.iter().position(|c| c.0 == f.active).unwrap_or(0);
+    let n = chips.len().max(1);
     let avail = (right - x - 36.0).max(60.0);
     let tw = ((avail - gap * (n as f32 - 1.0)) / n as f32).clamp(96.0, 200.0).min(avail);
     let fit = (((avail + gap) / (tw + gap)).floor() as usize).max(1);
-    let first = if f.active >= fit { f.active + 1 - fit } else { 0 };
+    let first = if at >= fit { at + 1 - fit } else { 0 };
     let hl_x = ui.ctx().animate_value_with_time(
         Id::unique("eve-top-hl"),
-        x + (f.active.saturating_sub(first)) as f32 * (tw + gap),
+        x + (at.saturating_sub(first)) as f32 * (tw + gap),
         motion::medium(),
     );
     let h = 32.0;
@@ -1586,9 +1718,13 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
         ui.painter().rect_stroke(hl, radius::control(), Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     }
     let mut rows = Vec::new();
-    for (i, t) in f.tabs.iter().enumerate().skip(first).take(fit) {
+    for &(i, count) in chips.iter().skip(first).take(fit) {
+        let t = &f.tabs[i];
         let r = Rect::from_min_size(pos2(x, ty), vec2(tw, h));
         let hit = tab_row(ui, pal, r, i, t, i == f.active, st.drag == Some(i), out);
+        if count > 1 {
+            stack_badge(ui, pal, r, count);
+        }
         if hit.drag {
             st.drag = Some(i);
         } else if hit.clicked {
@@ -1661,6 +1797,7 @@ pub(crate) mod tests {
             icon: None,
             audible: false,
             muted: false,
+            stack: None,
         }
     }
 
@@ -1748,7 +1885,7 @@ pub(crate) mod tests {
         tweak: &dyn Fn(&mut Frame<'_>),
     ) -> Vec<Shot> {
         let tabs = vec![tab("GitHub", "https://github.com/"), tab("", "https://ko.wikipedia.org/wiki/Rust")];
-        frames_core(size, st, downloads, settings, ext, os_engine, &tabs, inputs, tweak)
+        frames_core(size, st, downloads, settings, ext, os_engine, &tabs, &[], inputs, tweak)
     }
 
     /// 탭 목록까지 정해서 그린다
@@ -1759,7 +1896,24 @@ pub(crate) mod tests {
         inputs: Vec<Vec<egui::Event>>,
         tweak: &dyn Fn(&mut Frame<'_>),
     ) -> Vec<Shot> {
-        frames_core(size, st, None, None, None, None, tabs, inputs, tweak)
+        frames_stacks(size, st, tabs, &[], 0, inputs, tweak)
+    }
+
+    /// 탭 목록·쌓기·지금 탭까지 정해서 그린다
+    pub(crate) fn frames_stacks(
+        size: egui::Vec2,
+        st: &mut ChromeState,
+        tabs: &[TabView],
+        stacks: &[StackView],
+        active: usize,
+        inputs: Vec<Vec<egui::Event>>,
+        tweak: &dyn Fn(&mut Frame<'_>),
+    ) -> Vec<Shot> {
+        let t = |f: &mut Frame<'_>| {
+            f.active = active;
+            tweak(f)
+        };
+        frames_core(size, st, None, None, None, None, tabs, stacks, inputs, &t)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1771,6 +1925,7 @@ pub(crate) mod tests {
         ext: Option<&crate::extbar::ExtBarView>,
         os_engine: Option<&str>,
         tabs: &[TabView],
+        stacks: &[StackView],
         inputs: Vec<Vec<egui::Event>>,
         tweak: &dyn Fn(&mut Frame<'_>),
     ) -> Vec<Shot> {
@@ -1782,6 +1937,7 @@ pub(crate) mod tests {
         let spaces = vec!["개인".to_string()];
         let f = Frame {
             tabs,
+            stacks,
             active: 0,
             can_go_back: true,
             can_go_forward: false,
@@ -2064,5 +2220,66 @@ pub(crate) mod tests {
         let a = acts(&shots);
         assert!(!a.iter().any(|x| matches!(x, Action::MoveTab { .. } | Action::Activate(_))), "{a:?}");
         assert!(st.drag.is_none(), "Esc 뒤에는 끄는 중이 아니다");
+    }
+
+    fn stacked() -> (Vec<TabView>, Vec<StackView>) {
+        let mut t = vec![
+            tab("하나", "https://a.test/"),
+            tab("둘", "https://b.test/"),
+            tab("셋", "https://c.test/"),
+            tab("넷", "https://d.test/"),
+        ];
+        t[1].stack = Some(7);
+        t[2].stack = Some(7);
+        (t, vec![StackView { id: 7, name: "읽을 거리".into(), collapsed: true }])
+    }
+
+    #[test]
+    fn tab_rows_fold_stacks_but_show_the_active_tab() {
+        let (t, mut s) = stacked();
+        let head = Row::Stack { id: 7, count: 2, first: 1 };
+        assert_eq!(tab_rows(&t, &s, 0), [Row::Tab { i: 0, indent: false }, head, Row::Tab { i: 3, indent: false }]);
+        let open = vec![
+            Row::Tab { i: 0, indent: false },
+            head,
+            Row::Tab { i: 1, indent: true },
+            Row::Tab { i: 2, indent: true },
+            Row::Tab { i: 3, indent: false },
+        ];
+        assert_eq!(tab_rows(&t, &s, 2), open, "지금 탭이 든 쌓기는 접혀 있어도 펼친다");
+        s[0].collapsed = false;
+        assert_eq!(tab_rows(&t, &s, 0), open);
+        assert_eq!(tab_rows(&t, &[], 0).len(), 4, "쌓기 정보가 없으면 그냥 탭");
+    }
+
+    #[test]
+    fn sidebar_stack_header_toggles_and_drop_onto_stacks() {
+        let (t, s) = stacked();
+        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
+        let first = frames_stacks(egui::vec2(1280.0, 800.0), &mut st, &t, &s, 0, vec![vec![]; 2], &|_| {});
+        let head = first[1].visible("읽을 거리").expect("쌓기 줄");
+        assert!(first[1].visible("2").is_some(), "구성 수");
+        assert!(first[1].visible("둘").is_none(), "접힌 쌓기의 탭은 숨는다");
+        let shots = frames_stacks(egui::vec2(1280.0, 800.0), &mut st, &t, &s, 0, click_at(head.center()), &|_| {});
+        assert!(acts(&shots).contains(&Action::Command(Command::ToggleStack(7))));
+        // "하나"를 "넷" 가운데에 놓으면 쌓기
+        let a = first[1].visible("하나").expect("하나").center();
+        let d = first[1].visible("넷").expect("넷").center();
+        let shots = frames_stacks(egui::vec2(1280.0, 800.0), &mut st, &t, &s, 0, drag_events(a, d, false), &|_| {});
+        let got = acts(&shots);
+        assert!(got.contains(&Action::Command(Command::StackTabs { from: 0, onto: 3 })), "{got:?}");
+    }
+
+    #[test]
+    fn top_strip_shows_one_chip_per_stack() {
+        let (t, s) = stacked();
+        let mut st = ChromeState { layout: TabLayout::Top, ..Default::default() };
+        let shots = frames_stacks(egui::vec2(1280.0, 800.0), &mut st, &t, &s, 0, vec![vec![]; 2], &|_| {});
+        let last = &shots[1];
+        assert!(last.visible("둘").is_some(), "쌓기의 첫 탭");
+        assert!(last.visible("셋").is_none(), "나머지는 칩 안에");
+        assert!(last.visible("2").is_some(), "수 배지");
+        let shots = frames_stacks(egui::vec2(1280.0, 800.0), &mut st, &t, &s, 2, vec![vec![]; 2], &|_| {});
+        assert!(shots[1].visible("셋").is_some() && shots[1].visible("둘").is_none(), "지금 탭이 쌓기 칩에 보인다");
     }
 }

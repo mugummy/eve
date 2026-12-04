@@ -35,6 +35,17 @@ pub enum Command {
     EditDashboard,
     /// 지금 탭 옆에 이 탭을 타일로
     TileWith(usize),
+    /// `from` 탭을 `onto` 탭과 쌓는다 (`onto`가 쌓기면 그 쌓기에 더한다)
+    StackTabs {
+        from: usize,
+        onto: usize,
+    },
+    /// 탭을 쌓기에서 뺀다
+    Unstack(usize),
+    /// 쌓기를 접고 편다
+    ToggleStack(u32),
+    /// 쌓기 이름 바꾸기
+    RenameStack(u32, String),
     Untile,
     /// 이 주소를 미리보기(Peek)로
     Peek(String),
@@ -401,6 +412,37 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             return items;
         }
     }
+    if let Some(rest) = q.strip_prefix("쌓기 이름 ").or_else(|| q.strip_prefix("stack name ")) {
+        let name: String = rest.trim().chars().take(40).collect();
+        if let (Some(id), false) = (f.tabs.get(f.active).and_then(|t| t.stack), name.is_empty()) {
+            push(
+                &mut items,
+                "",
+                format!("쌓기 이름을 «{name}»(으)로"),
+                String::new(),
+                String::new(),
+                Some(Icon::Folder),
+                Run::Act(Action::Command(Command::RenameStack(id, name))),
+            );
+        }
+        return items;
+    }
+    if let Some(rest) = q.strip_prefix("쌓기 ").or_else(|| q.strip_prefix("stack ")) {
+        for (i, t) in f.tabs.iter().enumerate() {
+            if i != f.active && score(rest, t.label()).or_else(|| score(rest, &t.url)).is_some() {
+                push(
+                    &mut items,
+                    "",
+                    format!("이 탭과 쌓기: {}", t.label()),
+                    crate::chrome::short_url(&t.url),
+                    String::new(),
+                    Some(Icon::Folder),
+                    Run::Act(Action::Command(Command::StackTabs { from: f.active, onto: i })),
+                );
+            }
+        }
+        return items;
+    }
     if let Some(rest) = q.strip_prefix("타일 ").or_else(|| q.strip_prefix("tile ")) {
         for (i, t) in f.tabs.iter().enumerate() {
             if i != f.active && score(rest, t.label()).or_else(|| score(rest, &t.url)).is_some() {
@@ -724,6 +766,7 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
         ),
         c("대시보드 편집", "dashboard widget 위젯 새 탭", "", Icon::Edit, cmd(Command::EditDashboard)),
         c("다른 탭과 나란히 보기 (타일)", "tile split 분할 나란히", "", Icon::Split, Run::Prefill("타일 ")),
+        c("다른 탭과 쌓기", "stack group 쌓기 묶기 그룹", "", Icon::Folder, Run::Prefill("쌓기 ")),
         c("링크 미리보기 (Peek)", "peek preview 미리보기", "Shift+클릭", Icon::Search, Run::Prefill("미리보기 ")),
         c("안 쓰는 탭 모두 재우기", "sleep memory 메모리 절약", "", Icon::Collapse, cmd(Command::SleepUnused)),
         c(
@@ -996,6 +1039,10 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             cmd(Command::OpenInDefaultBrowser),
         ));
     }
+    if f.tabs.get(f.active).is_some_and(|t| t.stack.is_some()) {
+        cmds.push(c("쌓기에서 빼기", "unstack 쌓기에서 빼기 풀기", "", Icon::Folder, cmd(Command::Unstack(f.active))));
+        cmds.push(c("쌓기 이름 바꾸기", "rename stack 쌓기 이름", "", Icon::Folder, Run::Prefill("쌓기 이름 ")));
+    }
     if f.tiled {
         cmds.push(c("타일 해제", "untile split 분할", "", Icon::Split, cmd(Command::Untile)));
     }
@@ -1266,6 +1313,7 @@ mod tests {
     fn frame<'a>(tabs: &'a [TabView], hist: &'a [HistoryView], spaces: &'a [String]) -> Frame<'a> {
         Frame {
             tabs,
+            stacks: &[],
             active: 0,
             can_go_back: false,
             can_go_forward: false,
@@ -1473,6 +1521,7 @@ mod tests {
                 icon: None,
                 audible: false,
                 muted: false,
+                stack: None,
             },
             TabView {
                 title: "러스트".into(),
@@ -1483,6 +1532,7 @@ mod tests {
                 icon: None,
                 audible: false,
                 muted: false,
+                stack: None,
             },
         ];
         let hist = [HistoryView { title: "Servo".into(), url: "https://servo.org/".into() }];
@@ -1560,5 +1610,29 @@ mod tests {
         // 테마 이름 찾기는 그대로
         let r = run("테마 새벽");
         assert!(r.iter().any(|i| i.title == "테마: 새벽"));
+    }
+
+    #[test]
+    fn palette_stacks_tabs() {
+        let spaces = ["개인".to_string()];
+        let mut tabs = vec![
+            crate::chrome::tests::tab("하나", "https://a.test/"),
+            crate::chrome::tests::tab("둘", "https://b.test/"),
+        ];
+        let f = frame(&tabs, &[], &spaces);
+        let r = build(&f, TabLayout::Vertical, false, false, true, "쌓기 둘");
+        assert!(r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::StackTabs { from: 0, onto: 1 })))));
+        let r = build(&f, TabLayout::Vertical, false, false, true, "쌓기");
+        assert!(r.iter().any(|i| matches!(i.run, Run::Prefill(p) if p == "쌓기 ")), "다른 탭과 쌓기");
+        assert!(!r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::Unstack(_))))));
+        tabs[0].stack = Some(3);
+        tabs[1].stack = Some(3);
+        let f = frame(&tabs, &[], &spaces);
+        let r = build(&f, TabLayout::Vertical, false, false, true, "쌓기에서");
+        assert!(r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::Unstack(0))))));
+        let r = build(&f, TabLayout::Vertical, false, false, true, "쌓기 이름 일");
+        assert!(
+            r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::RenameStack(3, n))) if *n == "일"))
+        );
     }
 }

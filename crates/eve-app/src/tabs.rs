@@ -34,6 +34,8 @@ pub struct Tab {
     pub os_want: bool,
     /// OS 엔진 웹뷰가 떠 있다 (`Browser::os_views`에 있다)
     pub os_live: bool,
+    /// 탭 쌓기 번호 (공간의 쌓기 목록). 같은 쌓기의 탭은 늘 붙어 있다
+    pub stack: Option<u32>,
     /// 사용자가 크롬 엔진으로 되돌렸다: 이 탭은 다시 자동으로 바꾸지 않는다
     pub no_auto_os: bool,
 }
@@ -59,6 +61,7 @@ impl Tab {
             os_want: false,
             os_live: false,
             no_auto_os: false,
+            stack: None,
         }
     }
 
@@ -192,8 +195,156 @@ pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize, active: usize) -> us
     }
 }
 
+/// 쌓기를 바로잡는다: 쌓기마다 처음 붙어 있는 무리만 남기고(떨어진 구성은 풀고), 하나만 남은 쌓기는 푼다
+pub fn fix_stacks(ids: &mut [Option<u32>]) {
+    let mut seen: Vec<u32> = Vec::new();
+    let mut i = 0;
+    while i < ids.len() {
+        let Some(id) = ids[i] else {
+            i += 1;
+            continue;
+        };
+        let end = (i..ids.len()).find(|&k| ids[k] != Some(id)).unwrap_or(ids.len());
+        if seen.contains(&id) || end - i < 2 {
+            ids[i..end].iter_mut().for_each(|x| *x = None);
+        } else {
+            seen.push(id);
+        }
+        i = end;
+    }
+}
+
+/// `pick`을 `ids`에서 빼고, 같은 쌓기 `id`의 마지막 구성 뒤(없으면 `fallback` 앞)에 넣은 새 순서
+fn order_with(ids: &[Option<u32>], pick: usize, id: u32, anchor: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..ids.len()).filter(|&k| k != pick).collect();
+    // anchor가 든 무리의 끝
+    let at = order.iter().position(|&k| k == anchor).unwrap_or(order.len().saturating_sub(1));
+    let mut end = at;
+    while end + 1 < order.len() && ids[order[end + 1]] == Some(id) {
+        end += 1;
+    }
+    order.insert((end + 1).min(order.len()), pick);
+    order
+}
+
+fn reorder(ids: &mut [Option<u32>], order: &[usize], active: usize) -> usize {
+    let old = ids.to_vec();
+    for (k, &o) in order.iter().enumerate() {
+        ids[k] = old[o];
+    }
+    order.iter().position(|&o| o == active).unwrap_or(active)
+}
+
+/// `from` 탭을 `onto` 탭과 쌓는다 (`onto`가 쌓기가 아니면 새 쌓기 `new_id`). `from`은 그 쌓기의 끝으로 간다.
+/// 돌려주는 것: 옛 번호의 새 순서, 지금 탭의 새 번호
+pub fn stack_onto(
+    ids: &mut [Option<u32>],
+    from: usize,
+    onto: usize,
+    new_id: u32,
+    active: usize,
+) -> (Vec<usize>, usize) {
+    if from >= ids.len() || onto >= ids.len() || from == onto {
+        return ((0..ids.len()).collect(), active);
+    }
+    let id = ids[onto].unwrap_or(new_id);
+    ids[onto] = Some(id);
+    ids[from] = Some(id);
+    let order = order_with(ids, from, id, onto);
+    let active = reorder(ids, &order, active);
+    fix_stacks(ids);
+    (order, active)
+}
+
+/// 탭 `i`를 쌓기에서 빼고 쌓기 바로 뒤로 옮긴다
+pub fn unstack(ids: &mut [Option<u32>], i: usize, active: usize) -> (Vec<usize>, usize) {
+    let Some(id) = ids.get(i).copied().flatten() else { return ((0..ids.len()).collect(), active) };
+    ids[i] = None;
+    let anchor = (0..ids.len()).rev().find(|&k| ids[k] == Some(id));
+    let order = match anchor {
+        Some(a) => order_with(ids, i, id, a),
+        None => (0..ids.len()).collect(),
+    };
+    let active = reorder(ids, &order, active);
+    fix_stacks(ids);
+    (order, active)
+}
+
+/// 끌어 옮긴 뒤: 쌓기 한가운데에 놓였으면 그 쌓기에 들고, 자기 쌓기에서 떨어졌으면 빠진다
+pub fn after_move(ids: &mut [Option<u32>], to: usize) {
+    let left = to.checked_sub(1).and_then(|k| ids.get(k).copied().flatten());
+    let right = ids.get(to + 1).copied().flatten();
+    if left.is_some() && left == right {
+        ids[to] = left;
+    } else if ids[to].is_some() && ids[to] != left && ids[to] != right {
+        ids[to] = None;
+    }
+    fix_stacks(ids);
+}
+
+/// `order`(옛 번호의 새 순서)대로 줄을 다시 세운다
+pub fn apply_order<T>(v: &mut Vec<T>, order: &[usize]) {
+    if order.len() != v.len() {
+        return;
+    }
+    let mut old: Vec<Option<T>> = v.drain(..).map(Some).collect();
+    for &o in order {
+        if let Some(x) = old[o].take() {
+            v.push(x);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn moving_into_a_stack_joins_it() {
+        let mut ids = vec![Some(2), None, Some(2), None];
+        // 쌓기 [0,1?] 사이에 놓인 1번은 쌓기 2에 든다
+        after_move(&mut ids, 1);
+        assert_eq!(ids, [Some(2), Some(2), Some(2), None]);
+        let mut ids = vec![None, Some(2), Some(2), Some(2)];
+        after_move(&mut ids, 0);
+        assert_eq!(ids, [None, Some(2), Some(2), Some(2)], "쌓기 밖 탭은 그대로");
+        let mut ids = vec![Some(2), None, Some(2), Some(2)];
+        after_move(&mut ids, 0);
+        assert_eq!(ids, [None, None, Some(2), Some(2)], "쌓기에서 떨어져 나가면 빠진다");
+        let mut v = vec!['a', 'b', 'c'];
+        apply_order(&mut v, &[2, 0, 1]);
+        assert_eq!(v, ['c', 'a', 'b']);
+    }
+
+    #[test]
+    fn stacks_stay_together_and_singletons_dissolve() {
+        let mut v = vec![Some(1), Some(1), None, Some(1), Some(2), Some(2), Some(3)];
+        fix_stacks(&mut v);
+        assert_eq!(v, [Some(1), Some(1), None, None, Some(2), Some(2), None], "떨어진 구성·혼자 남은 쌓기는 풀린다");
+    }
+
+    #[test]
+    fn stacking_moves_next_to_the_target() {
+        // [a, b, c(s5), d(s5), e]: a를 d에 쌓으면 a는 d 뒤로 가서 쌓기 5에 든다
+        let mut ids = vec![None, None, Some(5), Some(5), None];
+        let (order, active) = stack_onto(&mut ids, 0, 3, 9, 0);
+        assert_eq!(order, [1, 2, 3, 0, 4], "옛 번호의 새 순서");
+        assert_eq!(ids, [None, Some(5), Some(5), Some(5), None]);
+        assert_eq!(active, 3, "지금 탭도 따라간다");
+        // 쌓기가 아닌 탭에 쌓으면 새 쌓기 (new_id)
+        let mut ids = vec![None, None, None];
+        let (order, _) = stack_onto(&mut ids, 2, 0, 9, 1);
+        assert_eq!(order, [0, 2, 1]);
+        assert_eq!(ids, [Some(9), Some(9), None]);
+    }
+
+    #[test]
+    fn unstacking_moves_out_of_the_run() {
+        let mut ids = vec![Some(4), Some(4), Some(4), None];
+        let (order, active) = unstack(&mut ids, 0, 0);
+        assert_eq!(order, [1, 2, 0, 3], "쌓기 뒤로 나간다");
+        assert_eq!(ids, [Some(4), Some(4), None, None]);
+        assert_eq!(active, 2);
+    }
 
     #[test]
     fn moving_keeps_the_active_tab() {

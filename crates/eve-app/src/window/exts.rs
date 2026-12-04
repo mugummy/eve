@@ -363,6 +363,8 @@ impl Browser {
                     self.pages.engine.set_visible(p, false);
                 }
             }
+            let mut t = t;
+            t.stack = None;
             self.spaces[s].tabs.push(t);
             let next = if i < self.active || self.active >= self.tabs.len() {
                 self.active.saturating_sub(1)
@@ -373,7 +375,8 @@ impl Browser {
             self.activate(next.min(self.tabs.len() - 1));
         } else if let Some(from) = self.spaces.iter().position(|sp| sp.tabs.iter().any(|t| t.id == id)) {
             let Some(k) = self.spaces[from].tabs.iter().position(|t| t.id == id) else { return };
-            let t = self.spaces[from].tabs.remove(k);
+            let mut t = self.spaces[from].tabs.remove(k);
+            t.stack = None;
             self.spaces[from].tiles.retain(|x| *x != id);
             if s == self.cur_space {
                 self.tabs.push(t);
