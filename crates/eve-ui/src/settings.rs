@@ -58,6 +58,8 @@ pub struct SettingsView {
     pub pick_chip: bool,
     /// 끌어서 검색
     pub drag_search: bool,
+    /// 위험한 사이트 경고
+    pub safe_browsing: bool,
     pub ai: AiThemeState,
     /// AI를 쓸 수 있게 설정했는가
     pub ai_ready: bool,
@@ -640,6 +642,10 @@ fn tabs_page(ui: &mut Ui, lk: &Look, v: &SettingsView, out: &mut Vec<Action>) {
     if crate::site::switch(ui, lk, ctrl(r, 36.0, 20.0), v.drag_search, Id::unique("eve-set-drag")) {
         cmd(Command::ToggleDragSearch);
     }
+    let r = row(ui, lk, ROW_H, "위험한 사이트 경고", "공개 악성·피싱 목록으로 이 컴퓨터에서 확인합니다", 36.0, false);
+    if crate::site::switch(ui, lk, ctrl(r, 36.0, 20.0), v.safe_browsing, Id::unique("eve-set-safe")) {
+        cmd(Command::ToggleSafeBrowsing);
+    }
 }
 
 #[cfg(test)]
@@ -668,6 +674,7 @@ mod tests {
             window_wallpaper: false,
             pick_chip: true,
             drag_search: true,
+            safe_browsing: true,
             ai: AiThemeState::Idle,
             ai_ready: true,
         }
@@ -776,6 +783,8 @@ mod tests {
         assert_eq!(c, [Command::TogglePickChip]);
         let c = click_switch(&tabs, "끌어 놓아 검색");
         assert_eq!(c, [Command::ToggleDragSearch]);
+        let c = click_switch(&tabs, "위험한 사이트 경고");
+        assert_eq!(c, [Command::ToggleSafeBrowsing]);
     }
 
     /// 흐림 줄의 오른쪽 절반을 이곳저곳 누른 명령

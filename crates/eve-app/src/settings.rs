@@ -245,6 +245,8 @@ pub struct Settings {
     pub pick_chip: bool,
     /// 고른 글·링크를 끌어 놓으면 새 탭에서 검색·열기
     pub drag_search: bool,
+    /// 위험한 사이트(공개 악성·피싱 목록)로 가기 전에 경고한다
+    pub safe_browsing: bool,
     /// 옆 패널에 고정한 웹 패널 (최대 `side::MAX_WEB_PANELS`)
     pub web_panels: Vec<eve_ui::side::WebPanelView>,
     /// 옆 패널을 마지막으로 둔 상태 (None이면 닫힘)
@@ -302,6 +304,7 @@ impl Default for Settings {
             os_engine_auto: true,
             pick_chip: true,
             drag_search: true,
+            safe_browsing: true,
             web_panels: Vec::new(),
             side: None,
             ai_perms: eve_ai::perm::Permissions::default(),
@@ -389,6 +392,7 @@ impl Settings {
                 (None, "os_engine_auto") => s.os_engine_auto = flag(v),
                 (None, "pick_chip") => s.pick_chip = flag(v),
                 (None, "drag_search") => s.drag_search = flag(v),
+                (None, "safe_browsing") => s.safe_browsing = flag(v),
                 (None, "web_panel") => {
                     let (url, title) = v.split_once('\t').unwrap_or((v, ""));
                     let _ = pin_web_panel(&mut s.web_panels, url, title);
@@ -482,13 +486,14 @@ impl Settings {
             b(self.engine_notice_shown)
         );
         o += &format!(
-            "update_check={}\nupdate_last={}\nupdate_skip={}\nos_engine_auto={}\npick_chip={}\ndrag_search={}\n",
+            "update_check={}\nupdate_last={}\nupdate_skip={}\nos_engine_auto={}\npick_chip={}\ndrag_search={}\nsafe_browsing={}\n",
             b(self.update_check),
             self.update_last,
             self.update_skip,
             b(self.os_engine_auto),
             b(self.pick_chip),
-            b(self.drag_search)
+            b(self.drag_search),
+            b(self.safe_browsing)
         );
         for w in &self.web_panels {
             o += &format!("web_panel={}\t{}\n", w.url, w.title.replace(['\n', '\r', '\t'], " "));
@@ -736,6 +741,14 @@ mod tests {
             pin_web_panel(&mut full, &format!("https://{i}.test/"), "").unwrap();
         }
         assert!(pin_web_panel(&mut full, "https://x.test/", "").is_err(), "가득 참");
+    }
+
+    #[test]
+    fn safe_browsing_defaults_on_and_round_trips() {
+        assert!(Settings::default().safe_browsing, "기본은 켬");
+        assert!(Settings::parse("pick_chip=0\n").safe_browsing, "옛 설정 파일도 켬");
+        let s = Settings { safe_browsing: false, ..Settings::default() };
+        assert!(!Settings::parse(&s.to_text()).safe_browsing);
     }
 
     #[test]

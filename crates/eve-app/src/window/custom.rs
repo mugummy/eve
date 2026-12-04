@@ -65,6 +65,7 @@ impl Browser {
             window_wallpaper: self.window_wallpaper,
             pick_chip: self.pick_chip,
             drag_search: self.drag_search,
+            safe_browsing: self.safe_browsing(),
             ai: self.ai.theme_state.clone(),
             ai_ready: self.ai_configured(),
         })

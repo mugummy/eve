@@ -57,6 +57,7 @@ mod custom;
 mod dl;
 mod dragsearch;
 mod exts;
+mod guard;
 mod hooks;
 mod input;
 mod ostab;
@@ -386,6 +387,8 @@ struct Browser {
     // 0.1.0의 Servo Delegate가 갖던 페이지 설정
     shield: Arc<RwLock<Shield>>,
     blocked: Arc<Mutex<HashMap<PageId, u32>>>,
+    /// 위험한 사이트 경고 (목록·허락·탭마다 경고)
+    guard: guard::GuardState,
     sites: sitejs::Sites,
     web_dark: bool,
     watch_logins: bool,
@@ -727,7 +730,13 @@ impl Browser {
         }
         let shield = Arc::new(RwLock::new(shield));
         let blocked: Arc<Mutex<HashMap<PageId, u32>>> = Arc::default();
-        engine.set_request_filter(hooks::shield_filter(shield.clone(), blocked.clone()));
+        // 위험한 사이트 확인이 먼저, 그다음 광고 차단
+        let guard = guard::GuardState::load(dir.as_deref(), cfg.safe_browsing);
+        let ads = hooks::shield_filter(shield.clone(), blocked.clone());
+        let (gl, ga, go, gh) = (guard.list.clone(), guard.allowed.clone(), guard.on.clone(), guard.hits.clone());
+        engine.set_request_filter(Arc::new(move |r: &eve_engine::RequestInfo| {
+            hooks::guard_check(&gl, &ga, &go, &gh, r).unwrap_or_else(|| ads(r))
+        }));
         let shield_update = dir.clone().filter(|d| eve_shield::needs_update(d)).map(|d| {
             let (tx, rx) = channel();
             std::thread::Builder::new()
@@ -907,6 +916,7 @@ impl Browser {
             budget_mb: cfg.budget_mb,
             budget: budget_bytes(cfg.budget_mb),
             trim_at: None,
+            guard,
             shield_update,
             vault,
             pending_login: None,
@@ -1456,6 +1466,7 @@ impl Browser {
             os_engine_auto: self.os_auto,
             pick_chip: self.pick_chip,
             drag_search: self.drag_search,
+            safe_browsing: self.safe_browsing(),
             web_panels: self.web_panels.clone(),
             side: self.chrome.ai.open.then_some(self.chrome.ai.pane),
             window_wallpaper: self.window_wallpaper,
@@ -1731,6 +1742,7 @@ impl Browser {
 
     fn timers(&mut self) {
         let now = Instant::now();
+        self.guard_tick();
         if let Some(rx) = &self.shield_update
             && let Ok(result) = rx.try_recv()
         {
@@ -1864,7 +1876,10 @@ impl Browser {
     }
 
     fn page_has_keyboard(&self) -> bool {
-        !self.egui_ctx.memory(|m| m.focused().is_some()) && !self.chrome.address_open()
+        !self.egui_ctx.memory(|m| m.focused().is_some())
+            && !self.chrome.address_open()
+            // 위험 경고 중인 탭은 키를 받지 않는다 (Enter·Esc는 경고 카드의 돌아가기)
+            && !(self.danger_view().is_some() && self.key_target() == self.active_page())
     }
 
     /// 포인터 아래의 웹 페이지와 그 자리 (팔레트·떠 있는 UI 위면 없음)
@@ -2375,6 +2390,9 @@ impl Browser {
         if self.on_drag_event(page, &ev) {
             return Flow::Continue;
         }
+        if let PageEvent::UrlChanged(u) = &ev {
+            self.guard_url_changed(tab, u);
+        }
         match ev {
             PageEvent::LoadStarted => {
                 if let Some(dark) = hooks::dark_for_url(&url, self.web_dark, &self.sites) {
@@ -2598,6 +2616,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         // 상태 줄: 링크에 올린 마우스 > 잠깐 알림 (받는 중인 다운로드는 다운로드 버튼의 고리가 보인다)
         let status = state.status.clone().or_else(|| self.note.as_ref().map(|(n, _)| n.clone()));
         let dl_view = self.downloads_view();
+        let danger_v = self.danger_view().cloned();
         let tile_pages: Vec<PageId> =
             self.tiles.iter().filter_map(|id| self.index_of(*id)).filter_map(|i| self.tabs[i].page).collect();
         let view = if self.tiles.len() >= 2 && self.tiles.contains(&active_id) && tile_pages.len() == self.tiles.len() {
@@ -2707,6 +2726,8 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             clean: self.clean.view(self.tabs.get(self.active).map(|t| t.id)),
             reading: self.active_reading(),
             drag_search: self.drag_search,
+            danger: danger_v.as_ref(),
+            safe_browsing: self.safe_browsing(),
             drag_hint: self.drag_hint.as_ref().map(|(t, p)| (t.as_str(), *p)),
             speaking: self.active_speaking(),
             translate: self.tr_view(),
@@ -3223,6 +3244,9 @@ impl Browser {
             Command::ToggleWindowWallpaper => self.window_wallpaper = !self.window_wallpaper,
             Command::TogglePickChip => self.toggle_pick_chip(),
             Command::ToggleDragSearch => self.toggle_drag_search(),
+            Command::DangerBack => self.danger_back(),
+            Command::DangerProceed => self.danger_proceed(),
+            Command::ToggleSafeBrowsing => self.toggle_safe_browsing(),
             Command::ShowSide(pane) => {
                 let ai = &mut self.chrome.ai;
                 if ai.open && ai.pane == pane {

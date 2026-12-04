@@ -4,12 +4,14 @@
 //! - 페이지 콘솔로 오는 Eve 신호(로그인, 광고 차단용 클래스 목록, 진단)를 읽는다. 로그인 신호는 절대 출력하지 않는다
 //! - 광고·추적 요청은 엔진의 네트워크 스레드에서 막고, 페이지마다 막은 수를 센다
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use eve_ai::ext::Extension;
 use eve_engine::{PageId, RequestFilter, RequestInfo, RequestVerdict, ResourceKind};
 use eve_shield::Shield;
+use eve_shield::guard::{Guard, Threat};
 
 use crate::site::{self, LoginSignal, SiteCfg, Sites};
 
@@ -48,6 +50,36 @@ pub fn shield_filter(shield: Arc<RwLock<Shield>>, blocked: Arc<Mutex<HashMap<Pag
         }
         RequestVerdict::Block
     })
+}
+
+/// 이번 실행에서 걸린 문서 요청: (페이지, 주소, 위험 종류)
+pub type GuardHits = Arc<Mutex<Vec<(PageId, String, Threat)>>>;
+
+/// 위험한 사이트 확인 (광고 차단 필터 앞에서 부른다). 문서·프레임 요청의 호스트가 위험 목록에 있고
+/// 이번 실행에서 허락하지 않았으면 막는다. 문서(페이지 이동)면 앱이 경고를 띄우게 `hits`에 넣는다.
+/// 상관없는 요청이면 `None` (광고 차단에 맡긴다)
+pub fn guard_check(
+    guard: &RwLock<Guard>,
+    allowed: &RwLock<HashSet<String>>,
+    on: &AtomicBool,
+    hits: &Mutex<Vec<(PageId, String, Threat)>>,
+    r: &RequestInfo,
+) -> Option<RequestVerdict> {
+    if !matches!(r.kind, ResourceKind::Document | ResourceKind::Frame) || !on.load(Ordering::Relaxed) {
+        return None;
+    }
+    let url = url::Url::parse(&r.url).ok()?;
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    let threat = guard.read().ok()?.check(&host)?;
+    if allowed.read().map(|a| a.contains(&host)).unwrap_or(false) {
+        return None;
+    }
+    if r.kind == ResourceKind::Document
+        && let Ok(mut h) = hits.lock()
+    {
+        h.push((r.page, r.url.clone(), threat));
+    }
+    Some(RequestVerdict::Block)
 }
 
 /// 페이지 콘솔 메시지로 온 Eve 신호
@@ -167,6 +199,32 @@ mod tests {
         // 광고 iframe은 막는다
         assert_eq!(f(&req(1, "https://stats.g.doubleclick.net/frame", ResourceKind::Frame)), RequestVerdict::Block);
         assert_eq!(blocked.lock().unwrap()[&PageId(1)], 1);
+    }
+
+    #[test]
+    fn guard_blocks_listed_documents_and_frames_but_reports_only_documents() {
+        use eve_shield::guard::{Guard, Threat};
+        let mut g = Guard::default();
+        g.add_for_test("login-bank.test", Threat::Phishing);
+        let guard = Arc::new(RwLock::new(g));
+        let allowed = Arc::new(RwLock::new(std::collections::HashSet::new()));
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let check = |r: &RequestInfo| guard_check(&guard, &allowed, &on, &hits, r);
+        let bad = "https://www.login-bank.test/signin";
+        assert_eq!(check(&req(1, bad, ResourceKind::Document)), Some(RequestVerdict::Block));
+        assert_eq!(*hits.lock().unwrap(), vec![(PageId(1), bad.to_string(), Threat::Phishing)]);
+        assert_eq!(check(&req(1, bad, ResourceKind::Frame)), Some(RequestVerdict::Block), "걸린 사이트의 iframe도");
+        assert_eq!(hits.lock().unwrap().len(), 1, "iframe은 경고하지 않는다");
+        assert_eq!(check(&req(1, bad, ResourceKind::Script)), None, "다른 요청은 광고 차단에 맡긴다");
+        assert_eq!(check(&req(1, "https://good.test/", ResourceKind::Document)), None);
+        // 이번 실행에서 허락한 호스트는 통과
+        allowed.write().unwrap().insert("www.login-bank.test".to_string());
+        assert_eq!(check(&req(1, bad, ResourceKind::Document)), None);
+        allowed.write().unwrap().clear();
+        // 설정을 끄면 통과
+        on.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(check(&req(1, bad, ResourceKind::Document)), None);
     }
 
     #[test]

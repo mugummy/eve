@@ -140,6 +140,10 @@ pub enum Command {
     TogglePickChip,
     /// 끌어서 검색 켜고 끄기 (글·링크를 끌어 놓으면 새 탭에서 검색·열기)
     ToggleDragSearch,
+    /// 위험한 사이트 경고: 안전한 곳으로 돌아가기 / 위험을 알고 계속 / 경고 켜고 끄기
+    DangerBack,
+    DangerProceed,
+    ToggleSafeBrowsing,
     /// 업데이트: 지금 확인 / 설치 / 바뀐 점 보기 / 나중에 / 이 버전 건너뛰기 / 자동 확인 켬·끔
     UpdateCheckNow,
     UpdateInstall,
@@ -1051,6 +1055,22 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             ));
         }
     }
+    if f.danger.is_some() {
+        cmds.push(c(
+            "위험 경고 무시하고 열기",
+            "danger warning proceed 위험 경고 무시 계속 열기",
+            "",
+            Icon::Shield,
+            cmd(Command::DangerProceed),
+        ));
+    }
+    cmds.push(c(
+        if f.safe_browsing { "위험한 사이트 경고 끄기" } else { "위험한 사이트 경고 켜기" },
+        "safe browsing phishing malware 위험한 사이트 경고 피싱 악성",
+        "",
+        Icon::Shield,
+        cmd(Command::ToggleSafeBrowsing),
+    ));
     cmds.push(c(
         if f.drag_search { "끌어서 검색 끄기" } else { "끌어서 검색 켜기" },
         "drag search 끌어서 검색 드래그 끌어 놓기 링크 새 탭",
@@ -1471,6 +1491,8 @@ mod tests {
             reading: false,
             drag_search: true,
             drag_hint: None,
+            danger: None,
+            safe_browsing: true,
             speaking: false,
             translate: None,
             translated: false,
@@ -1493,6 +1515,30 @@ mod tests {
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "다시 보이기"), &Command::UnhideAll));
         f.zapping = true;
         assert!(has(&build(&f, TabLayout::Vertical, false, false, true, "숨기기 끝내기"), &Command::ZapEnd));
+    }
+
+    #[test]
+    fn palette_offers_danger_proceed_only_while_warning() {
+        let spaces = ["개인".to_string()];
+        let mut f = frame(&[], &[], &spaces);
+        let has = |f: &Frame, q: &str, c: &Command| {
+            build(f, TabLayout::Vertical, false, false, true, q)
+                .iter()
+                .find(|i| matches!(&i.run, Run::Act(Action::Command(x)) if x == c))
+                .map(|i| i.title.clone())
+        };
+        assert!(has(&f, "위험 경고", &Command::DangerProceed).is_none(), "경고가 없으면 없다");
+        let v: &'static crate::danger::DangerView = Box::leak(Box::new(crate::danger::DangerView {
+            host: "a.test".into(),
+            url: "https://a.test/".into(),
+            phishing: true,
+        }));
+        f.danger = Some(v);
+        assert_eq!(has(&f, "위험 경고", &Command::DangerProceed).as_deref(), Some("위험 경고 무시하고 열기"));
+        f.safe_browsing = true;
+        assert_eq!(has(&f, "위험한 사이트", &Command::ToggleSafeBrowsing).as_deref(), Some("위험한 사이트 경고 끄기"));
+        f.safe_browsing = false;
+        assert_eq!(has(&f, "위험한 사이트", &Command::ToggleSafeBrowsing).as_deref(), Some("위험한 사이트 경고 켜기"));
     }
 
     #[test]
