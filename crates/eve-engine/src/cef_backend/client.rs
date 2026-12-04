@@ -14,6 +14,8 @@ use crate::api::{self, *};
 #[derive(Default)]
 pub(crate) struct Shared {
     pub events: Vec<(PageId, PageEvent)>,
+    /// 끄는 중인 끌어 놓기 (페이지마다 하나)
+    pub drags: HashMap<PageId, super::dnd::ActiveDrag>,
     pub evals: Vec<(EvalTicket, Result<serde_json::Value, String>)>,
     /// DevTools 메시지 번호 → 스크립트 요청
     pub pending: HashMap<i32, EvalTicket>,

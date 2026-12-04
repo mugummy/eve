@@ -7,6 +7,7 @@
 //! - CEF 콜백은 리소스 요청 판단(네트워크 스레드)을 빼면 모두 `pump()`를 부르는 스레드에서 불린다
 
 mod client;
+mod dnd;
 mod eval;
 mod input;
 #[cfg(target_os = "macos")]
@@ -486,8 +487,16 @@ impl Engine for CefEngine {
     }
 
     fn send_input(&mut self, id: PageId, ev: InputEvent) {
-        if let Some(h) = self.host(id) {
+        if let Some(h) = self.host(id)
+            && let Some(ev) = dnd::input(&self.shared, id, &h, ev)
+        {
             input::send(&h, ev);
+        }
+    }
+
+    fn cancel_drag(&mut self, id: PageId) {
+        if let Some(h) = self.host(id) {
+            dnd::cancel(&self.shared, id, &h);
         }
     }
 

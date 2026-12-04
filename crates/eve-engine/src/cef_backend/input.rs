@@ -17,7 +17,7 @@ pub(crate) fn flags(m: Mods) -> u32 {
         | (if m.meta { COMMAND } else { 0 })
 }
 
-fn mouse(x: f32, y: f32, mods: Mods) -> MouseEvent {
+pub(crate) fn mouse(x: f32, y: f32, mods: Mods) -> MouseEvent {
     MouseEvent { x: x.round() as _, y: y.round() as _, modifiers: flags(mods) }
 }
 

@@ -9,6 +9,7 @@ use std::time::Duration;
 pub mod api;
 #[cfg(feature = "cef")]
 pub mod cef_backend;
+pub mod drag;
 pub mod fake;
 pub mod frames;
 #[cfg(feature = "cef")]

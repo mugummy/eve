@@ -129,6 +129,22 @@ pub enum PageEvent {
     },
     AudioPlaying(bool),
     Fullscreen(bool),
+    /// 페이지 안에서 끌기가 시작됐다 (고른 글, 링크 주소). 끄는 동안 마우스 이동·떼기는 엔진이 끌기로 쓴다
+    DragStarted {
+        text: String,
+        link: Option<String>,
+    },
+    /// 끄는 곳에 받는 곳(입력칸·웹 앱의 놓는 자리)이 생기거나 없어졌다
+    DragAccept(bool),
+    /// 끌기가 끝났다. `accepted`면 페이지가 받았다. `moved`는 시작점에서 놓은 곳까지 CSS 픽셀,
+    /// `canceled`는 Esc나 `Engine::cancel_drag`로 끝냈다
+    DragEnded {
+        text: String,
+        link: Option<String>,
+        accepted: bool,
+        moved: f32,
+        canceled: bool,
+    },
     Crashed,
     Closed,
     /// 새 화면이 준비됐다 (`Engine::take_frame`으로 가져간다)
@@ -256,6 +272,8 @@ pub trait Engine {
     fn download_action(&mut self, id: u32, action: DownloadAction);
     /// 이 페이지에서 주소를 내려받기 시작한다 (다시 받기). 결과는 `PageEvent::Download`로 온다
     fn start_download(&mut self, page: PageId, url: &str);
+    /// 끄는 중인 끌기를 아무 데도 놓지 않고 끝낸다 (마우스를 페이지 밖에서 뗐을 때). 끄는 것이 없으면 아무것도 하지 않는다
+    fn cancel_drag(&mut self, id: PageId);
     /// 엔진이 할 일을 처리한다 (엔진이 깨워 달라고 할 때와 매 프레임)
     fn pump(&mut self);
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)>;

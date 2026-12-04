@@ -101,6 +101,23 @@ wrap_render_handler! {
             1
         }
 
+        fn start_dragging(
+            &self,
+            _browser: Option<&mut Browser>,
+            drag_data: Option<&mut DragData>,
+            allowed_ops: DragOperationsMask,
+            x: ::std::os::raw::c_int,
+            y: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            let Some(data) = drag_data else { return 0 };
+            super::dnd::start(&self.shared, self.page, data, allowed_ops, (x as f32, y as f32));
+            1
+        }
+
+        fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
+            super::dnd::cursor(&self.shared, self.page, operation);
+        }
+
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,

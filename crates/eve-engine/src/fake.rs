@@ -101,6 +101,9 @@ impl Engine for FakeEngine {
     fn start_download(&mut self, _page: PageId, url: &str) {
         self.calls.push(format!("start_download {url}"));
     }
+    fn cancel_drag(&mut self, _id: PageId) {
+        self.calls.push("cancel_drag".into());
+    }
     fn pump(&mut self) {}
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)> {
         std::mem::take(&mut self.events)
@@ -147,6 +150,16 @@ mod tests {
         let p = e.create_page("x", (1, 1), 1.0);
         e.exit_fullscreen(p);
         assert!(e.calls.iter().any(|c| c == "exit_fullscreen"));
+    }
+
+    #[test]
+    fn cancel_drag_is_recorded_without_events() {
+        let mut e = FakeEngine::default();
+        let p = e.create_page("x", (1, 1), 1.0);
+        e.drain_events();
+        e.cancel_drag(p);
+        assert!(e.calls.iter().any(|c| c == "cancel_drag"));
+        assert!(e.drain_events().is_empty(), "끄는 것이 없으면 끝 이벤트도 없다");
     }
 
     #[test]
