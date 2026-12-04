@@ -211,6 +211,8 @@ pub struct Frame<'a> {
     pub layouts: &'a [String],
     /// 옆 패널에 고정한 웹 패널
     pub web_panels: &'a [crate::side::WebPanelView],
+    /// 메모 칸 (옆 패널이 메모일 때 앱이 채운다)
+    pub notes: Option<&'a crate::notes::NotesView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,6 +317,8 @@ pub struct ChromeState {
     edge_since: Option<f64>,
     /// 끄는 중인 탭 (번호)
     pub drag: Option<usize>,
+    /// 옆 패널 메모 칸
+    pub notes: crate::notes::NotesUi,
     /// 지난 장의 페이지 자리 (탭을 여기에 끌어 놓으면 분할)
     page_rect: Rect,
 }
@@ -349,6 +353,7 @@ impl Default for ChromeState {
             focus_reveal: false,
             edge_since: None,
             drag: None,
+            notes: Default::default(),
             page_rect: Rect::NOTHING,
         }
     }
@@ -558,7 +563,11 @@ pub fn draw(
         let body = crate::side::panel(ui, lk, pane, f, r, &mut out);
         match (pane, f.ai.as_ref()) {
             (crate::side::SidePane::Ai, Some(v)) => ai::panel(ui, lk, &mut st.ai, v, body, &mut out),
-            (crate::side::SidePane::Notes, _) => {}
+            (crate::side::SidePane::Notes, _) => {
+                if let Some(v) = f.notes {
+                    crate::notes::body(ui, lk, &mut st.notes, v, body, &mut out);
+                }
+            }
             _ => {}
         }
         covers.push(r);
@@ -2046,6 +2055,7 @@ pub(crate) mod tests {
             translated: false,
             layouts: &[],
             web_panels: &[],
+            notes: None,
         };
         let mut f = f;
         tweak(&mut f);
@@ -2367,6 +2377,60 @@ pub(crate) mod tests {
             let a = acts(&frames_tabs(size, &mut st, &tabs, click_at(r), &|f| f.web_panels = webs));
             assert!(a.contains(&Action::Command(want.clone())), "{want:?}: {a:?}");
         }
+    }
+
+    #[test]
+    fn notes_pane_adds_filters_and_deletes() {
+        use crate::notes::{NoteView, NotesView};
+        use crate::side::SidePane;
+        let tabs = three();
+        let size = egui::vec2(1280.0, 800.0);
+        let view: &'static NotesView = Box::leak(Box::new(NotesView {
+            notes: vec![NoteView {
+                id: 7,
+                text: "첫 메모".into(),
+                source: "하나".into(),
+                has_url: true,
+                when: "방금".into(),
+            }],
+            only_page: false,
+            page_count: 1,
+            page_ok: true,
+        }));
+        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
+        st.ai.open = true;
+        st.ai.pane = SidePane::Notes;
+        let tw = |f: &mut Frame<'_>| f.notes = Some(view);
+        let shot = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &tw).pop().unwrap();
+        assert!(shot.visible("첫 메모").is_some());
+        let hint = shot.visible("메모 쓰기 · Ctrl+Enter로 더하기").expect("쓰는 칸");
+        let ctrl_enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        // 빈 글은 더하지 않는다
+        let mut ev = click_at(hint.center());
+        ev.push(vec![ctrl_enter.clone()]);
+        let a = acts(&frames_tabs(size, &mut st, &tabs, ev, &tw));
+        assert!(!a.iter().any(|x| matches!(x, Action::Command(Command::AddNote(_)))), "{a:?}");
+        let mut ev = click_at(hint.center());
+        ev.push(vec![egui::Event::Text("새 메모".into())]);
+        ev.push(vec![ctrl_enter]);
+        ev.push(vec![]);
+        let a = acts(&frames_tabs(size, &mut st, &tabs, ev, &tw));
+        assert!(a.contains(&Action::Command(Command::AddNote("새 메모".into()))), "{a:?}");
+        let only = shot.visible("이 페이지만 (1)").expect("스위치 글");
+        let a = acts(&frames_tabs(size, &mut st, &tabs, click_at(only.center()), &tw));
+        assert!(a.contains(&Action::Command(Command::NotesOnlyPage(true))), "{a:?}");
+        let del = shot.visible("지우기").expect("지우기");
+        let a = acts(&frames_tabs(size, &mut st, &tabs, click_at(del.center()), &tw));
+        assert!(a.contains(&Action::Command(Command::DeleteNote(7))), "{a:?}");
+        let open = shot.visible("열기").expect("열기");
+        let a = acts(&frames_tabs(size, &mut st, &tabs, click_at(open.center()), &tw));
+        assert!(a.contains(&Action::Command(Command::OpenNoteSource(7))), "{a:?}");
     }
 
     fn stacked() -> (Vec<TabView>, Vec<StackView>) {

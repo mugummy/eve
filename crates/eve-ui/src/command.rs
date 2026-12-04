@@ -163,6 +163,15 @@ pub enum Command {
     PinWebPanel,
     /// 웹 패널 n번을 옆 패널에서 뺀다
     UnpinWebPanel(usize),
+    /// 메모를 더한다 (지금 페이지 주소·제목을 붙인다)
+    AddNote(String),
+    /// 메모 글을 고친다 (빈 글이면 지운다)
+    EditNote(u64, String),
+    DeleteNote(u64),
+    /// 메모를 남긴 페이지를 새 탭으로
+    OpenNoteSource(u64),
+    /// 메모 칸에 지금 페이지 메모만 보이기
+    NotesOnlyPage(bool),
     /// 다운로드 패널 열기/닫기
     ToggleDownloads,
     /// 다운로드 목록 i번째에 할 일
@@ -1452,6 +1461,7 @@ mod tests {
             translated: false,
             layouts: &[],
             web_panels: &[],
+            notes: None,
         }
     }
 

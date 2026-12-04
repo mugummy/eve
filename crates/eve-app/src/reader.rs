@@ -173,12 +173,14 @@ pub enum PickAct {
     Search,
     Translate,
     Ask,
+    /// 고른 글을 메모에
+    Note,
 }
 
 /// 칩이 보내는 글의 최대 길이 (글자)
 pub const MAX_PICK: usize = 2_000;
 
-/// 글자를 고르면 아래에 "검색 · 번역 · AI에게" 칩을 띄운다 (Shadow DOM).
+/// 글자를 고르면 아래에 "검색 · 번역 · AI에게 · 메모" 칩을 띄운다 (Shadow DOM).
 /// 입력칸·편집 영역 안의 선택에는 뜨지 않는다. 스크롤·다른 곳 클릭·Esc면 사라진다.
 /// `window.__evePick.off()`로 끈다 (설정)
 pub const PICK_JS: &str = concat!(
@@ -201,7 +203,7 @@ pub const PICK_JS: &str = concat!(
     "@media (prefers-color-scheme:dark){.c{background:#2a2a31;color:#eceef4;",
     "box-shadow:0 4px 16px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.1)}}';",
     "root.appendChild(st);var c=document.createElement('div');c.className='c';",
-    "[['search','검색'],['translate','번역'],['ask','AI에게']].forEach(function(b,i){",
+    "[['search','검색'],['translate','번역'],['ask','AI에게'],['note','메모']].forEach(function(b,i){",
     "if(i){var d=document.createElement('span');d.className='d';d.textContent='·';c.appendChild(d);}",
     "var e=document.createElement('button');e.textContent=b[1];",
     "e.addEventListener('mousedown',function(ev){ev.preventDefault();ev.stopPropagation();});",
@@ -236,6 +238,7 @@ pub fn parse_pick(msg: &str) -> Option<(PickAct, String)> {
         "search" => PickAct::Search,
         "translate" => PickAct::Translate,
         "ask" => PickAct::Ask,
+        "note" => PickAct::Note,
         _ => return None,
     };
     // 페이지가 보낸 글이니 너무 길면 디코드하지 않는다 (한 글자는 %XX 최대 4개)
@@ -406,6 +409,7 @@ mod tests {
         assert_eq!(parse_pick("__eve_pick__:search:hello%20world"), Some((PickAct::Search, "hello world".into())));
         assert_eq!(parse_pick("__eve_pick__:translate:%EC%95%88%EB%85%95"), Some((PickAct::Translate, "안녕".into())));
         assert_eq!(parse_pick("__eve_pick__:ask:x"), Some((PickAct::Ask, "x".into())));
+        assert_eq!(parse_pick("__eve_pick__:note:%EB%A9%94"), Some((PickAct::Note, "메".into())));
         assert_eq!(parse_pick("__eve_pick__:delete:x"), None);
         assert_eq!(parse_pick("__eve_pick__:search:%20%20"), None, "빈 글");
         let long = parse_pick(&format!("__eve_pick__:search:{}", "a".repeat(5000))).unwrap();

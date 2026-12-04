@@ -82,6 +82,11 @@ impl Browser {
                 self.window.request_redraw();
             }
             PickAct::Translate => self.translate_pick(tab, text),
+            PickAct::Note => {
+                if self.add_note(&format!("«{}»", text.trim())) {
+                    self.note = Some(("메모에 넣었습니다".into(), Instant::now()));
+                }
+            }
         }
     }
 

@@ -14,6 +14,7 @@ mod downloads;
 mod glass;
 mod look;
 mod media;
+mod notes;
 mod osprobe;
 mod reader;
 mod reveal;

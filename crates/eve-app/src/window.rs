@@ -245,6 +245,7 @@ impl App {
         let App::Running(b) = std::mem::replace(self, App::Done(0)) else { return };
         let mut b = *b;
         b.save();
+        b.save_notes(true);
         let code = b.smoke_code().or(b.video_code);
         let Browser { pages, .. } = b;
         pages.into_engine().shutdown();
@@ -464,6 +465,12 @@ struct Browser {
     /// 마지막으로 저장한 설정 (바뀌었을 때만 쓴다)
     saved: String,
     history_dirty: bool,
+    /// 메모 (옆 패널)
+    notes: Vec<crate::notes::Note>,
+    /// 메모가 바뀐 때 (1초 뒤에 저장한다)
+    notes_dirty: Option<Instant>,
+    /// 메모 칸에 지금 페이지 메모만
+    notes_only_page: bool,
     /// 웹 페이지 영역 (논리 픽셀)
     content: egui::Rect,
     /// 페이지 위에 떠 있는 UI
@@ -695,6 +702,11 @@ impl Browser {
             .and_then(|d| settings::read(d, "history.tsv"))
             .map(|t| settings::parse_history(&t))
             .unwrap_or_default();
+        let notes = dir
+            .as_deref()
+            .and_then(|d| settings::read(d, "notes.txt"))
+            .map(|t| crate::notes::parse(&t))
+            .unwrap_or_default();
         // 광고 차단: 캐시 → 받아 둔 목록 → 기본 목록. 목록이 오래됐으면 뒤에서 새로 받는다
         let mut shield = eve_shield::load(dir.as_deref());
         shield.enabled = cfg.shield;
@@ -850,6 +862,9 @@ impl Browser {
             look_key: String::new(),
             look_spec: None,
             history_dirty: false,
+            notes,
+            notes_dirty: None,
+            notes_only_page: false,
             history,
             dir,
             saved: String::new(),
@@ -1440,12 +1455,68 @@ impl Browser {
                 Err(e) => eprintln!("설정을 저장하지 못했습니다 ({}): {e}", dir.display()),
             }
         }
+        self.save_notes(false);
         if self.history_dirty {
             if let Err(e) = settings::write(&dir, "history.tsv", &settings::history_text(&self.history)) {
                 eprintln!("기록을 저장하지 못했습니다: {e}");
             }
             self.history_dirty = false;
         }
+    }
+
+    /// 메모 저장: 바뀐 지 1초가 지났거나 `now`면 (창을 닫을 때)
+    fn save_notes(&mut self, now: bool) {
+        let Some(at) = self.notes_dirty else { return };
+        if !now && at.elapsed() < Duration::from_secs(1) {
+            self.egui_ctx.request_repaint_after(Duration::from_millis(1_050));
+            return;
+        }
+        let Some(dir) = self.dir.clone() else { return };
+        match settings::write(&dir, "notes.txt", &crate::notes::to_text(&self.notes)) {
+            Ok(()) => self.notes_dirty = None,
+            Err(e) => eprintln!("메모를 저장하지 못했습니다: {e}"),
+        }
+    }
+
+    /// 메모를 더한다 (지금 페이지가 웹·파일 페이지면 주소·제목을 붙인다)
+    fn add_note(&mut self, text: &str) -> bool {
+        let (url, title) = match self.tabs.get(self.active) {
+            Some(t) if ["http://", "https://", "file://"].iter().any(|p| t.url.starts_with(p)) => {
+                (t.url.clone(), t.title.clone())
+            }
+            _ => (String::new(), String::new()),
+        };
+        let added = crate::notes::add(&mut self.notes, text, &url, &title, unix_now() as i64).is_some();
+        if added {
+            self.notes_dirty = Some(Instant::now());
+        }
+        added
+    }
+
+    /// 메모 칸에 그릴 것
+    fn notes_view(&self) -> eve_ui::notes::NotesView {
+        let page = self.tabs.get(self.active).map(|t| t.url.clone()).unwrap_or_default();
+        let page_ok = ["http://", "https://", "file://"].iter().any(|p| page.starts_with(p));
+        let only = self.notes_only_page && page_ok;
+        let now = unix_now() as i64;
+        let notes = crate::notes::visible(&self.notes, only.then_some(page.as_str()))
+            .into_iter()
+            .map(|n| eve_ui::notes::NoteView {
+                id: n.id,
+                text: n.text.clone(),
+                source: if !n.title.trim().is_empty() {
+                    n.title.trim().to_string()
+                } else if !n.url.is_empty() {
+                    eve_ui::chrome::short_url(&n.url)
+                } else {
+                    String::new()
+                },
+                has_url: !n.url.is_empty(),
+                when: crate::notes::ago(now, n.at),
+            })
+            .collect();
+        let page_count = if page_ok { crate::notes::visible(&self.notes, Some(&page)).len() } else { 0 };
+        eve_ui::notes::NotesView { notes, only_page: only, page_count, page_ok }
     }
 
     /// 탭을 바꾼다. 잠든 탭이면 깨운다. 떠나는 탭은 마지막 화면을 썸네일로 남긴다.
@@ -2536,11 +2607,14 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         // 창 유리: 페이지 모서리를 둥글게 깎는다 (그 밖으로 바탕화면이 비친다)
         let corner = if see_through { eve_ui::tokens::radius::page() } else { 0.0 };
         let stacks = self.spaces[self.cur_space].stacks.clone();
+        let notes_view =
+            (self.chrome.ai.open && self.chrome.ai.pane == eve_ui::side::SidePane::Notes).then(|| self.notes_view());
         let layout_names: Vec<String> = self.spaces[self.cur_space].layouts.iter().map(|l| l.name.clone()).collect();
         let frame = Frame {
             stacks: &stacks,
             layouts: &layout_names,
             web_panels: &self.web_panels,
+            notes: notes_view.as_ref(),
             see_through,
             desk: if see_through { self.desk.as_ref() } else { None },
             info: self.upd.card.clone(),
@@ -3072,6 +3146,9 @@ impl Browser {
                 } else {
                     ai.open = true;
                     ai.pane = pane;
+                    if pane == eve_ui::side::SidePane::Notes {
+                        self.chrome.notes.focus();
+                    }
                 }
                 self.focus_page(self.active_page(), !self.chrome.ai.open);
             }
@@ -3080,6 +3157,23 @@ impl Browser {
                 self.focus_page(self.active_page(), true);
             }
             Command::PinWebPanel => self.pin_web_panel(),
+            Command::AddNote(text) => {
+                self.add_note(&text);
+            }
+            Command::EditNote(id, text) => {
+                crate::notes::edit(&mut self.notes, id, &text);
+                self.notes_dirty = Some(Instant::now());
+            }
+            Command::DeleteNote(id) => {
+                self.notes.retain(|n| n.id != id);
+                self.notes_dirty = Some(Instant::now());
+            }
+            Command::OpenNoteSource(id) => {
+                if let Some(u) = self.notes.iter().find(|n| n.id == id).and_then(|n| Url::parse(&n.url).ok()) {
+                    self.new_tab(u);
+                }
+            }
+            Command::NotesOnlyPage(on) => self.notes_only_page = on,
             Command::UnpinWebPanel(i) => self.unpin_web_panel(i),
             // 업데이트·정보 명령은 위의 `update_command`가 이미 처리했다
             Command::UpdateCheckNow
