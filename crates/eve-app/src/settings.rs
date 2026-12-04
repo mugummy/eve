@@ -72,6 +72,59 @@ impl SavedTab {
 /// 보관함에 둘 최대 개수 (넘으면 오래된 것부터 지운다)
 pub const ARCHIVE_MAX: usize = 200;
 
+/// 공간마다 저장할 수 있는 분할 배치 수
+pub const LAYOUTS_MAX: usize = 20;
+
+/// 저장한 분할 배치: 이름, 나눔 비율, 칸마다 주소 (2~4개)
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitLayout {
+    pub name: String,
+    pub ratio: [f32; 2],
+    pub urls: Vec<String>,
+}
+
+impl SplitLayout {
+    /// 저장할 수 있는 주소만 남기고(http·https·file), 이름·개수를 다듬는다. 이름이 없거나 주소가 둘 안 되면 None
+    fn clean(self) -> Option<SplitLayout> {
+        let name: String = self.name.replace(['\n', '\r', '\t'], " ").trim().chars().take(60).collect();
+        let urls: Vec<String> = self
+            .urls
+            .into_iter()
+            .map(|u| u.trim().to_string())
+            .filter(|u| ["http://", "https://", "file://"].iter().any(|p| u.starts_with(p)) && !u.contains('\t'))
+            .take(eve_ui::panes::MAX_TILES)
+            .collect();
+        let ratio = [self.ratio[0].clamp(0.2, 0.8), self.ratio[1].clamp(0.2, 0.8)];
+        (!name.is_empty() && urls.len() >= 2).then_some(SplitLayout { name, ratio, urls })
+    }
+
+    fn parse(v: &str) -> Option<SplitLayout> {
+        let mut f = v.split('\t');
+        let name = f.next()?.to_string();
+        let r: Vec<f32> = f.next()?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        let [a, b] = r[..] else { return None };
+        SplitLayout { name, ratio: [a, b], urls: f.map(str::to_string).collect() }.clean()
+    }
+
+    fn line(&self) -> String {
+        format!("{}\t{:.3},{:.3}\t{}", self.name, self.ratio[0], self.ratio[1], self.urls.join("\t"))
+    }
+}
+
+/// 배치를 저장한다: 같은 이름이면 덮어쓰고, 아니면 더한다 (가득 찼으면 false). 저장할 수 없는 배치도 false
+pub fn save_layout(list: &mut Vec<SplitLayout>, l: SplitLayout) -> bool {
+    let Some(l) = l.clean() else { return false };
+    if let Some(old) = list.iter_mut().find(|o| o.name == l.name) {
+        *old = l;
+        return true;
+    }
+    if list.len() >= LAYOUTS_MAX {
+        return false;
+    }
+    list.push(l);
+    true
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpaceCfg {
     pub name: String,
@@ -88,6 +141,8 @@ pub struct SpaceCfg {
     pub tiles: Vec<usize>,
     /// 탭 쌓기 (번호, 이름, 접힘)
     pub stacks: Vec<(u32, String, bool)>,
+    /// 저장한 분할 배치
+    pub layouts: Vec<SplitLayout>,
     /// 타일 나눔 비율 (가로, 세로)
     pub ratio: [f32; 2],
     /// 밝기: 배경 따라 / 어둡게 / 밝게
@@ -113,6 +168,7 @@ impl SpaceCfg {
             dash: Dashboard::default(),
             tiles: Vec::new(),
             stacks: Vec::new(),
+            layouts: Vec::new(),
             ratio: [0.5, 0.5],
             mode: eve_theme::ModeChoice::FollowBackground,
             accent: None,
@@ -269,6 +325,13 @@ impl Settings {
                     {
                         let name: String = name.trim().chars().take(40).collect();
                         sp.stacks.push((id, name, folded.trim() == "1"));
+                    }
+                }
+                (Some(sp), "split") => {
+                    if sp.layouts.len() < LAYOUTS_MAX
+                        && let Some(l) = SplitLayout::parse(v)
+                    {
+                        sp.layouts.push(l);
                     }
                 }
                 (Some(sp), "active") => sp.active = v.parse().unwrap_or(0),
@@ -434,6 +497,9 @@ impl Settings {
             for (id, name, folded) in &sp.stacks {
                 o += &format!("stack={id}\t{}\t{}\n", name.replace(['\n', '\r', '\t'], " "), u8::from(*folded));
             }
+            for l in &sp.layouts {
+                o += &format!("split={}\n", l.line());
+            }
             if !sp.tiles.is_empty() {
                 let list: Vec<String> = sp.tiles.iter().map(|t| t.to_string()).collect();
                 o += &format!("tiles={}\nratio={:.3},{:.3}\n", list.join(","), sp.ratio[0], sp.ratio[1]);
@@ -518,6 +584,55 @@ mod tests {
         assert!(old.spaces[0].tabs[0].stack.is_none() && old.spaces[0].stacks.is_empty(), "옛 파일");
         let bad = Settings::parse("[space]\nstack=x:y:1\nstack=5\n");
         assert!(bad.spaces[0].stacks.is_empty(), "잘못된 줄은 버린다");
+    }
+
+    #[test]
+    fn split_layouts_round_trip() {
+        let mut s = Settings::default();
+        let l = SplitLayout {
+            name: "조사".into(),
+            ratio: [0.6, 0.5],
+            urls: vec!["https://a.test/".into(), "file:///tmp/b.html".into()],
+        };
+        s.spaces[0].layouts = vec![l.clone()];
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back.spaces[0].layouts, [l]);
+        // 옛 파일·잘못된 줄: 이름 없음, 주소 하나, 이상한 주소는 버린다
+        assert!(Settings::parse("[space]\ntab=https://a.test/\tA\n").spaces[0].layouts.is_empty());
+        let bad = Settings::parse(
+            "[space]\nsplit=\t0.5,0.5\thttps://a.test/\thttps://b.test/\nsplit=하나\t0.5,0.5\thttps://a.test/\nsplit=나쁜\t0.5,0.5\tjavascript:alert(1)\thttps://b.test/\n",
+        );
+        assert!(bad.spaces[0].layouts.is_empty(), "{:?}", bad.spaces[0].layouts);
+        // 공간당 20개
+        let many: String =
+            (0..25).map(|i| format!("split=배치{i}\t0.5,0.5\thttps://a.test/\thttps://b.test/\n")).collect();
+        assert_eq!(Settings::parse(&format!("[space]\n{many}")).spaces[0].layouts.len(), LAYOUTS_MAX);
+    }
+
+    #[test]
+    fn saving_a_layout_overwrites_same_name() {
+        let l = |n: &str, u: &str| SplitLayout {
+            name: n.into(),
+            ratio: [0.5, 0.5],
+            urls: vec![u.into(), "https://z.test/".into()],
+        };
+        let mut v = vec![l("가", "https://a.test/")];
+        assert!(save_layout(&mut v, l("나", "https://b.test/")));
+        assert!(save_layout(&mut v, l("가", "https://c.test/")));
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].urls[0], "https://c.test/", "같은 이름은 덮어쓴다");
+        let mut full: Vec<SplitLayout> = (0..LAYOUTS_MAX).map(|i| l(&i.to_string(), "https://a.test/")).collect();
+        assert!(!save_layout(&mut full, l("새", "https://a.test/")), "가득 차면 안 넣는다");
+        assert!(save_layout(&mut full, l("3", "https://b.test/")), "가득 차도 덮어쓰기는 된다");
+        // 저장할 수 없는 주소(새 탭·about:)는 빼고, 둘이 안 되면 저장하지 않는다
+        assert!(!save_layout(
+            &mut v,
+            SplitLayout {
+                name: "x".into(),
+                ratio: [0.5, 0.5],
+                urls: vec!["https://a.test/".into(), "about:blank".into()]
+            }
+        ));
     }
 
     #[test]

@@ -207,6 +207,8 @@ pub struct Frame<'a> {
     pub translate: Option<crate::translate::TranslateView>,
     /// 지금 탭을 AI로 번역해 두었다 ("원래대로"를 보인다)
     pub translated: bool,
+    /// 이 공간에 저장한 분할 배치 이름
+    pub layouts: &'a [String],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2033,6 +2035,7 @@ pub(crate) mod tests {
             speaking: false,
             translate: None,
             translated: false,
+            layouts: &[],
         };
         let mut f = f;
         tweak(&mut f);

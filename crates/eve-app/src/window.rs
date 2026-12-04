@@ -301,6 +301,8 @@ struct Space {
     glow: Vec<(u8, u8, u8)>,
     /// 탭 쌓기 (이름·접힘). 탭은 `Tab::stack`으로 가리킨다
     stacks: Vec<eve_ui::chrome::StackView>,
+    /// 저장한 분할 배치
+    layouts: Vec<crate::settings::SplitLayout>,
 }
 
 impl Space {
@@ -345,6 +347,7 @@ impl Space {
             spec: None,
             glow: Vec::new(),
             stacks: Vec::new(),
+            layouts: Vec::new(),
         }
     }
 }
@@ -774,6 +777,7 @@ impl Browser {
                             collapsed: *collapsed,
                         })
                         .collect(),
+                    layouts: sp.layouts.clone(),
                     ..Space::new(sp.name.clone(), sp.theme.clone())
                 }
             })
@@ -1373,6 +1377,7 @@ impl Browser {
                         .map(|s| (s.id, s.name.clone(), s.collapsed))
                         .collect(),
                     archive: sp.archive.clone(),
+                    layouts: sp.layouts.clone(),
                     dash: sp.dash.clone(),
                     tiles: if tiles.len() >= 2 { tiles } else { Vec::new() },
                     ratio,
@@ -2518,8 +2523,10 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         // 창 유리: 페이지 모서리를 둥글게 깎는다 (그 밖으로 바탕화면이 비친다)
         let corner = if see_through { eve_ui::tokens::radius::page() } else { 0.0 };
         let stacks = self.spaces[self.cur_space].stacks.clone();
+        let layout_names: Vec<String> = self.spaces[self.cur_space].layouts.iter().map(|l| l.name.clone()).collect();
         let frame = Frame {
             stacks: &stacks,
+            layouts: &layout_names,
             see_through,
             desk: if see_through { self.desk.as_ref() } else { None },
             info: self.upd.card.clone(),
@@ -2907,6 +2914,15 @@ impl Browser {
                 }
             }
             Command::Untile => self.tiles.clear(),
+            Command::SaveLayout(name) => self.save_layout(name),
+            Command::OpenLayout(i) => self.open_layout(i),
+            Command::DeleteLayout(i) => {
+                let list = &mut self.spaces[self.cur_space].layouts;
+                if i < list.len() {
+                    let gone = list.remove(i);
+                    self.note = Some((format!("배치를 지웠습니다: {}", gone.name), Instant::now()));
+                }
+            }
             Command::Peek(u) => match Url::parse(&resolve_input(&u)) {
                 Ok(url) => self.open_peek(url),
                 Err(e) => eprintln!("주소를 열 수 없습니다: {u} ({e})"),
@@ -3203,6 +3219,56 @@ impl Browser {
             return;
         }
         self.tiles = next;
+        self.wake_tiles();
+        self.focus_life();
+        self.window.request_redraw();
+    }
+
+    /// 지금 타일 배치(칸마다 주소, 비율)를 이 이름으로 저장
+    fn save_layout(&mut self, name: String) {
+        let urls: Vec<String> =
+            self.tiles.iter().filter_map(|id| self.index_of(*id)).map(|i| self.tabs[i].url.clone()).collect();
+        let l = crate::settings::SplitLayout { name: name.clone(), ratio: self.ratio, urls };
+        let list = &mut self.spaces[self.cur_space].layouts;
+        let text = if self.tiles.len() < 2 {
+            "타일로 나란히 본 뒤에 저장할 수 있습니다".to_string()
+        } else if crate::settings::save_layout(list, l) {
+            format!("배치를 저장했습니다: {name}")
+        } else if list.len() >= crate::settings::LAYOUTS_MAX {
+            format!("배치는 공간마다 {}개까지입니다", crate::settings::LAYOUTS_MAX)
+        } else {
+            "웹 주소가 둘 이상 있어야 저장할 수 있습니다".to_string()
+        };
+        self.note = Some((text, Instant::now()));
+    }
+
+    /// 저장한 배치 열기: 같은 주소의 탭이 있으면 그 탭을, 없으면 새 탭을 열어 타일로
+    fn open_layout(&mut self, i: usize) {
+        let Some(l) = self.spaces[self.cur_space].layouts.get(i).cloned() else { return };
+        let open: Vec<&str> = self.tabs.iter().map(|t| t.url.as_str()).collect();
+        let slots = tabs::layout_slots(&open, &l.urls);
+        let mut ids = Vec::new();
+        for (slot, u) in slots.into_iter().zip(&l.urls) {
+            match slot {
+                Some(k) => ids.push(self.tabs[k].id),
+                None => {
+                    let Ok(url) = Url::parse(u) else { continue };
+                    let tab = self.make_tab(url);
+                    ids.push(tab.id);
+                    let id = tab.id;
+                    self.tabs.push(tab);
+                    self.ext_tab_created(id);
+                }
+            }
+        }
+        if ids.len() < 2 {
+            return;
+        }
+        self.tiles = ids;
+        self.ratio = l.ratio;
+        if let Some(k) = self.index_of(self.tiles[0]) {
+            self.activate(k);
+        }
         self.wake_tiles();
         self.focus_life();
         self.window.request_redraw();

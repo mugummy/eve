@@ -52,6 +52,12 @@ pub enum Command {
         tab: usize,
         side: Side,
     },
+    /// 지금 타일 배치를 이 이름으로 저장 (같은 이름이면 덮어쓴다)
+    SaveLayout(String),
+    /// 저장한 배치 열기 (공간의 배치 번호)
+    OpenLayout(usize),
+    /// 저장한 배치 지우기
+    DeleteLayout(usize),
     /// 탭을 쌓기에서 뺀다
     Unstack(usize),
     /// 쌓기를 접고 편다
@@ -423,6 +429,21 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
             );
             return items;
         }
+    }
+    if let Some(rest) = q.strip_prefix("배치 저장 ").or_else(|| q.strip_prefix("save layout ")) {
+        let name: String = rest.trim().chars().take(60).collect();
+        if f.tiled && !name.is_empty() {
+            push(
+                &mut items,
+                "",
+                format!("이 배치를 «{name}»(으)로 저장"),
+                String::new(),
+                "Enter".into(),
+                Some(Icon::Split),
+                Run::Act(Action::Command(Command::SaveLayout(name))),
+            );
+        }
+        return items;
     }
     if let Some(rest) = q.strip_prefix("쌓기 이름 ").or_else(|| q.strip_prefix("stack name ")) {
         let name: String = rest.trim().chars().take(40).collect();
@@ -1057,6 +1078,25 @@ fn build(f: &Frame, layout: TabLayout, sidebar: bool, focus: bool, glass: bool, 
     }
     if f.tiled {
         cmds.push(c("타일 해제", "untile split 분할", "", Icon::Split, cmd(Command::Untile)));
+        cmds.push(c("배치 저장", "save layout split 배치 저장 분할", "", Icon::Split, Run::Prefill("배치 저장 ")));
+    }
+    for (i, n) in f.layouts.iter().enumerate() {
+        cmds.push(c(
+            &format!("배치: {n}"),
+            "layout open split 배치 열기 분할",
+            "",
+            Icon::Split,
+            cmd(Command::OpenLayout(i)),
+        ));
+    }
+    for (i, n) in f.layouts.iter().enumerate() {
+        cmds.push(c(
+            &format!("배치 지우기: {n}"),
+            "delete layout 배치 지우기",
+            "",
+            Icon::Close,
+            cmd(Command::DeleteLayout(i)),
+        ));
     }
     if f.spaces.len() > 1 {
         cmds.push(c("이 공간 닫기", "close space 공간", "", Icon::Close, cmd(Command::CloseSpace)));
@@ -1361,6 +1401,7 @@ mod tests {
             speaking: false,
             translate: None,
             translated: false,
+            layouts: &[],
         }
     }
 
@@ -1622,6 +1663,31 @@ mod tests {
         // 테마 이름 찾기는 그대로
         let r = run("테마 새벽");
         assert!(r.iter().any(|i| i.title == "테마: 새벽"));
+    }
+
+    #[test]
+    fn palette_saves_and_opens_layouts() {
+        let spaces = ["개인".to_string()];
+        let tabs = vec![crate::chrome::tests::tab("하나", "https://a.test/")];
+        let names = ["조사".to_string(), "글쓰기".to_string()];
+        let mut f = frame(&tabs, &[], &spaces);
+        let r = build(&f, TabLayout::Vertical, false, false, true, "배치 저장");
+        assert!(!r.iter().any(|i| matches!(i.run, Run::Prefill(p) if p == "배치 저장 ")), "타일이 아니면 저장 없음");
+        f.tiled = true;
+        let r = build(&f, TabLayout::Vertical, false, false, true, "배치 저장");
+        assert!(r.iter().any(|i| matches!(i.run, Run::Prefill(p) if p == "배치 저장 ")));
+        let r = build(&f, TabLayout::Vertical, false, false, true, "배치 저장 아침 뉴스");
+        assert!(
+            matches!(&r[0].run, Run::Act(Action::Command(Command::SaveLayout(n))) if n == "아침 뉴스"),
+            "{}",
+            r[0].title
+        );
+        f.layouts = &names;
+        let r = build(&f, TabLayout::Vertical, false, false, true, "배치 글쓰기");
+        assert!(r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::OpenLayout(1))))));
+        let r = build(&f, TabLayout::Vertical, false, false, true, "배치 지우기");
+        assert!(r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::DeleteLayout(0))))));
+        assert!(r.iter().any(|i| matches!(&i.run, Run::Act(Action::Command(Command::DeleteLayout(1))))));
     }
 
     #[test]

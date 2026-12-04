@@ -283,6 +283,19 @@ pub fn after_move(ids: &mut [Option<u32>], to: usize) {
 }
 
 /// `order`(옛 번호의 새 순서)대로 줄을 다시 세운다
+/// 저장한 배치를 열 때 칸마다 쓸 탭: 같은 주소의 탭이 있으면 그 번호 (한 탭은 한 칸에만), 없으면 None (새로 연다)
+pub fn layout_slots(open: &[&str], wanted: &[String]) -> Vec<Option<usize>> {
+    let mut used = vec![false; open.len()];
+    wanted
+        .iter()
+        .map(|w| {
+            let k = open.iter().enumerate().position(|(k, u)| !used[k] && *u == w)?;
+            used[k] = true;
+            Some(k)
+        })
+        .collect()
+}
+
 pub fn apply_order<T>(v: &mut Vec<T>, order: &[usize]) {
     if order.len() != v.len() {
         return;
@@ -297,6 +310,17 @@ pub fn apply_order<T>(v: &mut Vec<T>, order: &[usize]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn layout_reuses_open_tabs() {
+        let open = ["https://a.test/", "https://b.test/", "https://a.test/"];
+        let want = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(layout_slots(&open, &want(&["https://b.test/", "https://c.test/"])), [Some(1), None]);
+        // 같은 주소가 두 칸이면 열린 탭 둘을 쓰고, 모자라면 새로
+        assert_eq!(
+            layout_slots(&open, &want(&["https://a.test/", "https://a.test/", "https://a.test/"])),
+            [Some(0), Some(2), None]
+        );
+    }
 
     #[test]
     fn moving_into_a_stack_joins_it() {
