@@ -14,7 +14,7 @@ use egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2,
 
 use crate::ai::{self, AiUi, AiView};
 use crate::backdrop::{Backdrop, Depth, Look};
-use crate::command::{self, Command, HistoryView, PaletteState};
+use crate::command::{self, Command, HistoryView, PaletteState, Side};
 use crate::downloads::{self, DownloadsView};
 use crate::extbar;
 use crate::icons::{self, Icon};
@@ -311,6 +311,8 @@ pub struct ChromeState {
     edge_since: Option<f64>,
     /// 끄는 중인 탭 (번호)
     pub drag: Option<usize>,
+    /// 지난 장의 페이지 자리 (탭을 여기에 끌어 놓으면 분할)
+    page_rect: Rect,
 }
 
 impl Default for ChromeState {
@@ -343,6 +345,7 @@ impl Default for ChromeState {
             focus_reveal: false,
             edge_since: None,
             drag: None,
+            page_rect: Rect::NOTHING,
         }
     }
 }
@@ -464,6 +467,7 @@ pub fn draw(
         after_paint(ui, lk, st, f, screen, painted, maximized, &mut out, &mut covers);
         content
     };
+    page_drop(ui, lk, st, f, content, &mut out, &mut covers);
 
     if st.memory_panel {
         match f.memory {
@@ -1368,6 +1372,10 @@ fn tab_drag(
     }
     let rects: Vec<Rect> = rows.iter().map(|r| r.1).collect();
     let pointer = ui.input(|i| i.pointer.latest_pos());
+    // 페이지 위면 페이지 쪽(`page_drop`)이 맡는다
+    if pointer.is_some_and(|p| st.page_rect.contains(p)) {
+        return;
+    }
     let slot = pointer.map_or(DropAt::None, |p| drop_slot(&rects, p, vertical));
     // 놓일 자리 표시
     let p = ui.painter();
@@ -1412,6 +1420,58 @@ fn tab_drag(
         if to != from {
             out.push(Action::MoveTab { from, to });
         }
+    }
+}
+
+/// 탭을 페이지 위로 끌 때: 왼쪽·오른쪽 절반에 덮개와 "…에 나란히" 글, 놓으면 `DropOnPage`.
+/// 지금 탭은 자기 옆에 놓을 수 없으니 덮개도 없다. 끄는 동안 페이지는 마우스를 받지 않는다
+fn page_drop(
+    ui: &mut Ui,
+    lk: &Look,
+    st: &mut ChromeState,
+    f: &Frame,
+    content: Rect,
+    out: &mut Vec<Action>,
+    covers: &mut Vec<Rect>,
+) {
+    st.page_rect = content;
+    let Some(tab) = st.drag else { return };
+    covers.push(content);
+    let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|p| content.contains(*p));
+    if tab == f.active || tab >= f.tabs.len() {
+        // 페이지 위에서 놓으면 그냥 그친다 (목록 쪽은 페이지 위 놓기를 맡지 않는다)
+        if pointer.is_some() && ui.input(|i| i.pointer.any_released() || !i.pointer.any_down()) {
+            st.drag = None;
+        }
+        return;
+    }
+    let Some(p) = pointer else { return };
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        st.drag = None;
+        return;
+    }
+    let mid = content.center().x;
+    let side = if p.x < mid { Side::Left } else { Side::Right };
+    let halves = [
+        (Rect::from_min_max(content.min, pos2(mid - 4.0, content.max.y)), Side::Left, "왼쪽에 나란히"),
+        (Rect::from_min_max(pos2(mid + 4.0, content.min.y), content.max), Side::Right, "오른쪽에 나란히"),
+    ];
+    let painter = ui.painter();
+    for (r, s, label) in halves {
+        let r = r.shrink(8.0);
+        let on = s == side;
+        let fill = lk.accent.gamma_multiply(if on { 0.22 } else { 0.07 });
+        painter.rect_filled(r, radius::float(), fill);
+        if on {
+            painter.rect_stroke(r, radius::float(), Stroke::new(2.0_f32, lk.accent), StrokeKind::Inside);
+        }
+        let color = if on { lk.text } else { lk.text_dim };
+        painter.text(r.center(), egui::Align2::CENTER_CENTER, label, crate::tokens::font(15.0), color);
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    if ui.input(|i| i.pointer.any_released() || !i.pointer.any_down()) {
+        st.drag = None;
+        out.push(Action::Command(Command::DropOnPage { tab, side }));
     }
 }
 
@@ -2220,6 +2280,49 @@ pub(crate) mod tests {
         let a = acts(&shots);
         assert!(!a.iter().any(|x| matches!(x, Action::MoveTab { .. } | Action::Activate(_))), "{a:?}");
         assert!(st.drag.is_none(), "Esc 뒤에는 끄는 중이 아니다");
+    }
+
+    #[test]
+    fn dragging_a_tab_onto_the_page_splits() {
+        use crate::command::Side;
+        let tabs = three();
+        for (layout, expanded) in [(TabLayout::Vertical, true), (TabLayout::Top, false)] {
+            for (frac, side, label) in [(0.75, Side::Right, "오른쪽에 나란히"), (0.25, Side::Left, "왼쪽에 나란히")]
+            {
+                let mut st = ChromeState { layout, sidebar_expanded: expanded, ..Default::default() };
+                let first = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, vec![vec![]; 2], &|_| {});
+                let c = row_centers(&first[1], &["하나", "둘", "셋"]);
+                let page = first[1].content;
+                let to = pos2(page.min.x + page.width() * frac, page.center().y);
+                let shots =
+                    frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, drag_events(c[1], to, false), &|_| {});
+                let a = acts(&shots);
+                assert!(a.contains(&Action::Command(Command::DropOnPage { tab: 1, side })), "{layout:?}: {a:?}");
+                assert!(!a.iter().any(|x| matches!(x, Action::MoveTab { .. } | Action::Activate(_))), "{a:?}");
+                // 놓기 직전: 덮개 글이 보이고, 페이지는 마우스를 받지 않는다
+                let held = &shots[shots.len() - 3];
+                assert!(held.visible(label).is_some(), "{layout:?} {label}");
+                assert!(held.covers.iter().any(|r| r.contains_rect(page)), "{:?}", held.covers);
+                assert!(st.drag.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_the_active_tab_onto_its_page_does_nothing() {
+        let tabs = three();
+        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
+        let first = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, vec![vec![]; 2], &|_| {});
+        let c = row_centers(&first[1], &["하나", "둘", "셋"]);
+        let page = first[1].content;
+        let to = pos2(page.min.x + page.width() * 0.75, page.center().y);
+        let shots = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, drag_events(c[0], to, false), &|_| {});
+        let a = acts(&shots);
+        assert!(!a.iter().any(|x| matches!(x, Action::Command(Command::DropOnPage { .. }))), "{a:?}");
+        assert!(shots[shots.len() - 3].visible("오른쪽에 나란히").is_none());
+        // Esc로 그치면 아무것도 없다
+        let shots = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, drag_events(c[1], to, true), &|_| {});
+        assert!(acts(&shots).is_empty(), "{:?}", acts(&shots));
     }
 
     fn stacked() -> (Vec<TabView>, Vec<StackView>) {

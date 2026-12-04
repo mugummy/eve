@@ -2887,6 +2887,7 @@ impl Browser {
                 self.dash_ui.edit = true;
             }
             Command::TileWith(i) => self.tile_with(i),
+            Command::DropOnPage { tab, side } => self.drop_on_page(tab, side == eve_ui::command::Side::Left),
             Command::StackTabs { from, onto } => self.stack_tabs(from, onto),
             Command::Unstack(i) => {
                 let mut ids: Vec<Option<u32>> = self.tabs.iter().map(|t| t.stack).collect();
@@ -3185,6 +3186,39 @@ impl Browser {
         self.spaces[self.cur_space].stacks.retain(|s| ids.contains(&Some(s.id)));
     }
 
+    /// 탭을 페이지 위 왼쪽·오른쪽에 끌어 놓았다: 지금 탭(칸) 옆에 타일로
+    fn drop_on_page(&mut self, i: usize, left: bool) {
+        let (Some(a), Some(b)) = (self.tabs.get(self.active).map(|t| t.id), self.tabs.get(i).map(|t| t.id)) else {
+            return;
+        };
+        if a == b {
+            return;
+        }
+        let now: &[TabId] = if self.tiles.contains(&a) { &self.tiles } else { &[] };
+        let next = panes::insert_tile(now, a, b, left);
+        if next.len() <= now.len().max(1) {
+            if now.len() >= panes::MAX_TILES {
+                self.note = Some((format!("타일은 {}개까지입니다", panes::MAX_TILES), Instant::now()));
+            }
+            return;
+        }
+        self.tiles = next;
+        self.wake_tiles();
+        self.focus_life();
+        self.window.request_redraw();
+    }
+
+    /// 타일 안의 잠든 탭을 깨운다
+    fn wake_tiles(&mut self) {
+        for k in 0..self.tiles.len() {
+            if let Some(i) = self.index_of(self.tiles[k])
+                && self.tabs[i].is_asleep()
+            {
+                self.wake(i);
+            }
+        }
+    }
+
     fn tile_with(&mut self, i: usize) {
         let (Some(a), Some(b)) = (self.tabs.get(self.active).map(|t| t.id), self.tabs.get(i).map(|t| t.id)) else {
             return;
@@ -3199,13 +3233,7 @@ impl Browser {
         } else {
             self.tiles = vec![a, b];
         }
-        for k in 0..self.tiles.len() {
-            if let Some(i) = self.index_of(self.tiles[k])
-                && self.tabs[i].is_asleep()
-            {
-                self.wake(i);
-            }
-        }
+        self.wake_tiles();
         self.focus_life();
         self.window.request_redraw();
     }

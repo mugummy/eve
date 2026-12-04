@@ -40,6 +40,22 @@ pub fn layout(area: Rect, n: usize, ratio: [f32; 2]) -> Vec<Rect> {
     }
 }
 
+/// 끌어 놓은 탭 `new`를 지금 탭 `active` 옆에 더한 타일 목록. `left`면 왼쪽(앞), 아니면 오른쪽(뒤).
+/// 타일이 아니면(`tiles`가 비면) 지금 탭과 둘. 가득 찼거나 이미 있으면 그대로
+pub fn insert_tile<T: Copy + PartialEq>(tiles: &[T], active: T, new: T, left: bool) -> Vec<T> {
+    let mut v: Vec<T> = if tiles.is_empty() { vec![active] } else { tiles.to_vec() };
+    if v.contains(&new) || v.len() >= MAX_TILES {
+        return tiles.to_vec();
+    }
+    let at = match v.iter().position(|t| *t == active) {
+        Some(k) if left => k,
+        Some(k) => k + 1,
+        None => v.len(),
+    };
+    v.insert(at, new);
+    v
+}
+
 /// 타일 화면에서 사용자가 한 일
 #[derive(Debug, PartialEq)]
 pub enum PaneAction {
@@ -232,6 +248,21 @@ mod tests {
             let sum: f32 = rs.iter().map(|r| r.area()).sum();
             assert!(sum <= area().area() && sum > area().area() * 0.97, "{n}");
         }
+    }
+
+    #[test]
+    fn insert_tile_beside_active() {
+        // 타일이 아니면 지금 탭과 둘
+        assert_eq!(insert_tile(&[], 1, 7, false), vec![1, 7]);
+        assert_eq!(insert_tile(&[], 1, 7, true), vec![7, 1]);
+        // 타일이면 지금 칸 옆에
+        assert_eq!(insert_tile(&[1, 2, 3], 2, 7, true), vec![1, 7, 2, 3]);
+        assert_eq!(insert_tile(&[1, 2, 3], 2, 7, false), vec![1, 2, 7, 3]);
+        // 가득 찼거나 이미 있으면 그대로
+        assert_eq!(insert_tile(&[1, 2, 3, 4], 2, 7, false), vec![1, 2, 3, 4]);
+        assert_eq!(insert_tile(&[1, 2], 1, 2, true), vec![1, 2]);
+        // 지금 탭이 타일에 없으면 끝에
+        assert_eq!(insert_tile(&[1, 2], 5, 7, true), vec![1, 2, 7]);
     }
 
     #[test]

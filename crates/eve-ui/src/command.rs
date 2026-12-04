@@ -12,6 +12,13 @@ use crate::icons::{self, Icon};
 use crate::tokens::{lerp, motion, radius};
 use crate::wallpaper;
 
+/// 페이지의 어느 쪽 (끌어서 분할)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 /// 앱이 처리할 명령
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -39,6 +46,11 @@ pub enum Command {
     StackTabs {
         from: usize,
         onto: usize,
+    },
+    /// 탭을 페이지 위에 끌어 놓았다: 지금 탭(타일이면 지금 칸)의 `side` 쪽에 나란히
+    DropOnPage {
+        tab: usize,
+        side: Side,
     },
     /// 탭을 쌓기에서 뺀다
     Unstack(usize),
