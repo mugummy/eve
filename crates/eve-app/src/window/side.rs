@@ -19,6 +19,15 @@ pub(super) fn key_target(
     peek.or(if panel_focus { panel } else { None }).or(active)
 }
 
+/// 웹 패널 i번을 뺀 뒤 k번 패널의 새 번호 (뺀 그 패널이면 None)
+pub(super) fn after_unpin(k: usize, i: usize) -> Option<usize> {
+    match k.cmp(&i) {
+        std::cmp::Ordering::Less => Some(k),
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(k - 1),
+    }
+}
+
 impl Browser {
     /// 웹 패널 페이지를 옆 패널 상태에 맞춘다 (그리기 전에 부른다)
     pub(super) fn sync_side_page(&mut self) {
@@ -84,6 +93,13 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpin_shifts_later_panels_and_closes_the_removed_one() {
+        assert_eq!(after_unpin(3, 1), Some(2), "뒤의 패널은 한 칸 앞으로 (다시 불러오지 않게)");
+        assert_eq!(after_unpin(0, 1), Some(0), "앞의 패널은 그대로");
+        assert_eq!(after_unpin(1, 1), None, "뺀 패널을 보고 있었으면 닫는다");
+    }
 
     #[test]
     fn keys_go_to_peek_then_clicked_panel_then_tab() {

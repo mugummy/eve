@@ -3405,12 +3405,19 @@ impl Browser {
         }
         self.web_panels.remove(i);
         if let SidePane::Web(k) = self.chrome.ai.pane {
-            if k == i {
-                self.chrome.ai.open = false;
-                self.chrome.ai.pane = SidePane::Ai;
-            } else if k > i {
-                self.chrome.ai.pane = SidePane::Web(k - 1);
+            match side::after_unpin(k, i) {
+                Some(k) => self.chrome.ai.pane = SidePane::Web(k),
+                None => {
+                    self.chrome.ai.open = false;
+                    self.chrome.ai.pane = SidePane::Ai;
+                }
             }
+        }
+        // 열린 패널 페이지의 번호도 같이 옮긴다 (번호만 바뀐 패널을 다시 불러오지 않게)
+        if let Some((k, p)) = self.side_page
+            && let Some(k) = side::after_unpin(k, i)
+        {
+            self.side_page = Some((k, p));
         }
     }
 
@@ -3831,6 +3838,10 @@ enum SmokeStage {
     ReaderClose(TabId, Instant),
     /// 글자 고르기 칩: 글을 고르면 칩이 뜨고, 칩 신호로 검색 탭이 열리길 기다린다
     Pick(Instant),
+    /// 옆 패널: 고정한 웹 패널 페이지의 제목이 오길 기다린다
+    SideOpen(Instant),
+    /// 옆 패널을 닫고 웹 패널 페이지가 닫히길 기다린다
+    SideClose(Instant),
 }
 
 impl Smoke {
@@ -3884,6 +3895,24 @@ impl Browser {
         }
         let _ = self.command(Command::Untile);
         println!("layout ok");
+        Ok(())
+    }
+
+    /// 연기 시험: 시험 페이지에서 메모를 더해 파일에 저장되는지 보고, 그 페이지를 옆 패널에 고정해 연다
+    fn smoke_side_start(&mut self) -> Result<(), String> {
+        let i = self.tabs.iter().position(|t| t.url.contains("hello.html")).ok_or("시험 페이지 탭이 없음")?;
+        self.activate(i);
+        let _ = self.command(Command::AddNote("연기 시험 메모\n둘째 줄".into()));
+        self.save_notes(true);
+        let saved = self.dir.as_deref().and_then(|d| settings::read(d, "notes.txt")).unwrap_or_default();
+        if !(saved.contains("연기 시험 메모\\n둘째 줄") && saved.contains("hello.html")) {
+            return Err(format!("메모가 파일에 저장되지 않음: {saved:?}"));
+        }
+        println!("notes ok");
+        let _ = self.command(Command::PinWebPanel);
+        if !(self.chrome.ai.open && matches!(self.chrome.ai.pane, eve_ui::side::SidePane::Web(_))) {
+            return Err("웹 패널을 고정해 열지 못함".into());
+        }
         Ok(())
     }
 }
@@ -4365,13 +4394,36 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
             SmokeStage::Pick(t) => {
                 if self.tabs.iter().any(|t| t.url.contains("?q=eve+smoke")) {
                     println!("pick ok");
-                    if let Err(e) = self.smoke_stack_layout() {
+                    if let Err(e) = self.smoke_stack_layout().and_then(|()| self.smoke_side_start()) {
                         eprintln!("smoke: {e}");
                         return Flow::Exit;
                     }
-                    return self.smoke_os_start();
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::SideOpen(Instant::now());
+                    }
                 } else if t.elapsed() > Duration::from_secs(10) {
                     eprintln!("smoke: 10초 안에 칩 검색 탭이 열리지 않음");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::SideOpen(t) => {
+                let titled = self.pages.state(PANEL_TAB).is_some_and(|s| !s.title.trim().is_empty());
+                if self.side_page.is_some() && titled {
+                    let _ = self.command(Command::CloseSide);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::SideClose(Instant::now());
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 웹 패널 페이지 제목이 오지 않음");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::SideClose(t) => {
+                if self.side_page.is_none() && self.pages.page(PANEL_TAB).is_none() {
+                    println!("side ok");
+                    return self.smoke_os_start();
+                } else if t.elapsed() > Duration::from_secs(5) {
+                    eprintln!("smoke: 옆 패널을 닫아도 웹 패널 페이지가 남음");
                     return Flow::Exit;
                 }
             }
