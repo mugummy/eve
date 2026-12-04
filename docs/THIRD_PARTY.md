@@ -15,6 +15,12 @@ DRM 영상 사이트는 OS에 이미 깔린 엔진(Windows WebView2·macOS WKWeb
 Windows 빌드에는 `webview2-com-sys`에 든 마이크로소프트 WebView2 SDK의 로더(`WebView2LoaderStatic.lib`)가 들어갑니다.
 이 로더는 WebView2 SDK 라이선스(BSD 3-Clause 형식)로 재배포할 수 있습니다.
 
+## 위험한 사이트 목록
+
+위험한 사이트 경고는 [malware-filter](https://gitlab.com/malware-filter)의 공개 호스트 목록(악성 코드: urlhaus-filter,
+피싱: phishing-filter)을 실행 중에 받아 이 컴퓨터에서만 확인합니다. 목록은 저장소·설치 파일에 넣지 않으며,
+각 목록의 라이선스와 원본 출처(URLhaus·OpenPhish·PhishTank 등)는 그 저장소에 적혀 있습니다.
+
 크레이트 524개
 
 ## 라이선스별 개수
@@ -331,7 +337,7 @@ Windows 빌드에는 `webview2-com-sys`에 든 마이크로소프트 WebView2 SD
 | phf_shared | 0.14.0 | MIT | https://github.com/rust-phf/rust-phf |
 | pin-project | 1.2.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project |
 | pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project |
-| pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/pkg-config-rs |
 | plain | 0.2.3 | MIT/Apache-2.0 | https://github.com/randomites/plain |
 | png | 0.18.1 | MIT OR Apache-2.0 | https://github.com/image-rs/image-png |

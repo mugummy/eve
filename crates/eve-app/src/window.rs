@@ -3902,6 +3902,10 @@ enum SmokeStage {
     DragMove(PageId, (f32, f32), u32, Instant),
     /// 놓은 뒤 검색 탭이 열리길 기다린다
     DragWait(Instant),
+    /// 위험한 사이트 경고: 시험으로 넣은 `localhost`를 연 탭에 경고가 뜨길 기다린다
+    GuardWarn(TabId, Instant),
+    /// "위험을 알고 계속" 뒤 그 탭의 페이지 제목이 오길 기다린다
+    GuardProceed(TabId, Instant),
 }
 
 impl Smoke {
@@ -4039,6 +4043,33 @@ impl Browser {
     }
 
     /// 연기 시험 마지막: OS 엔진 탭 (쓸 수 없는 OS면 건너뛰고 끝)
+    /// 위험한 사이트 경고 시험: 시험 중에만 `localhost`를 피싱 목록에 넣고 같은 시험 페이지를 그 이름으로 연다
+    fn smoke_guard_start(&mut self) -> Flow {
+        let Some(url) = self.smoke.as_ref().map(|sm| sm.sibling("hello.html").replace("127.0.0.1", "localhost")) else {
+            return Flow::Exit;
+        };
+        let Ok(u) = Url::parse(&url) else {
+            println!("guard skipped (시험 주소가 아님: {url})");
+            return self.smoke_os_start();
+        };
+        if u.host_str() != Some("localhost") {
+            println!("guard skipped (시험 주소가 127.0.0.1이 아님)");
+            return self.smoke_os_start();
+        }
+        // 뒤에서 받는 새 목록이 시험 항목을 덮지 않게 받기를 놓는다
+        self.guard.update = None;
+        if let Ok(mut g) = self.guard.list.write() {
+            g.add_for_test("localhost", eve_shield::guard::Threat::Phishing);
+        }
+        self.new_tab(u);
+        let id = self.tabs[self.active].id;
+        if let Some(sm) = self.smoke.as_mut() {
+            sm.stage = SmokeStage::GuardWarn(id, Instant::now());
+        }
+        self.window.request_redraw();
+        Flow::Continue
+    }
+
     fn smoke_os_start(&mut self) -> Flow {
         if !eve_osweb::supported() {
             println!("osweb skipped");
@@ -4545,7 +4576,7 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
                 } else if self.drag_now.is_none() && t.elapsed() > Duration::from_secs(5) {
                     // 이 환경에서 끌기가 시작되지 않으면 (창 관리자·입력 차이) 건너뛴다
                     println!("drag skipped (끌기가 시작되지 않음)");
-                    return self.smoke_os_start();
+                    return self.smoke_guard_start();
                 } else if let Some(sm) = self.smoke.as_mut() {
                     sm.stage = SmokeStage::DragMove(p, (x, y), n, t);
                     self.window.request_redraw();
@@ -4554,9 +4585,31 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
             SmokeStage::DragWait(t) => {
                 if self.tabs.iter().any(|t| t.url.contains("Hello")) {
                     println!("drag ok");
-                    return self.smoke_os_start();
+                    return self.smoke_guard_start();
                 } else if t.elapsed() > Duration::from_secs(10) {
                     eprintln!("smoke: 10초 안에 끌어서 검색 탭이 열리지 않음 (끌기 {:?})", self.drag_now.is_some());
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::GuardWarn(id, t) => {
+                let warned = self.tabs.get(self.active).is_some_and(|x| x.id == id) && self.danger_view().is_some();
+                if warned {
+                    let _ = self.command(Command::DangerProceed);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::GuardProceed(id, Instant::now());
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 위험한 사이트 경고가 뜨지 않음");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::GuardProceed(id, t) => {
+                let titled = self.pages.state(id).is_some_and(|s| s.title.contains("렌더링 확인"));
+                if titled && self.danger_view().is_none() {
+                    println!("guard ok");
+                    return self.smoke_os_start();
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 계속을 눌러도 10초 안에 페이지가 열리지 않음");
                     return Flow::Exit;
                 }
             }

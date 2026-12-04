@@ -27,7 +27,21 @@ pub(crate) fn card(ui: &mut Ui, lk: &Look, content: Rect, v: &DangerView, keys: 
     p.rect_filled(content, radius::panel(), lk.pal.bg);
     let _ = ui.interact(content, Id::unique("eve-danger-cover"), Sense::click());
     let w = CARD_W.min(content.width() - 32.0);
-    let card = Rect::from_center_size(content.center(), vec2(w, 340.0));
+    let body = if v.phishing {
+        "비밀번호·카드 번호를 훔치려는 사이트로 알려져 있습니다."
+    } else {
+        "컴퓨터에 해로운 프로그램을 퍼뜨리는 사이트로 알려져 있습니다."
+    };
+    let galley = p.layout(body.into(), font(14.0), lk.text_dim, w - 64.0);
+    let body_h = galley.size().y;
+    // 좁은 창이면 "계속"을 단추 아래 줄로
+    let back_w = text_w(ui, "안전한 곳으로 돌아가기", 14.0) + 40.0;
+    let go_w = text_w(ui, "위험을 알고 계속", 12.5) + 8.0;
+    let go_below = back_w + 16.0 + go_w > w - 64.0;
+    // 위 여백 32 + 아이콘 52 + 제목 38 + 본문 + 10 + 호스트 34 + 단추 40 (+ 아래 줄 28) + 28 + 각주 18 + 아래 여백 22
+    let card_h =
+        32.0 + 52.0 + 38.0 + body_h + 10.0 + 34.0 + 40.0 + if go_below { 28.0 } else { 0.0 } + 28.0 + 18.0 + 22.0;
+    let card = Rect::from_center_size(content.center(), vec2(w, card_h));
     p.rect_filled(card, radius::panel(), lk.pal.float);
     p.rect_stroke(card, radius::panel(), Stroke::new(1.0_f32, RED.gamma_multiply(0.5)), StrokeKind::Inside);
     let x = card.min.x + 32.0;
@@ -36,19 +50,11 @@ pub(crate) fn card(ui: &mut Ui, lk: &Look, content: Rect, v: &DangerView, keys: 
     y += 52.0;
     p.text(pos2(x, y), Align2::LEFT_TOP, "위험한 사이트입니다", font(22.0), lk.text);
     y += 38.0;
-    let body = if v.phishing {
-        "비밀번호·카드 번호를 훔치려는 사이트로 알려져 있습니다."
-    } else {
-        "컴퓨터에 해로운 프로그램을 퍼뜨리는 사이트로 알려져 있습니다."
-    };
-    let galley = p.layout(body.into(), font(14.0), lk.text_dim, w - 64.0);
-    let h = galley.size().y;
     p.galley(pos2(x, y), galley, lk.text_dim);
-    y += h + 10.0;
+    y += body_h + 10.0;
     p.text(pos2(x, y), Align2::LEFT_TOP, v.host.as_str(), font(13.0), RED);
     y += 34.0;
     // 강조 단추: 돌아가기 (Enter·Esc)
-    let back_w = text_w(ui, "안전한 곳으로 돌아가기", 14.0) + 40.0;
     let back = Rect::from_min_size(pos2(x, y), vec2(back_w, 40.0));
     let resp = ui.interact(back, Id::unique("eve-danger-back"), Sense::click());
     let fill = if resp.hovered() { lk.accent.gamma_multiply(0.88) } else { lk.accent };
@@ -60,8 +66,9 @@ pub(crate) fn card(ui: &mut Ui, lk: &Look, content: Rect, v: &DangerView, keys: 
         out.push(Action::Command(Command::DangerBack));
     }
     // 작은 글 단추: 계속
-    let go_w = text_w(ui, "위험을 알고 계속", 12.5) + 8.0;
-    let go = Rect::from_min_size(pos2(back.max.x + 16.0, back.center().y - 10.0), vec2(go_w, 20.0));
+    let go_at =
+        if go_below { pos2(x - 4.0, back.max.y + 8.0) } else { pos2(back.max.x + 16.0, back.center().y - 10.0) };
+    let go = Rect::from_min_size(go_at, vec2(go_w, 20.0));
     let resp = ui.interact(go, Id::unique("eve-danger-go"), Sense::click());
     let color = if resp.hovered() { lk.text } else { lk.text_faint };
     p.text(go.left_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, "위험을 알고 계속", font(12.5), color);
@@ -72,7 +79,7 @@ pub(crate) fn card(ui: &mut Ui, lk: &Look, content: Rect, v: &DangerView, keys: 
         out.push(Action::Command(Command::DangerProceed));
     }
     p.text(
-        pos2(x, card.max.y - 28.0),
+        pos2(x, card.max.y - 31.0),
         Align2::LEFT_CENTER,
         "공개 목록(malware-filter)으로 이 컴퓨터에서 확인했습니다",
         font(11.5),
@@ -130,6 +137,23 @@ mod tests {
         assert!(commands(&shots).contains(&Command::DangerBack));
         let shots = frames_tweak(SIZE, &mut st, None, None, None, None, click_at(go.center()), &set);
         assert!(commands(&shots).contains(&Command::DangerProceed));
+    }
+
+    #[test]
+    fn narrow_window_keeps_both_buttons_inside_the_page_and_apart() {
+        let v = view(false);
+        let set = move |f: &mut crate::chrome::Frame<'_>| f.danger = Some(v);
+        let mut st = ChromeState::default();
+        let shots = frames_tweak(egui::vec2(520.0, 560.0), &mut st, None, None, None, None, vec![vec![]; 2], &set);
+        let last = shots.last().unwrap();
+        let back = last.visible("안전한 곳으로 돌아가기").expect("돌아가기");
+        let go = last.visible("위험을 알고 계속").expect("계속");
+        let note = last.visible("공개 목록(malware-filter)으로 이 컴퓨터에서 확인했습니다").expect("출처");
+        for r in [back, go, note] {
+            assert!(last.content.contains_rect(r), "{r:?}가 페이지 자리 안에");
+        }
+        assert!(!back.intersects(go), "두 단추가 겹치지 않는다");
+        assert!(go.max.y < note.min.y && back.max.y < note.min.y, "단추가 출처 글 위에");
     }
 
     #[test]
