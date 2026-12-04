@@ -10,7 +10,7 @@
 //! └──┴──────────┘        └────────┴──────────┘        └───────────────────┘
 //! ```
 
-use egui::{Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::ai::{self, AiUi, AiView};
 use crate::backdrop::{Backdrop, Depth, Look};
@@ -174,6 +174,11 @@ pub enum Action {
     Close(usize),
     /// 탭 소리 끄기·켜기
     ToggleMute(usize),
+    /// 탭을 끌어 옮겼다 (`to`는 옮긴 뒤의 자리)
+    MoveTab {
+        from: usize,
+        to: usize,
+    },
     NewTab,
     Back,
     Forward,
@@ -256,6 +261,8 @@ pub struct ChromeState {
     pub(crate) settings_scroll: Option<f32>,
     focus_reveal: bool,
     edge_since: Option<f64>,
+    /// 끄는 중인 탭 (번호)
+    pub drag: Option<usize>,
 }
 
 impl Default for ChromeState {
@@ -287,6 +294,7 @@ impl Default for ChromeState {
             ai: AiUi::default(),
             focus_reveal: false,
             edge_since: None,
+            drag: None,
         }
     }
 }
@@ -1145,16 +1153,22 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
         ui.painter().rect_stroke(hl, radius::control(), Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     }
     let list_bottom = inner.max.y - 32.0 - space::S;
+    let mut rows = Vec::new();
     for (i, t) in f.tabs.iter().enumerate() {
         let r = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), row_h));
         if r.max.y > list_bottom - row_h {
             break;
         }
-        if tab_row(ui, pal, r, i, t, i == f.active, out) {
+        let hit = tab_row(ui, pal, r, i, t, i == f.active, st.drag == Some(i), out);
+        if hit.drag {
+            st.drag = Some(i);
+        } else if hit.clicked {
             out.push(Action::Activate(i));
         }
+        rows.push((i, r));
         y += row_h + 2.0;
     }
+    tab_drag(ui, pal, st, &rows, true, out);
     let add = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), row_h));
     if add.max.y <= list_bottom {
         let resp = ui.interact(add, Id::unique("eve-side-add"), Sense::click());
@@ -1226,9 +1240,132 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
 }
 
 /// 탭 한 줄. 눌렸으면 true. 닫기 버튼은 마우스를 올렸을 때만 보인다.
-fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool, out: &mut Vec<Action>) -> bool {
+/// 끈 탭을 놓을 자리
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropAt {
+    /// `i`번 행 앞 (`n`이면 맨 끝)
+    Between(usize),
+    /// `i`번 행 위 (쌓기)
+    Onto(usize),
+    None,
+}
+
+/// 마우스가 탭 목록의 어디에 있는가. 행의 앞쪽·뒤쪽 25%는 사이, 가운데 50%는 그 행 위.
+/// 세로 목록은 y로, 가로 목록(상단 탭)은 x로 본다. 목록 밖(옆으로, 또는 행 하나 높이보다 멀리)은 None
+pub fn drop_slot(rows: &[Rect], p: Pos2, vertical: bool) -> DropAt {
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return DropAt::None };
+    let along = |r: &Rect| if vertical { (r.min.y, r.max.y) } else { (r.min.x, r.max.x) };
+    let (pa, pc) = if vertical { (p.y, p.x) } else { (p.x, p.y) };
+    let (c0, c1) = if vertical { (first.min.x, first.max.x) } else { (first.min.y, first.max.y) };
+    if pc < c0 || pc > c1 {
+        return DropAt::None;
+    }
+    let size = along(first).1 - along(first).0;
+    if pa < along(first).0 - size || pa > along(last).1 + size {
+        return DropAt::None;
+    }
+    if pa < along(first).0 {
+        return DropAt::Between(0);
+    }
+    for (i, r) in rows.iter().enumerate() {
+        let (a, b) = along(r);
+        if pa < a {
+            return DropAt::Between(i);
+        }
+        if pa <= b {
+            let q = (b - a) / 4.0;
+            return if pa < a + q {
+                DropAt::Between(i)
+            } else if pa > b - q {
+                DropAt::Between(i + 1)
+            } else {
+                DropAt::Onto(i)
+            };
+        }
+    }
+    DropAt::Between(rows.len())
+}
+
+/// 탭 끌기: 끄는 동안 놓일 자리에 선을 긋고, 놓으면 액션을 낸다. Esc면 그친다.
+/// `rows`: (탭 번호, 행 자리)
+fn tab_drag(
+    ui: &mut Ui,
+    pal: &Look,
+    st: &mut ChromeState,
+    rows: &[(usize, Rect)],
+    vertical: bool,
+    out: &mut Vec<Action>,
+) {
+    let Some(from) = st.drag else { return };
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        st.drag = None;
+        return;
+    }
+    let rects: Vec<Rect> = rows.iter().map(|r| r.1).collect();
+    let pointer = ui.input(|i| i.pointer.latest_pos());
+    let slot = pointer.map_or(DropAt::None, |p| drop_slot(&rects, p, vertical));
+    // 놓일 자리 표시
+    let p = ui.painter();
+    match slot {
+        DropAt::Between(k) if !rects.is_empty() => {
+            let (a, b) = if k < rects.len() {
+                let r = rects[k];
+                if vertical {
+                    (pos2(r.min.x, r.min.y - 1.0), pos2(r.max.x, r.min.y - 1.0))
+                } else {
+                    (pos2(r.min.x - 2.0, r.min.y), pos2(r.min.x - 2.0, r.max.y))
+                }
+            } else {
+                let r = rects[rects.len() - 1];
+                if vertical {
+                    (pos2(r.min.x, r.max.y + 1.0), pos2(r.max.x, r.max.y + 1.0))
+                } else {
+                    (pos2(r.max.x + 2.0, r.min.y), pos2(r.max.x + 2.0, r.max.y))
+                }
+            };
+            p.line_segment([a, b], Stroke::new(2.0_f32, pal.accent));
+        }
+        DropAt::Onto(k) if rows[k].0 != from => {
+            p.rect_stroke(rects[k], radius::control(), Stroke::new(2.0_f32, pal.accent), StrokeKind::Inside);
+        }
+        _ => {}
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    if !ui.input(|i| i.pointer.any_released() || !i.pointer.any_down()) {
+        return;
+    }
+    st.drag = None;
+    if let DropAt::Between(k) = slot {
+        // 목록의 k번 앞 = 탭 번호로는 rows[k]의 탭 앞 (끝이면 마지막 탭 뒤)
+        let before = rows.get(k).map_or_else(|| rows.last().map_or(0, |r| r.0 + 1), |r| r.0);
+        let to = if before > from { before - 1 } else { before };
+        if to != from {
+            out.push(Action::MoveTab { from, to });
+        }
+    }
+}
+
+/// 탭 행을 누른 결과
+#[derive(Clone, Copy, Default)]
+struct TabHit {
+    clicked: bool,
+    /// 끌기 시작
+    drag: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tab_row(
+    ui: &mut Ui,
+    pal: &Look,
+    r: Rect,
+    i: usize,
+    t: &TabView,
+    active: bool,
+    dragging: bool,
+    out: &mut Vec<Action>,
+) -> TabHit {
     let id = Id::unique(("eve-tab", i));
-    let resp = ui.interact(r, id, Sense::click());
+    let resp = ui.interact(r, id, Sense::click_and_drag());
     let hovered = ui.rect_contains_pointer(r);
     let h = ui.ctx().animate_bool_with_time(id.with("h"), hovered && !active, motion::color());
     let p = ui.painter();
@@ -1292,15 +1429,19 @@ fn tab_row(ui: &mut Ui, pal: &Look, r: Rect, i: usize, t: &TabView, active: bool
         icons::paint(ui.painter(), close.shrink(5.0), Icon::Close, if ch { pal.text } else { pal.text_faint });
         if cr.on_hover_text("탭 닫기 (Ctrl+W)").clicked() {
             out.push(Action::Close(i));
-            return false;
+            return TabHit::default();
         }
+    }
+    if dragging {
+        // 끄는 탭은 옅게
+        ui.painter().rect_filled(r, radius::control(), pal.hover);
     }
     if resp.middle_clicked() {
         out.push(Action::Close(i));
-        return false;
+        return TabHit::default();
     }
     tab_menu(&resp, i, active, t.lamp == Lamp::Asleep, out);
-    resp.clicked()
+    TabHit { clicked: resp.clicked(), drag: resp.drag_started_by(egui::PointerButton::Primary) }
 }
 
 /// 탭 오른쪽 클릭 메뉴
@@ -1444,13 +1585,19 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
         ui.painter().rect_filled(hl, radius::control(), pal.selected);
         ui.painter().rect_stroke(hl, radius::control(), Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     }
+    let mut rows = Vec::new();
     for (i, t) in f.tabs.iter().enumerate().skip(first).take(fit) {
         let r = Rect::from_min_size(pos2(x, ty), vec2(tw, h));
-        if tab_row(ui, pal, r, i, t, i == f.active, out) {
+        let hit = tab_row(ui, pal, r, i, t, i == f.active, st.drag == Some(i), out);
+        if hit.drag {
+            st.drag = Some(i);
+        } else if hit.clicked {
             out.push(Action::Activate(i));
         }
+        rows.push((i, r));
         x += tw + gap;
     }
+    tab_drag(ui, pal, st, &rows, false, out);
     if icon_button(ui, pal, btn(x), Icon::Plus, true, "새 탭 (Ctrl+T)") {
         out.push(Action::NewTab);
     }
@@ -1504,7 +1651,7 @@ fn percent_decode(s: &str) -> String {
 pub(crate) mod tests {
     use super::*;
 
-    fn tab(title: &str, url: &str) -> TabView {
+    pub(crate) fn tab(title: &str, url: &str) -> TabView {
         TabView {
             title: title.into(),
             url: url.into(),
@@ -1600,15 +1747,41 @@ pub(crate) mod tests {
         inputs: Vec<Vec<egui::Event>>,
         tweak: &dyn Fn(&mut Frame<'_>),
     ) -> Vec<Shot> {
+        let tabs = vec![tab("GitHub", "https://github.com/"), tab("", "https://ko.wikipedia.org/wiki/Rust")];
+        frames_core(size, st, downloads, settings, ext, os_engine, &tabs, inputs, tweak)
+    }
+
+    /// 탭 목록까지 정해서 그린다
+    pub(crate) fn frames_tabs(
+        size: egui::Vec2,
+        st: &mut ChromeState,
+        tabs: &[TabView],
+        inputs: Vec<Vec<egui::Event>>,
+        tweak: &dyn Fn(&mut Frame<'_>),
+    ) -> Vec<Shot> {
+        frames_core(size, st, None, None, None, None, tabs, inputs, tweak)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn frames_core(
+        size: egui::Vec2,
+        st: &mut ChromeState,
+        downloads: Option<&DownloadsView>,
+        settings: Option<&crate::settings::SettingsView>,
+        ext: Option<&crate::extbar::ExtBarView>,
+        os_engine: Option<&str>,
+        tabs: &[TabView],
+        inputs: Vec<Vec<egui::Event>>,
+        tweak: &dyn Fn(&mut Frame<'_>),
+    ) -> Vec<Shot> {
         // 디자인 값은 전역이다: 그것을 바꾸는 시험과 겹치지 않게 (기본값으로 그린다)
         let _g = crate::tokens::tests::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
         let pal = Palette::default_dark();
         pal.apply(&ctx);
-        let tabs = vec![tab("GitHub", "https://github.com/"), tab("", "https://ko.wikipedia.org/wiki/Rust")];
         let spaces = vec!["개인".to_string()];
         let f = Frame {
-            tabs: &tabs,
+            tabs,
             active: 0,
             can_go_back: true,
             can_go_forward: false,
@@ -1671,6 +1844,32 @@ pub(crate) mod tests {
             shots.push(shot);
         }
         shots
+    }
+
+    /// `from`에서 눌러 `to`까지 여러 장에 걸쳐 끌고 뗀다. `esc`면 떼기 전에 Esc
+    pub(crate) fn drag_events(from: egui::Pos2, to: egui::Pos2, esc: bool) -> Vec<Vec<egui::Event>> {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut v = vec![vec![], vec![egui::Event::PointerMoved(from)], vec![button(from, true)]];
+        for k in 1..=6 {
+            v.push(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 6.0))]);
+        }
+        if esc {
+            v.push(vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }]);
+        }
+        v.push(vec![button(to, false)]);
+        v.push(vec![]);
+        v
     }
 
     /// 한 곳을 누르는 입력 (그 전에 한 장 그려 자리를 잡고, 움직이고, 누르고, 뗀다)
@@ -1791,5 +1990,79 @@ pub(crate) mod tests {
             "ko.wikipedia.org/wiki/러스트"
         );
         assert_eq!(short_url("https://a.test/100%"), "a.test/100%");
+    }
+
+    fn three() -> Vec<TabView> {
+        vec![tab("하나", "https://a.test/"), tab("둘", "https://b.test/"), tab("셋", "https://c.test/")]
+    }
+
+    fn acts(shots: &[Shot]) -> Vec<Action> {
+        shots.iter().flat_map(|s| s.actions.iter().cloned()).collect()
+    }
+
+    #[test]
+    fn drop_slot_finds_between_and_onto() {
+        let rows: Vec<Rect> =
+            (0..3).map(|i| Rect::from_min_size(pos2(10.0, 100.0 + i as f32 * 34.0), vec2(200.0, 32.0))).collect();
+        assert_eq!(drop_slot(&rows, pos2(50.0, 102.0), true), DropAt::Between(0), "첫 행 위쪽");
+        assert_eq!(drop_slot(&rows, pos2(50.0, 116.0), true), DropAt::Onto(0), "가운데");
+        assert_eq!(drop_slot(&rows, pos2(50.0, 130.0), true), DropAt::Between(1), "아래쪽");
+        assert_eq!(drop_slot(&rows, pos2(50.0, 133.0), true), DropAt::Between(1), "행 사이 틈");
+        assert_eq!(drop_slot(&rows, pos2(50.0, 210.0), true), DropAt::Between(3), "마지막 행 바로 아래");
+        assert_eq!(drop_slot(&rows, pos2(500.0, 116.0), true), DropAt::None, "목록 밖");
+        assert_eq!(drop_slot(&rows, pos2(50.0, 400.0), true), DropAt::None, "멀리 아래");
+        let cols: Vec<Rect> =
+            (0..2).map(|i| Rect::from_min_size(pos2(100.0 + i as f32 * 104.0, 10.0), vec2(100.0, 32.0))).collect();
+        assert_eq!(drop_slot(&cols, pos2(102.0, 20.0), false), DropAt::Between(0));
+        assert_eq!(drop_slot(&cols, pos2(150.0, 20.0), false), DropAt::Onto(0));
+        assert_eq!(drop_slot(&cols, pos2(300.0, 20.0), false), DropAt::Between(2));
+    }
+
+    fn row_centers(shot: &Shot, names: &[&str]) -> Vec<egui::Pos2> {
+        names.iter().map(|n| shot.visible(n).unwrap_or_else(|| panic!("{n}")).center()).collect()
+    }
+
+    #[test]
+    fn dragging_a_tab_moves_it() {
+        let tabs = three();
+        for (layout, expanded) in [(TabLayout::Vertical, true), (TabLayout::Top, false)] {
+            let mut st = ChromeState { layout, sidebar_expanded: expanded, ..Default::default() };
+            let first = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, vec![vec![]; 2], &|_| {});
+            let c = row_centers(&first[1], &["하나", "둘", "셋"]);
+            // 세로: "셋" 행의 아래쪽 25%, 상단: 마지막 탭 오른쪽 (둘 다 맨 끝으로)
+            let end = if layout == TabLayout::Vertical { c[2] + vec2(0.0, 13.0) } else { c[2] + vec2(250.0, 0.0) };
+            let shots = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, drag_events(c[0], end, false), &|_| {});
+            let a = acts(&shots);
+            assert!(a.contains(&Action::MoveTab { from: 0, to: 2 }), "{layout:?}: {a:?}");
+            assert!(!a.iter().any(|x| matches!(x, Action::Activate(_))), "끌기는 고르기가 아니다: {a:?}");
+        }
+    }
+
+    #[test]
+    fn small_moves_click_and_esc_cancels() {
+        let tabs = three();
+        let mut st = ChromeState { sidebar_expanded: true, ..Default::default() };
+        let first = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, vec![vec![]; 2], &|_| {});
+        let c = row_centers(&first[1], &["하나", "둘", "셋"]);
+        let shots = frames_tabs(
+            egui::vec2(1280.0, 800.0),
+            &mut st,
+            &tabs,
+            drag_events(c[1], c[1] + vec2(2.0, 1.0), false),
+            &|_| {},
+        );
+        let a = acts(&shots);
+        assert!(a.contains(&Action::Activate(1)), "{a:?}");
+        assert!(!a.iter().any(|x| matches!(x, Action::MoveTab { .. })));
+        let shots = frames_tabs(
+            egui::vec2(1280.0, 800.0),
+            &mut st,
+            &tabs,
+            drag_events(c[0], c[2] + vec2(0.0, 13.0), true),
+            &|_| {},
+        );
+        let a = acts(&shots);
+        assert!(!a.iter().any(|x| matches!(x, Action::MoveTab { .. } | Action::Activate(_))), "{a:?}");
+        assert!(st.drag.is_none(), "Esc 뒤에는 끄는 중이 아니다");
     }
 }

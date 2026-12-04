@@ -174,8 +174,42 @@ pub fn decode_thumb(bytes: &[u8]) -> Option<egui::ColorImage> {
     Some(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
 }
 
+/// `from`번을 `to`번 자리로 옮기고, 지금 탭(`active`)의 새 번호를 돌려준다. 범위 밖이면 그대로
+pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize, active: usize) -> usize {
+    if from >= v.len() || to >= v.len() || from == to {
+        return active;
+    }
+    let x = v.remove(from);
+    v.insert(to, x);
+    if active == from {
+        to
+    } else if from < active && active <= to {
+        active - 1
+    } else if to <= active && active < from {
+        active + 1
+    } else {
+        active
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn moving_keeps_the_active_tab() {
+        let mut v = vec!['a', 'b', 'c', 'd'];
+        assert_eq!(move_item(&mut v, 0, 2, 0), 2, "옮긴 탭이 지금 탭");
+        assert_eq!(v, ['b', 'c', 'a', 'd']);
+        let mut v = vec!['a', 'b', 'c', 'd'];
+        assert_eq!(move_item(&mut v, 3, 0, 1), 2, "지금 탭이 한 칸 밀림");
+        assert_eq!(v, ['d', 'a', 'b', 'c']);
+        let mut v = vec!['a', 'b', 'c'];
+        assert_eq!(move_item(&mut v, 0, 2, 2), 1, "지금 탭이 한 칸 당겨짐");
+        let mut v = vec!['a', 'b'];
+        assert_eq!(move_item(&mut v, 0, 9, 0), 0, "범위 밖은 그대로");
+        assert_eq!(v, ['a', 'b']);
+    }
+
     #[test]
     fn os_engine_tab_is_not_asleep() {
         let mut t = Tab::asleep(1, "https://www.netflix.com/".into(), String::new());

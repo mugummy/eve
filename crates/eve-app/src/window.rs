@@ -2704,6 +2704,10 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         match action {
             Action::Activate(i) => self.activate(i),
             Action::Close(i) => return self.close_tab(i),
+            Action::MoveTab { from, to } => {
+                // 타일은 TabId로 기억하므로 그대로 둔다
+                self.active = tabs::move_item(&mut self.tabs, from, to, self.active);
+            }
             Action::ToggleMute(i) => {
                 if let Some(t) = self.tabs.get(i).map(|t| t.id) {
                     let on = !self.muted.remove(&t);
