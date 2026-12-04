@@ -251,6 +251,8 @@ pub struct CefEngine {
     parked: HashSet<PageId>,
     next_ticket: u64,
     cfg: CefConfig,
+    /// 페이지마다 누르고 있는 마우스 단추 (이동 이벤트에 실어 보낸다)
+    held: HashMap<PageId, u32>,
 }
 
 impl CefEngine {
@@ -297,6 +299,7 @@ impl CefEngine {
             pages: HashMap::new(),
             parked: HashSet::new(),
             next_ticket: 0,
+            held: HashMap::new(),
             cfg,
         })
     }
@@ -418,6 +421,8 @@ impl Engine for CefEngine {
     }
 
     fn close_page(&mut self, id: PageId) {
+        self.held.remove(&id);
+        self.shared.lock().unwrap().drags.remove(&id);
         let downloading = self.shared.lock().unwrap().download_pages.values().any(|p| *p == id);
         if downloading && self.pages.contains_key(&id) {
             // 숨기고 소리를 끈 채 남긴다. 다운로드는 탐색과 상관없이 계속되므로 빈 페이지로 바꿔 메모리를 돌려준다
@@ -487,10 +492,12 @@ impl Engine for CefEngine {
     }
 
     fn send_input(&mut self, id: PageId, ev: InputEvent) {
-        if let Some(h) = self.host(id)
-            && let Some(ev) = dnd::input(&self.shared, id, &h, ev)
-        {
-            input::send(&h, ev);
+        let Some(h) = self.host(id) else { return };
+        let held = self.held.entry(id).or_default();
+        input::track(held, &ev);
+        let held = *held;
+        if let Some(ev) = dnd::input(&self.shared, id, &h, ev, held) {
+            input::send(&h, ev, held);
         }
     }
 

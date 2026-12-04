@@ -47,7 +47,13 @@ pub(crate) fn cursor(shared: &Arc<Mutex<Shared>>, page: PageId, op: DragOperatio
 }
 
 /// 끄는 중이면 입력을 끌기로 쓴다. 끌기가 아니면 입력을 그대로 돌려준다
-pub(crate) fn input(shared: &Arc<Mutex<Shared>>, page: PageId, h: &BrowserHost, ev: InputEvent) -> Option<InputEvent> {
+pub(crate) fn input(
+    shared: &Arc<Mutex<Shared>>,
+    page: PageId,
+    h: &BrowserHost,
+    ev: InputEvent,
+    held: u32,
+) -> Option<InputEvent> {
     if !shared.lock().unwrap().drags.contains_key(&page) {
         return Some(ev);
     }
@@ -58,7 +64,7 @@ pub(crate) fn input(shared: &Arc<Mutex<Shared>>, page: PageId, h: &BrowserHost, 
                 let d = s.drags.get_mut(&page)?;
                 (d.session.on_move(x, y), Clone::clone(&d.data), d.ops)
             };
-            let e = input::mouse(x, y, mods);
+            let e = input::mouse(x, y, mods, held);
             match step {
                 DragStep::Enter => h.drag_target_drag_enter(Some(&mut data), Some(&e), ops),
                 DragStep::Over => h.drag_target_drag_over(Some(&e), ops),
@@ -69,7 +75,7 @@ pub(crate) fn input(shared: &Arc<Mutex<Shared>>, page: PageId, h: &BrowserHost, 
             let mut d = shared.lock().unwrap().drags.remove(&page)?;
             let end = d.session.on_up(x, y);
             if end.drop {
-                h.drag_target_drop(Some(&input::mouse(x, y, mods)));
+                h.drag_target_drop(Some(&input::mouse(x, y, mods, held)));
             } else if d.session.entered() {
                 h.drag_target_drag_leave();
             }

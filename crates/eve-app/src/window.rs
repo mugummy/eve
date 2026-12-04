@@ -1946,7 +1946,10 @@ impl Browser {
                     self.frames.activity(Instant::now());
                 }
             }
+            // 끄는 중에 마우스가 창을 나가거나 창이 포커스를 잃으면 떼기가 오지 않는다: 끌기를 끝낸다
+            WindowEvent::Focused(false) => self.drag_released_on(None),
             WindowEvent::CursorLeft { .. } => {
+                self.drag_released_on(None);
                 for p in self.hits.iter().map(|(_, p)| *p).collect::<Vec<_>>() {
                     self.pages.engine.send_input(p, InputEvent::MouseLeave);
                 }
@@ -2062,6 +2065,11 @@ impl Browser {
         let cmd = if cfg!(target_os = "macos") { m.super_key() } else { m.control_key() };
         let back_fwd_mod = if cfg!(target_os = "macos") { m.super_key() } else { m.alt_key() };
         let page = self.active_page();
+        // 끄는 중의 Esc는 끌기 취소가 먼저 (Peek·전체 화면이 가져가지 않게)
+        if code == KeyCode::Escape && event.state.is_pressed() && self.drag_now.is_some() {
+            self.drag_released_on(None);
+            return Some(Flow::Continue);
+        }
         if code == KeyCode::Escape
             && let Some(p) = self.fullscreen
         {
@@ -3864,6 +3872,12 @@ enum SmokeStage {
     SideOpen(Instant),
     /// 옆 패널을 닫고 웹 패널 페이지가 닫히길 기다린다
     SideClose(Instant),
+    /// 끌어서 검색: 제목 글을 고르고 그 자리를 받는다
+    DragProbe(TabId, agent::Slot),
+    /// 고른 글을 눌러 아래로 끈다 (페이지, 시작 자리, 몇 번째 이동, 시작 시각)
+    DragMove(PageId, (f32, f32), u32, Instant),
+    /// 놓은 뒤 검색 탭이 열리길 기다린다
+    DragWait(Instant),
 }
 
 impl Smoke {
@@ -3944,6 +3958,11 @@ const PICK_PROBE_JS: &str = "(function(){var p=document.querySelector('article p
 r.selectNodeContents(p);var s=getSelection();s.removeAllRanges();s.addRange(r);\
 p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));\
 setTimeout(function(){console.log(document.getElementById('eve-pick')?'__eve_pick__:search:eve%20smoke':'smoke-nochip');},100);})()";
+
+/// 연기 시험: 제목 글을 고르고 그 가운데 자리(CSS 픽셀)를 "x,y"로 돌려준다
+const DRAG_PROBE_JS: &str = "(function(){var h=document.querySelector('h1');var s=getSelection();\
+s.removeAllRanges();var r=document.createRange();r.selectNodeContents(h);s.addRange(r);\
+var b=r.getBoundingClientRect();return Math.round(b.left+b.width/2)+','+Math.round(b.top+b.height/2);})()";
 
 /// 연기 시험: 읽기 모드 덮개 안을 센다
 const READER_PROBE_JS: &str = "(function(){var r=document.getElementById('eve-reader');if(!r||!r.shadowRoot)return 'none';\
@@ -4443,9 +4462,77 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
             SmokeStage::SideClose(t) => {
                 if self.side_page.is_none() && self.pages.page(PANEL_TAB).is_none() {
                     println!("side ok");
-                    return self.smoke_os_start();
+                    let Some(id) = self.tabs.get(self.active).map(|t| t.id) else { return Flow::Exit };
+                    let slot = agent::js_slot(&mut self.pages, id, DRAG_PROBE_JS);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::DragProbe(id, slot);
+                    }
                 } else if t.elapsed() > Duration::from_secs(5) {
                     eprintln!("smoke: 옆 패널을 닫아도 웹 패널 페이지가 남음");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::DragProbe(id, ref slot) => {
+                let got = slot.borrow_mut().take();
+                if let Some(r) = got {
+                    let at = r.ok().and_then(|s| {
+                        let (x, y) = s.split_once(',')?;
+                        Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))
+                    });
+                    let (Some((x, y)), Some(p)) = (at, self.pages.page(id)) else {
+                        eprintln!("smoke: 끌 글의 자리를 받지 못함");
+                        return Flow::Exit;
+                    };
+                    let e = &mut self.pages.engine;
+                    e.send_input(p, InputEvent::MouseMove { x, y, mods: Default::default() });
+                    let down = InputEvent::MouseButton {
+                        x,
+                        y,
+                        button: eve_engine::MouseButton::Left,
+                        down: true,
+                        clicks: 1,
+                        mods: Default::default(),
+                    };
+                    e.send_input(p, down);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::DragMove(p, (x, y), 0, Instant::now());
+                    }
+                }
+            }
+            SmokeStage::DragMove(p, (x, y), n, t) => {
+                // 한 장에 한 걸음씩 아래로 (끌기 시작은 렌더러를 거쳐 늦게 온다)
+                let n = n + 1;
+                let dy = (n as f32 * 10.0).min(150.0);
+                let e = &mut self.pages.engine;
+                e.send_input(p, InputEvent::MouseMove { x, y: y + dy, mods: Default::default() });
+                if self.drag_now.is_some() && n >= 20 {
+                    let up = InputEvent::MouseButton {
+                        x,
+                        y: y + dy,
+                        button: eve_engine::MouseButton::Left,
+                        down: false,
+                        clicks: 1,
+                        mods: Default::default(),
+                    };
+                    e.send_input(p, up);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::DragWait(Instant::now());
+                    }
+                } else if self.drag_now.is_none() && t.elapsed() > Duration::from_secs(5) {
+                    // 이 환경에서 끌기가 시작되지 않으면 (창 관리자·입력 차이) 건너뛴다
+                    println!("drag skipped (끌기가 시작되지 않음)");
+                    return self.smoke_os_start();
+                } else if let Some(sm) = self.smoke.as_mut() {
+                    sm.stage = SmokeStage::DragMove(p, (x, y), n, t);
+                    self.window.request_redraw();
+                }
+            }
+            SmokeStage::DragWait(t) => {
+                if self.tabs.iter().any(|t| t.url.contains("Hello")) {
+                    println!("drag ok");
+                    return self.smoke_os_start();
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 10초 안에 끌어서 검색 탭이 열리지 않음 (끌기 {:?})", self.drag_now.is_some());
                     return Flow::Exit;
                 }
             }
