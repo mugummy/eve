@@ -1985,9 +1985,7 @@ pub(crate) mod tests {
         let mem = crate::memory::MemoryView { total: 300 << 20, budget: 0, sleep_after_min: 30, archived: 0 };
         let set = move |f: &mut Frame<'_>| f.memory = Some(mem);
         for (layout, expanded) in [(TabLayout::Vertical, false), (TabLayout::Vertical, true), (TabLayout::Top, false)] {
-            let mut st = ChromeState::default();
-            st.layout = layout;
-            st.sidebar_expanded = expanded;
+            let mut st = ChromeState { layout, sidebar_expanded: expanded, ..ChromeState::default() };
             let shots = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &set);
             let b = st.settings_btn;
             assert!(b.is_positive() && screen.contains_rect(b), "{layout:?} {expanded}: {b:?}");
