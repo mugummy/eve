@@ -404,6 +404,11 @@ impl ChromeState {
     }
 
     /// 팔레트(주소 입력)가 열려 있는가
+    /// 탭 끌기를 그친다 (창이 포커스를 잃었을 때)
+    pub fn cancel_drag(&mut self) {
+        self.drag = None;
+    }
+
     pub fn address_open(&self) -> bool {
         self.palette.open
     }
@@ -1491,7 +1496,8 @@ fn tab_drag(
     out: &mut Vec<Action>,
 ) {
     let Some(from) = st.drag else { return };
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    // 창 밖으로 나가면 취소한다: 밖에서 뗀 것은 창이 받지 못해 끌기가 계속 남는다
+    if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.latest_pos().is_none()) {
         st.drag = None;
         return;
     }
@@ -2409,6 +2415,24 @@ pub(crate) mod tests {
 
     fn row_centers(shot: &Shot, names: &[&str]) -> Vec<egui::Pos2> {
         names.iter().map(|n| shot.visible(n).unwrap_or_else(|| panic!("{n}")).center()).collect()
+    }
+
+    #[test]
+    fn leaving_the_window_while_dragging_a_tab_cancels_the_drag() {
+        let tabs = three();
+        let mut st = ChromeState { layout: TabLayout::Vertical, sidebar_expanded: true, ..Default::default() };
+        let first = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, vec![vec![]; 2], &|_| {});
+        let c = row_centers(&first[1], &["하나", "둘", "셋"]);
+        // 끌다가 창 밖으로 나가 (떼기는 창이 받지 못한다) 다시 들어와 움직인다
+        let mut ev = drag_events(c[0], c[2] + vec2(0.0, 13.0), false);
+        let release = ev.len() - 2;
+        ev[release] = vec![egui::Event::PointerGone];
+        ev.push(vec![egui::Event::PointerMoved(c[1])]);
+        ev.push(vec![]);
+        let shots = frames_tabs(egui::vec2(1280.0, 800.0), &mut st, &tabs, ev, &|_| {});
+        let a = acts(&shots);
+        assert!(st.drag.is_none(), "끌기가 남아 있다");
+        assert!(!a.iter().any(|x| matches!(x, Action::MoveTab { .. })), "{a:?}");
     }
 
     #[test]

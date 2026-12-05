@@ -1994,7 +1994,12 @@ impl Browser {
                 }
             }
             // 끄는 중에 마우스가 창을 나가거나 창이 포커스를 잃으면 떼기가 오지 않는다: 끌기를 끝낸다
-            WindowEvent::Focused(false) => self.drag_released_on(None),
+            WindowEvent::Focused(false) => {
+                self.drag_released_on(None);
+                // 다른 창으로 가면 탭 끌기도 그친다 (돌아왔을 때 끌기가 남지 않게)
+                self.chrome.cancel_drag();
+                self.window.request_redraw();
+            }
             WindowEvent::CursorLeft { .. } => {
                 self.drag_released_on(None);
                 for p in self.hits.iter().map(|(_, p)| *p).collect::<Vec<_>>() {
