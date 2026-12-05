@@ -275,6 +275,30 @@ pub struct Painted {
     pub active: Option<Rect>,
 }
 
+/// 키보드 포커스 테두리: Tab으로 옮긴 포커스는 강조색 테두리로 보인다 (마우스를 누르면 감춘다)
+fn focus_ring(ui: &mut Ui, lk: &Look, st: &mut ChromeState) {
+    let (tab, pointer) = ui.input(|i| (i.key_pressed(egui::Key::Tab), i.pointer.any_pressed()));
+    if tab {
+        st.kb_focus = true;
+    }
+    if pointer {
+        st.kb_focus = false;
+    }
+    st.ring = None;
+    if !st.kb_focus {
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    let Some(r) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)) else { return };
+    if !r.rect.is_positive() {
+        return;
+    }
+    let ring = r.rect.expand(2.0);
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("eve-focus-ring")));
+    p.rect_stroke(ring, crate::tokens::radius::control(), Stroke::new(2.0_f32, lk.accent), egui::StrokeKind::Outside);
+    st.ring = Some(ring);
+}
+
 /// `draw`의 결과
 pub struct Drawn {
     pub actions: Vec<Action>,
@@ -308,6 +332,10 @@ pub struct ChromeState {
     pub more_open: bool,
     /// 메뉴에서 키보드·마우스로 고른 줄
     pub(crate) menu_sel: Option<usize>,
+    /// 키보드(Tab)로 옮긴 포커스면 테두리를 그린다. 마우스를 누르면 감춘다
+    pub(crate) kb_focus: bool,
+    /// 이번에 그린 포커스 테두리 (시험용)
+    pub(crate) ring: Option<Rect>,
     /// 사이트 패널이 열려 있는가
     pub site_panel: bool,
     pub(crate) site_anchor: Rect,
@@ -361,6 +389,8 @@ impl Default for ChromeState {
             menu_btn: Rect::NOTHING,
             more_open: false,
             menu_sel: None,
+            kb_focus: false,
+            ring: None,
             site_panel: false,
             downloads_panel: false,
             dl_anchor: Rect::NOTHING,
@@ -705,6 +735,7 @@ pub fn draw(
     if let Some((text, at)) = f.drag_hint {
         drag_hint(ui, lk, screen, text, at);
     }
+    focus_ring(ui, lk, st);
     Drawn { actions: out, content, covers, side_page }
 }
 
@@ -884,7 +915,7 @@ fn drag_margins(ui: &mut Ui, screen: Rect, g: f32, out: &mut Vec<Action>) {
 }
 
 fn drag_area(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug, out: &mut Vec<Action>) {
-    let r = ui.interact(rect, Id::unique(("eve-drag", id)), Sense::click_and_drag());
+    let r = ui.interact(rect, Id::unique(("eve-drag", id)), Sense::CLICK | Sense::DRAG);
     if r.double_clicked() {
         out.push(Action::Window(WindowAction::ToggleMaximize));
     } else if r.drag_started() {
@@ -2254,6 +2285,32 @@ pub(crate) mod tests {
     thread_local! {
         /// 시험에서 앱이 돌려줄 "지금 페이지 자리" (타일 보기 흉내)
         pub(crate) static TEST_ACTIVE: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn key(key: egui::Key, shift: bool) -> egui::Event {
+        let modifiers = egui::Modifiers { shift, ..Default::default() };
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    #[test]
+    fn tab_key_shows_a_focus_ring_on_a_button_and_a_click_hides_it() {
+        let mut st = ChromeState::default();
+        let click = |pressed| egui::Event::PointerButton {
+            pos: pos2(640.0, 400.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let size = vec2(1280.0, 800.0);
+        let _ = frames(size, &mut st, None, None, vec![vec![], vec![key(egui::Key::Tab, false)], vec![], vec![]]);
+        let ring = st.ring.expect("Tab을 누르면 포커스 테두리");
+        assert!(ring.width() < 400.0 && ring.height() < 120.0, "단추 크기의 테두리 (덮개가 아니다): {ring:?}");
+        let tab = || vec![key(egui::Key::Tab, false)];
+        let _ = frames(size, &mut st, None, None, vec![vec![], tab(), vec![], tab(), vec![], vec![]]);
+        let next = st.ring.expect("다시 Tab이면 다음 단추");
+        assert_ne!(next, ring, "다음 단추로 옮겨 간다");
+        let _ = frames(size, &mut st, None, None, vec![vec![], tab(), vec![], vec![click(true), click(false)], vec![]]);
+        assert!(st.ring.is_none(), "마우스를 누르면 테두리를 감춘다");
     }
 
     #[test]

@@ -67,7 +67,7 @@ pub(crate) fn chips(panel: Rect, n_web: usize) -> Chips {
 pub(crate) fn panel(ui: &mut Ui, lk: &Look, pane: SidePane, f: &Frame, rect: Rect, out: &mut Vec<Action>) -> Rect {
     let p = ui.painter().clone();
     lk.card(&p, rect, radius::panel(), Depth::Panel);
-    let _ = ui.interact(rect, Id::unique("eve-side-panel"), Sense::click());
+    let _ = ui.interact(rect, Id::unique("eve-side-panel"), Sense::CLICK);
     let c = chips(rect, f.web_panels.len());
     let key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
     if chip(ui, lk, c.ai, ChipFace::Icon(Icon::Sparkle), pane == SidePane::Ai, &format!("AI 도우미 ({key}J)"), "ai")

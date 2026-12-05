@@ -132,7 +132,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     let ui = &mut clip;
     let p = ui.painter().clone();
     lk.card(&p, card, radius::float(), Depth::Float);
-    let _ = ui.interact(card, Id::unique("eve-site-card"), Sense::click());
+    let _ = ui.interact(card, Id::unique("eve-site-card"), Sense::CLICK);
     let pad = 16.0;
     let mut yy = card.min.y + pad;
     let title = if s.host.is_empty() { "이 페이지".to_string() } else { s.host.clone() };
@@ -436,7 +436,7 @@ pub(crate) fn save_login_card(ui: &mut Ui, lk: &Look, page: Rect, s: &SaveLogin,
     let card = Rect::from_min_size(pos2(page.max.x - w - 12.0, page.min.y + 12.0), vec2(w, 112.0));
     let p = ui.painter().clone();
     lk.card(&p, card, radius::float(), Depth::Float);
-    let _ = ui.interact(card, Id::unique("eve-login-card"), Sense::click());
+    let _ = ui.interact(card, Id::unique("eve-login-card"), Sense::CLICK);
     icons::paint(&p, Rect::from_min_size(card.min + vec2(16.0, 16.0), vec2(16.0, 16.0)), Icon::Key, lk.accent);
     let title = if s.update { "비밀번호를 바꿔 저장할까요?" } else { "비밀번호를 저장할까요?" };
     p.text(card.min + vec2(40.0, 16.0), Align2::LEFT_TOP, title, crate::tokens::font(13.0), lk.text);
@@ -510,7 +510,7 @@ pub(crate) fn login_menu(ui: &mut Ui, lk: &Look, page: Rect, m: &LoginMenu, out:
     let card = Rect::from_min_size(pos2(x, y), vec2(w, h));
     let p = ui.painter().clone();
     lk.card(&p, card, 12, Depth::Float);
-    let _ = ui.interact(card, Id::unique("eve-login-menu"), Sense::click());
+    let _ = ui.interact(card, Id::unique("eve-login-menu"), Sense::CLICK);
     let mut yy = card.min.y + 6.0;
     let mut row = |ui: &mut Ui, key: usize, icon: Icon, title: &str, detail: &str| -> bool {
         let r = Rect::from_min_size(pos2(card.min.x + 6.0, yy), vec2(w - 12.0, row_h));

@@ -89,7 +89,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, v: &SettingsVi
     let solid = Look { pal: lk.pal, backdrop: None, glass: false, screen, see_through: false, desk: None };
     let p = ui.painter().clone();
     solid.card(&p, card, radius::float(), Depth::Float);
-    let _blocker = ui.interact(card, Id::unique("eve-set-card"), Sense::click());
+    let _blocker = ui.interact(card, Id::unique("eve-set-card"), Sense::CLICK);
 
     // 왼쪽 항목 목록
     let list = Rect::from_min_size(card.min, vec2(LIST_W, card.height()));

@@ -14,7 +14,7 @@ const CARD_W: f32 = 440.0;
 pub(crate) fn card(ui: &mut Ui, lk: &Look, content: Rect, keys: bool, out: &mut Vec<Action>) -> Rect {
     let p = ui.painter().clone();
     p.rect_filled(content, radius::panel(), lk.pal.bg);
-    let _ = ui.interact(content, Id::unique("eve-crashed-cover"), Sense::click());
+    let _ = ui.interact(content, Id::unique("eve-crashed-cover"), Sense::CLICK);
     let w = CARD_W.min(content.width() - 32.0);
     let body = "페이지를 그리던 프로그램이 멈췄습니다. 다시 불러오면 이어서 볼 수 있습니다.";
     let galley = p.layout(body.into(), font(14.0), lk.text_dim, w - 64.0);

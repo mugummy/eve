@@ -25,7 +25,7 @@ const CARD_W: f32 = 520.0;
 pub(crate) fn card(ui: &mut Ui, lk: &Look, content: Rect, v: &DangerView, keys: bool, out: &mut Vec<Action>) -> Rect {
     let p = ui.painter().clone();
     p.rect_filled(content, radius::panel(), lk.pal.bg);
-    let _ = ui.interact(content, Id::unique("eve-danger-cover"), Sense::click());
+    let _ = ui.interact(content, Id::unique("eve-danger-cover"), Sense::CLICK);
     let w = CARD_W.min(content.width() - 32.0);
     let body = if v.phishing {
         "비밀번호·카드 번호를 훔치려는 사이트로 알려져 있습니다."

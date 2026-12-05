@@ -1276,7 +1276,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, st: &mut crate::chrome::ChromeState, 
         ps.sel = ps.sel.min(items.len() - 1);
     }
 
-    let scrim = ui.interact(screen, Id::unique("eve-pal-scrim"), Sense::click());
+    let scrim = ui.interact(screen, Id::unique("eve-pal-scrim"), Sense::CLICK);
     if dock.is_none() {
         ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha(90));
     }

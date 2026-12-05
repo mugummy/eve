@@ -37,7 +37,7 @@ pub(crate) fn card(ui: &mut Ui, lk: &Look, page: Rect, v: &TranslateView, out: &
     let h = if body.is_some() { 38.0 + 22.0 + text_h + 12.0 + 36.0 } else { 48.0 };
     let r = Rect::from_min_size(pos2(x, page.min.y + 12.0), vec2(w, h.min(page.height() - 24.0)));
     lk.card(&p, r, 16, Depth::Float);
-    let _ = ui.interact(r, Id::unique("eve-tr-card"), Sense::click());
+    let _ = ui.interact(r, Id::unique("eve-tr-card"), Sense::CLICK);
     icons::paint(
         &p,
         Rect::from_min_size(pos2(r.min.x + 14.0, r.min.y + 15.0), vec2(16.0, 16.0)),

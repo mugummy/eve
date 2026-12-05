@@ -245,7 +245,7 @@ pub(crate) fn panel(
     let card = place(screen, st.dl_anchor, w, h);
     let p = ui.painter().clone();
     lk.card(&p, card, radius::float(), Depth::Float);
-    let _blocker = ui.interact(card, Id::unique("eve-dl-card"), Sense::click());
+    let _blocker = ui.interact(card, Id::unique("eve-dl-card"), Sense::CLICK);
 
     let pad = 16.0;
     p.text(

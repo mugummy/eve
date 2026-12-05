@@ -20,7 +20,7 @@ pub(crate) fn banner(ui: &mut Ui, lk: &Look, page: Rect, out: &mut Vec<Action>) 
     let x = (page.center().x - w / 2.0).max(page.min.x + 8.0);
     let r = Rect::from_min_size(pos2(x, page.min.y + 12.0), vec2(w, h));
     lk.card(&p, r, (h / 2.0) as u8, Depth::Float);
-    let _ = ui.interact(r, Id::unique("eve-zap-banner"), Sense::click());
+    let _ = ui.interact(r, Id::unique("eve-zap-banner"), Sense::CLICK);
     let btn =
         Rect::from_min_size(pos2(r.max.x - 8.0 - bg.size().x - 20.0, r.min.y + 8.0), vec2(bg.size().x + 20.0, 24.0));
     let tr = Rect::from_min_max(pos2(r.min.x + 16.0, r.min.y), pos2(btn.min.x - 8.0, r.max.y));
@@ -54,7 +54,7 @@ pub(crate) fn clean_card(ui: &mut Ui, lk: &Look, page: Rect, v: &CleanView, out:
     let h = if matches!(v, CleanView::Preview { .. }) { 78.0 } else { 48.0 };
     let r = Rect::from_min_size(pos2(page.center().x - w / 2.0, page.min.y + 12.0), vec2(w, h));
     lk.card(&p, r, 16, Depth::Float);
-    let _ = ui.interact(r, Id::unique("eve-clean-card"), Sense::click());
+    let _ = ui.interact(r, Id::unique("eve-clean-card"), Sense::CLICK);
     icons::paint(
         &p,
         Rect::from_min_size(pos2(r.min.x + 14.0, r.min.y + 15.0), vec2(16.0, 16.0)),

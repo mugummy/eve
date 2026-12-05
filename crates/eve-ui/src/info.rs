@@ -33,7 +33,7 @@ pub(crate) fn draw(ui: &mut Ui, lk: &Look, area: Rect, c: &InfoCard, out: &mut V
     let card = Rect::from_min_size(pos2(area.max.x - w - 12.0, area.max.y - h - 12.0), vec2(w, h));
     let p = ui.painter().clone();
     lk.card(&p, card, radius::float(), Depth::Float);
-    let _ = ui.interact(card, Id::unique("eve-info-card"), Sense::click());
+    let _ = ui.interact(card, Id::unique("eve-info-card"), Sense::CLICK);
     icons::paint(&p, Rect::from_min_size(card.min + vec2(16.0, 15.0), vec2(16.0, 16.0)), Icon::Sparkle, lk.accent);
     let tr = Rect::from_min_max(card.min + vec2(40.0, 13.0), pos2(card.max.x - 40.0, card.min.y + 34.0));
     p.with_clip_rect(tr).text(tr.min, Align2::LEFT_TOP, &c.title, crate::tokens::font(13.5), lk.text);

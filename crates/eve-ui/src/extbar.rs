@@ -144,7 +144,7 @@ pub(crate) fn panel(
     let card = crate::downloads::place(screen, st.ext_anchor, w, h);
     let p = ui.painter().clone();
     lk.card(&p, card, radius::float(), Depth::Float);
-    let _blocker = ui.interact(card, Id::unique("eve-ext-card"), Sense::click());
+    let _blocker = ui.interact(card, Id::unique("eve-ext-card"), Sense::CLICK);
 
     // 머리: (← ) 제목, 닫기
     let mut tx = card.min.x + 16.0;

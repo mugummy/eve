@@ -89,7 +89,7 @@ pub fn chrome(
     }
     for (bar, axis) in bars {
         let id = Id::unique(("eve-tile-div", axis));
-        let r = ui.interact(bar, id, Sense::click_and_drag());
+        let r = ui.interact(bar, id, Sense::CLICK | Sense::DRAG);
         let hot = r.hovered() || r.dragged();
         let t = ui.ctx().animate_bool_with_time(id, hot, motion::color());
         if t > 0.0 {
@@ -174,7 +174,7 @@ const PEEK_BAR: f32 = 44.0;
 /// Peek: 페이지 위에 창 폭 80% 카드로 띄우고 뒤를 어둡게. 오른쪽 위에 탭으로 열기·옆에 타일로·닫기
 pub fn peek(ui: &mut Ui, lk: &Look, screen: Rect, title: &str, url: &str) -> PeekOut {
     let t = ui.ctx().animate_bool_with_time(Id::unique("eve-peek-in"), true, motion::medium());
-    let scrim = ui.interact(screen, Id::unique("eve-peek-scrim"), Sense::click());
+    let scrim = ui.interact(screen, Id::unique("eve-peek-scrim"), Sense::CLICK);
     ui.painter().rect_filled(screen, 0.0_f32, Color32::from_black_alpha((110.0 * t) as u8));
     let size = vec2(screen.width() * 0.8, screen.height() * 0.86);
     // 살짝 아래에서 떠오른다

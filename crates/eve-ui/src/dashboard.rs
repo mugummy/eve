@@ -387,8 +387,8 @@ pub fn draw(
             // 끌어 옮기기 (카드 전체), 크기 조절 (오른쪽 아래), 삭제 (오른쪽 위)
             let grip = Rect::from_min_size(r.max - vec2(22.0, 22.0), vec2(20.0, 20.0));
             let close = Rect::from_min_size(pos2(r.max.x - 30.0, r.min.y + 6.0), vec2(24.0, 24.0));
-            let body = ui.interact(r, Id::unique(("eve-dash-move", i)), Sense::drag());
-            let gr = ui.interact(grip, Id::unique(("eve-dash-size", i)), Sense::drag());
+            let body = ui.interact(r, Id::unique(("eve-dash-move", i)), Sense::DRAG);
+            let gr = ui.interact(grip, Id::unique(("eve-dash-size", i)), Sense::DRAG);
             let cr = ui.interact(close, Id::unique(("eve-dash-del", i)), Sense::click());
             p.text(r.center(), Align2::CENTER_CENTER, w.kind.name(), crate::tokens::font(14.0), lk.text_dim);
             for k in 0..3 {

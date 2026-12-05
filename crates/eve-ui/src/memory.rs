@@ -77,7 +77,7 @@ pub(crate) fn panel(
     let ui = &mut clip;
     let p = ui.painter().clone();
     lk.card(&p, card, radius::float(), Depth::Float);
-    let blocker = ui.interact(card, Id::unique("eve-mem-card"), Sense::click());
+    let blocker = ui.interact(card, Id::unique("eve-mem-card"), Sense::CLICK);
     let _ = blocker;
 
     let pad = 16.0;

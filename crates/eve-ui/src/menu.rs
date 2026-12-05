@@ -289,7 +289,7 @@ pub(crate) fn draw(
     let h = height(&v.rows);
     let (card, shown) = crate::fit::place(ui, screen, Id::unique("eve-menu-scroll"), v.at.x, v.at.y, W, h);
     // 덮개: 바깥을 누르면 닫는다 (아래 페이지·단추는 받지 않는다)
-    let cover = ui.interact(screen, Id::unique("eve-menu-cover"), Sense::click());
+    let cover = ui.interact(screen, Id::unique("eve-menu-cover"), Sense::CLICK);
     let p = ui.painter().clone();
     lk.card(&p, shown, radius::float(), Depth::Float);
     let enabled: Vec<usize> =
