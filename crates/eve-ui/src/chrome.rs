@@ -205,6 +205,8 @@ pub struct Frame<'a> {
     pub drag_search: bool,
     /// 지금 탭의 위험한 사이트 경고 (있으면 페이지 자리를 덮는다)
     pub danger: Option<&'a crate::danger::DangerView>,
+    /// 지금 탭의 페이지가 멈췄다 (페이지 자리에 안내 카드)
+    pub crashed: bool,
     /// 위험한 사이트 경고가 켜져 있다 (팔레트 글)
     pub safe_browsing: bool,
     /// 끄는 동안 마우스 옆 칩 ("검색: …"/"새 탭에서 열기")와 마우스 자리
@@ -610,6 +612,11 @@ pub fn draw(
     }
     if let Some(c) = &f.info {
         covers.push(crate::info::draw(ui, lk, content, c, &mut out));
+    }
+    // 멈춘 탭: 마지막 화면 대신 안내
+    if f.crashed && f.danger.is_none() {
+        let keys = f.settings.is_none() && !st.palette.open && !st.address_open();
+        covers.push(crate::crashed::card(ui, lk, content, keys, &mut out));
     }
     // 위험한 사이트 경고: 페이지 자리 전체를 덮는다
     if let Some(v) = f.danger {
@@ -2099,6 +2106,7 @@ pub(crate) mod tests {
             drag_search: true,
             drag_hint: None,
             danger: None,
+            crashed: false,
             safe_browsing: true,
             speaking: false,
             translate: None,

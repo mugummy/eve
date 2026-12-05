@@ -140,6 +140,8 @@ pub enum Command {
     TogglePickChip,
     /// 끌어서 검색 켜고 끄기 (글·링크를 끌어 놓으면 새 탭에서 검색·열기)
     ToggleDragSearch,
+    /// 멈춘 탭의 페이지를 새로 연다
+    ReloadCrashed,
     /// 위험한 사이트 경고: 안전한 곳으로 돌아가기 / 위험을 알고 계속 / 경고 켜고 끄기
     DangerBack,
     DangerProceed,
@@ -1492,6 +1494,7 @@ mod tests {
             drag_search: true,
             drag_hint: None,
             danger: None,
+            crashed: false,
             safe_browsing: true,
             speaking: false,
             translate: None,

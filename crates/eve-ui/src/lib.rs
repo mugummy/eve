@@ -20,6 +20,7 @@ pub mod backdrop;
 pub mod boost;
 pub mod chrome;
 pub mod command;
+pub mod crashed;
 pub mod danger;
 pub mod dashboard;
 pub mod downloads;

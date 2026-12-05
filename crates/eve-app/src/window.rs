@@ -1594,6 +1594,18 @@ impl Browser {
         t.page = Some(page);
     }
 
+    /// 멈춘 탭: 죽은 페이지를 닫고 같은 주소로 새로 연다 (멈춘 페이지는 다시 불러오기로 살아나지 않을 수 있다)
+    fn reload_crashed(&mut self) {
+        let Some(t) = self.tabs.get(self.active) else { return };
+        let id = t.id;
+        let url =
+            self.pages.state(id).map(|s| s.url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| t.url_or_blank());
+        let page = self.open_page(id, &url);
+        self.tabs[self.active].page = Some(page);
+        self.focus_page(Some(page), true);
+        self.window.request_redraw();
+    }
+
     /// 탭을 재운다: 웹뷰를 내리고 주소·제목·썸네일·스크롤 위치만 남긴다. 지금 보이는 탭은 재우지 않는다
     fn sleep_tab(&mut self, id: TabId) -> bool {
         if self.visible_ids().contains(&id) && self.index_of(id).is_some() {
@@ -2727,6 +2739,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             reading: self.active_reading(),
             drag_search: self.drag_search,
             danger: danger_v.as_ref(),
+            crashed: state.crashed && matches!(view, View::Single(..)),
             safe_browsing: self.safe_browsing(),
             drag_hint: self.drag_hint.as_ref().map(|(t, p)| (t.as_str(), *p)),
             speaking: self.active_speaking(),
@@ -2967,7 +2980,9 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                 }
             }
             Action::Reload => {
-                if let Some(v) = self.active_os() {
+                if self.pages.state(self.tabs[self.active].id).is_some_and(|s| s.crashed) {
+                    self.reload_crashed();
+                } else if let Some(v) = self.active_os() {
                     v.reload();
                 } else if let Some(p) = page {
                     self.pages.engine.reload(p);
@@ -3244,6 +3259,7 @@ impl Browser {
             Command::ToggleWindowWallpaper => self.window_wallpaper = !self.window_wallpaper,
             Command::TogglePickChip => self.toggle_pick_chip(),
             Command::ToggleDragSearch => self.toggle_drag_search(),
+            Command::ReloadCrashed => self.reload_crashed(),
             Command::DangerBack => self.danger_back(),
             Command::DangerProceed => self.danger_proceed(),
             Command::ToggleSafeBrowsing => self.toggle_safe_browsing(),
@@ -3906,6 +3922,10 @@ enum SmokeStage {
     GuardWarn(TabId, Instant),
     /// "위험을 알고 계속" 뒤 그 탭의 페이지 제목이 오길 기다린다
     GuardProceed(TabId, Instant),
+    /// 멈춘 탭: `chrome://crash`로 렌더러를 죽이고 멈춤 표시를 기다린다
+    CrashWait(TabId, Instant),
+    /// "다시 불러오기" 뒤 페이지 제목이 다시 오길 기다린다
+    CrashReload(TabId, Instant),
 }
 
 impl Smoke {
@@ -4042,7 +4062,6 @@ impl Browser {
         self.smoke.as_ref().map(|s| s.code.unwrap_or(1))
     }
 
-    /// 연기 시험 마지막: OS 엔진 탭 (쓸 수 없는 OS면 건너뛰고 끝)
     /// 위험한 사이트 경고 시험: 시험 중에만 `localhost`를 피싱 목록에 넣고 같은 시험 페이지를 그 이름으로 연다
     fn smoke_guard_start(&mut self) -> Flow {
         let Some(url) = self.smoke.as_ref().map(|sm| sm.sibling("hello.html").replace("127.0.0.1", "localhost")) else {
@@ -4070,6 +4089,7 @@ impl Browser {
         Flow::Continue
     }
 
+    /// 연기 시험 마지막: OS 엔진 탭 (쓸 수 없는 OS면 건너뛰고 끝)
     fn smoke_os_start(&mut self) -> Flow {
         if !eve_osweb::supported() {
             println!("osweb skipped");
@@ -4607,9 +4627,38 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
                 let titled = self.pages.state(id).is_some_and(|s| s.title.contains("렌더링 확인"));
                 if titled && self.danger_view().is_none() {
                     println!("guard ok");
-                    return self.smoke_os_start();
+                    // 같은 탭을 멈추게 한다 (렌더러 프로세스를 죽이는 크롬 디버그 주소)
+                    if let Some(p) = self.pages.page(id) {
+                        self.pages.engine.load(p, "chrome://crash");
+                    }
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::CrashWait(id, Instant::now());
+                    }
                 } else if t.elapsed() > Duration::from_secs(10) {
                     eprintln!("smoke: 계속을 눌러도 10초 안에 페이지가 열리지 않음");
+                    return Flow::Exit;
+                }
+            }
+            SmokeStage::CrashWait(id, t) => {
+                let crashed = self.pages.state(id).is_some_and(|s| s.crashed);
+                if crashed && self.tabs.get(self.active).is_some_and(|x| x.id == id) {
+                    let _ = self.command(Command::ReloadCrashed);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::CrashReload(id, Instant::now());
+                    }
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    // 이 환경에서 디버그 주소가 막혀 있으면 건너뛴다
+                    println!("crash skipped (렌더러가 멈추지 않음)");
+                    return self.smoke_os_start();
+                }
+            }
+            SmokeStage::CrashReload(id, t) => {
+                let back = self.pages.state(id).is_some_and(|s| !s.crashed && s.title.contains("렌더링 확인"));
+                if back {
+                    println!("crash ok");
+                    return self.smoke_os_start();
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 멈춘 탭을 다시 불러와도 10초 안에 페이지가 오지 않음");
                     return Flow::Exit;
                 }
             }
