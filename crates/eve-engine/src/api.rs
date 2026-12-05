@@ -213,7 +213,7 @@ pub enum OpenKind {
     BackgroundTab,
     /// Shift+클릭 (Eve는 미리보기 Peek로 연다)
     Window,
-    /// 크기를 정한 `window.open` (로그인 창 등)
+    /// 크기를 정한 `window.open` (로그인 창 등). Eve는 미리보기 카드로 연다
     Popup,
 }
 

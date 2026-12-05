@@ -2558,9 +2558,10 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
         }
     }
 
-    /// 페이지가 연 새 페이지: Shift+클릭은 미리보기, Ctrl+클릭은 뒤 탭, 그 밖은 새 탭 (opener가 이어져 있다)
+    /// 페이지가 연 새 페이지: Shift+클릭과 크기를 정한 팝업(로그인 창 등)은 미리보기 카드,
+    /// Ctrl+클릭은 뒤 탭, 그 밖은 새 탭 (opener가 이어져 있다)
     fn adopt_new_page(&mut self, page: PageId, url: String, kind: OpenKind) {
-        if kind == OpenKind::Window && self.peek.is_none() {
+        if new_page_in_peek(kind, self.peek.is_some()) {
             self.pages.adopt(PEEK_TAB, page);
             self.peek = Some(page);
             self.focus_page(self.active_page(), false);
@@ -3833,6 +3834,12 @@ fn paint_thumb(ui: &mut egui::Ui, tex: &egui::TextureHandle, rect: egui::Rect) {
     ui.ctx().request_repaint();
 }
 
+/// 새 페이지를 미리보기 카드로 열까 (팝업은 창 대신 페이지 위 카드로, 이미 카드가 있으면 탭으로).
+/// 카드에서 페이지가 `window.close()`하면 카드가 닫히고, 카드의 "탭으로"로 옮길 수 있다
+fn new_page_in_peek(kind: OpenKind, peek_open: bool) -> bool {
+    matches!(kind, OpenKind::Window | OpenKind::Popup) && !peek_open
+}
+
 fn map_mouse_button(b: winit::event::MouseButton) -> Option<eve_engine::MouseButton> {
     Some(match b {
         winit::event::MouseButton::Left => eve_engine::MouseButton::Left,
@@ -4790,6 +4797,15 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popups_open_in_the_peek_card_unless_one_is_already_open() {
+        assert!(new_page_in_peek(OpenKind::Popup, false));
+        assert!(new_page_in_peek(OpenKind::Window, false));
+        assert!(!new_page_in_peek(OpenKind::Popup, true), "카드가 이미 있으면 탭으로");
+        assert!(!new_page_in_peek(OpenKind::ForegroundTab, false));
+        assert!(!new_page_in_peek(OpenKind::BackgroundTab, false));
+    }
 
     #[test]
     fn vsync_is_the_default_and_novsync_is_only_for_diagnosis() {
