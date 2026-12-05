@@ -89,10 +89,22 @@ impl Browser {
             self.guard.dangers.retain(|id, _| tabs.iter().any(|t| t.id == *id));
         }
         for (page, url, threat) in hits {
-            if let Some(tab) = self.pages.tab_of(page) {
+            let Some(tab) = self.pages.tab_of(page) else { continue };
+            if self.tabs.iter().any(|t| t.id == tab) {
                 self.guard.dangers.insert(tab, GuardState::view(&url, threat));
-                self.window.request_redraw();
+            } else {
+                // Peek·옆 웹 패널: 카드를 띄울 탭이 없으니 막았다고만 알린다
+                self.note =
+                    Some((format!("위험한 사이트라 열지 않았습니다: {}", host(&url)), std::time::Instant::now()));
             }
+            self.window.request_redraw();
+        }
+    }
+
+    /// 새로고침: 경고를 닫고 다시 불러온다 (아직 걸린 주소면 필터가 다시 막아 경고가 다시 뜬다)
+    pub(super) fn guard_reloaded(&mut self) {
+        if let Some(t) = self.tabs.get(self.active) {
+            self.guard.dangers.remove(&t.id);
         }
     }
 

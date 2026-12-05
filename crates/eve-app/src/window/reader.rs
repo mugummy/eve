@@ -112,7 +112,8 @@ impl Browser {
             reader::ai_block(self.ai.perms.site_blocked(&url), self.ai_configured())
         };
         let Some(why) = why else { return false };
-        if page {
+        // 이미 번역 중이면 진행 카드를 그대로 두고 알림만 (카드를 바꾸면 그 "닫기"가 진행 중인 번역을 멈춘다)
+        if page || self.tr.is_some() {
             self.reader_note(why);
         } else {
             self.tr_card = Some((tab, TranslateView::Failed(why.into())));

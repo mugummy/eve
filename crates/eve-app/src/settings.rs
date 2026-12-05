@@ -129,17 +129,26 @@ pub fn pin_web_panel(list: &mut Vec<eve_ui::side::WebPanelView>, url: &str, titl
 }
 
 /// 배치를 저장한다: 같은 이름이면 덮어쓰고, 아니면 더한다 (가득 찼으면 false). 저장할 수 없는 배치도 false
-pub fn save_layout(list: &mut Vec<SplitLayout>, l: SplitLayout) -> bool {
-    let Some(l) = l.clean() else { return false };
+/// 배치를 저장하지 못한 이유
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutRefused {
+    /// 저장할 수 있는 웹 주소(http·https·file)가 둘보다 적다 (또는 이름이 비었다)
+    TooFewWeb,
+    /// 공간의 배치가 `LAYOUTS_MAX`개로 가득 찼다 (같은 이름 덮어쓰기는 된다)
+    Full,
+}
+
+pub fn save_layout(list: &mut Vec<SplitLayout>, l: SplitLayout) -> Result<(), LayoutRefused> {
+    let l = l.clean().ok_or(LayoutRefused::TooFewWeb)?;
     if let Some(old) = list.iter_mut().find(|o| o.name == l.name) {
         *old = l;
-        return true;
+        return Ok(());
     }
     if list.len() >= LAYOUTS_MAX {
-        return false;
+        return Err(LayoutRefused::Full);
     }
     list.push(l);
-    true
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -679,22 +688,32 @@ mod tests {
             urls: vec![u.into(), "https://z.test/".into()],
         };
         let mut v = vec![l("가", "https://a.test/")];
-        assert!(save_layout(&mut v, l("나", "https://b.test/")));
-        assert!(save_layout(&mut v, l("가", "https://c.test/")));
+        assert_eq!(save_layout(&mut v, l("나", "https://b.test/")), Ok(()));
+        assert_eq!(save_layout(&mut v, l("가", "https://c.test/")), Ok(()));
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].urls[0], "https://c.test/", "같은 이름은 덮어쓴다");
         let mut full: Vec<SplitLayout> = (0..LAYOUTS_MAX).map(|i| l(&i.to_string(), "https://a.test/")).collect();
-        assert!(!save_layout(&mut full, l("새", "https://a.test/")), "가득 차면 안 넣는다");
-        assert!(save_layout(&mut full, l("3", "https://b.test/")), "가득 차도 덮어쓰기는 된다");
+        assert_eq!(save_layout(&mut full, l("새", "https://a.test/")), Err(LayoutRefused::Full), "가득 차면 안 넣는다");
+        assert_eq!(save_layout(&mut full, l("3", "https://b.test/")), Ok(()), "가득 차도 덮어쓰기는 된다");
+        // 가득 찼어도 주소가 모자라면 이유는 "주소 모자람" (가득 찼다는 알림이 아니라)
+        let short = SplitLayout {
+            name: "새".into(),
+            ratio: [0.5, 0.5],
+            urls: vec!["https://a.test/".into(), "about:blank".into()],
+        };
+        assert_eq!(save_layout(&mut full, short), Err(LayoutRefused::TooFewWeb));
         // 저장할 수 없는 주소(새 탭·about:)는 빼고, 둘이 안 되면 저장하지 않는다
-        assert!(!save_layout(
-            &mut v,
-            SplitLayout {
-                name: "x".into(),
-                ratio: [0.5, 0.5],
-                urls: vec!["https://a.test/".into(), "about:blank".into()]
-            }
-        ));
+        assert_eq!(
+            save_layout(
+                &mut v,
+                SplitLayout {
+                    name: "x".into(),
+                    ratio: [0.5, 0.5],
+                    urls: vec!["https://a.test/".into(), "about:blank".into()]
+                }
+            ),
+            Err(LayoutRefused::TooFewWeb)
+        );
     }
 
     #[test]

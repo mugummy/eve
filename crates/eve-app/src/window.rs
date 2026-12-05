@@ -1594,6 +1594,18 @@ impl Browser {
         t.page = Some(page);
     }
 
+    /// 새로고침 (단추·Ctrl+R·F5 모두): 위험 경고를 닫고, 멈춘 탭은 새로 열고, OS 엔진 탭은 그 엔진으로
+    fn reload_active(&mut self) {
+        self.guard_reloaded();
+        if self.tabs.get(self.active).and_then(|t| self.pages.state(t.id)).is_some_and(|s| s.crashed) {
+            self.reload_crashed();
+        } else if let Some(v) = self.active_os() {
+            v.reload();
+        } else if let Some(p) = self.active_page() {
+            self.pages.engine.reload(p);
+        }
+    }
+
     /// 멈춘 탭: 죽은 페이지를 닫고 같은 주소로 새로 연다 (멈춘 페이지는 다시 불러오기로 살아나지 않을 수 있다)
     fn reload_crashed(&mut self) {
         let Some(t) = self.tabs.get(self.active) else { return };
@@ -2149,8 +2161,8 @@ impl Browser {
             KeyCode::KeyJ if cmd => {
                 let _ = self.command(Command::ToggleAiPanel);
             }
-            KeyCode::KeyR if cmd => self.pages.engine.reload(page?),
-            KeyCode::F5 => self.pages.engine.reload(page?),
+            KeyCode::KeyR if cmd => self.reload_active(),
+            KeyCode::F5 => self.reload_active(),
             KeyCode::F9 => {
                 let _ = self.command(Command::ToggleReader);
             }
@@ -2979,15 +2991,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                     self.pages.engine.forward(p);
                 }
             }
-            Action::Reload => {
-                if self.pages.state(self.tabs[self.active].id).is_some_and(|s| s.crashed) {
-                    self.reload_crashed();
-                } else if let Some(v) = self.active_os() {
-                    v.reload();
-                } else if let Some(p) = page {
-                    self.pages.engine.reload(p);
-                }
-            }
+            Action::Reload => self.reload_active(),
             Action::Navigate(text) => match Url::parse(&resolve_input(&text)) {
                 Ok(url) => {
                     if let Some(v) = self.active_os() {
@@ -3521,12 +3525,16 @@ impl Browser {
         let list = &mut self.spaces[self.cur_space].layouts;
         let text = if self.tiles.len() < 2 {
             "타일로 나란히 본 뒤에 저장할 수 있습니다".to_string()
-        } else if crate::settings::save_layout(list, l) {
-            format!("배치를 저장했습니다: {name}")
-        } else if list.len() >= crate::settings::LAYOUTS_MAX {
-            format!("배치는 공간마다 {}개까지입니다", crate::settings::LAYOUTS_MAX)
         } else {
-            "웹 주소가 둘 이상 있어야 저장할 수 있습니다".to_string()
+            match crate::settings::save_layout(list, l) {
+                Ok(()) => format!("배치를 저장했습니다: {name}"),
+                Err(crate::settings::LayoutRefused::Full) => {
+                    format!("배치는 공간마다 {}개까지입니다", crate::settings::LAYOUTS_MAX)
+                }
+                Err(crate::settings::LayoutRefused::TooFewWeb) => {
+                    "웹 주소가 둘 이상 있어야 저장할 수 있습니다".to_string()
+                }
+            }
         };
         self.note = Some((text, Instant::now()));
     }
@@ -3642,12 +3650,6 @@ impl Browser {
 
     fn active_host(&self) -> String {
         self.tabs.get(self.active).map(|t| eve_shield::host_of(&t.url)).unwrap_or_default()
-    }
-
-    fn reload_active(&mut self) {
-        if let Some(p) = self.active_page() {
-            self.pages.engine.reload(p);
-        }
     }
 
     /// 지금 사이트의 꾸미기를 바꾸고 페이지에 바로 다시 넣는다
