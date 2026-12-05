@@ -271,6 +271,8 @@ pub struct Painted {
     pub actions: Vec<Action>,
     /// 페이지 위에 떠 있는 UI (Peek 카드 등)
     pub covers: Vec<Rect>,
+    /// 여러 페이지를 나눠 보일 때 지금 페이지의 자리 (경고·멈춤 카드는 이 안에만)
+    pub active: Option<Rect>,
 }
 
 /// `draw`의 결과
@@ -465,6 +467,8 @@ pub fn draw(
     // 옆 패널: AI 칸은 AI 정보가 있을 때만 (메모·웹 패널은 늘)
     let ai_on = st.ai.open && (st.ai.pane != crate::side::SidePane::Ai || f.ai.is_some());
     let mut ai_rect = None;
+    // 경고·멈춤 카드를 놓을 자리: 타일 보기면 지금 타일, 아니면 페이지 자리 전체
+    let card_area;
     let content = if st.focus {
         // 집중 모드: 페이지가 창 전체. UI는 가장자리에 머물면 떠오른다. AI 패널은 오른쪽에 붙인다
         let mut page = screen;
@@ -475,6 +479,7 @@ pub fn draw(
             page.max.x -= w + 16.0;
         }
         let painted = paint_content(ui, page_lk, page);
+        card_area = painted.active;
         after_paint(ui, lk, st, f, screen, painted, !ai_on, &mut out, &mut covers);
         focus_overlay(ui, lk, st, f, screen, &mut out, &mut covers);
         page
@@ -516,6 +521,7 @@ pub fn draw(
         }
         // 웹 페이지 자리: 앱이 Servo 화면(또는 새 탭 대시보드)을 여기에 그린다 (떠 있는 UI보다 먼저)
         let painted = paint_content(ui, page_lk, content);
+        card_area = painted.active;
         let maximized = st.maximized;
         after_paint(ui, lk, st, f, screen, painted, maximized, &mut out, &mut covers);
         content
@@ -631,14 +637,15 @@ pub fn draw(
         covers.push(crate::info::draw(ui, lk, content, c, &mut out));
     }
     // 멈춘 탭: 마지막 화면 대신 안내
+    let card_area = card_area.unwrap_or(content);
     if f.crashed && f.danger.is_none() {
         let keys = f.settings.is_none() && !st.palette.open && !st.address_open();
-        covers.push(crate::crashed::card(ui, lk, content, keys, &mut out));
+        covers.push(crate::crashed::card(ui, lk, card_area, keys, &mut out));
     }
-    // 위험한 사이트 경고: 페이지 자리 전체를 덮는다
+    // 위험한 사이트 경고: 그 페이지 자리 전체를 덮는다
     if let Some(v) = f.danger {
         let keys = f.settings.is_none() && !st.palette.open && !st.address_open();
-        covers.push(crate::danger::card(ui, lk, content, v, keys, &mut out));
+        covers.push(crate::danger::card(ui, lk, card_area, v, keys, &mut out));
     }
     // 요소 고르기 배너 (페이지 위 가운데)
     if f.zapping && f.settings.is_none() {
@@ -2225,7 +2232,10 @@ pub(crate) mod tests {
                 Shot { content: Rect::NOTHING, actions: vec![], covers: vec![], texts: vec![], side_page: None };
             // 앱과 같게 뿌리 Ui에 바로 그린다 (egui_glow의 `run`이 `run_ui`를 부른다)
             let mut out = ctx.run_ui(input, |ui| {
-                let d = draw(ui, &pal, st, &f, &mut |_, _, _| Painted::default());
+                let d = draw(ui, &pal, st, &f, &mut |_, _, _| Painted {
+                    active: TEST_ACTIVE.with(|a| a.get()),
+                    ..Default::default()
+                });
                 shot.content = d.content;
                 shot.covers = d.covers;
                 shot.actions = d.actions;
@@ -2239,6 +2249,26 @@ pub(crate) mod tests {
             shots.push(shot);
         }
         shots
+    }
+
+    thread_local! {
+        /// 시험에서 앱이 돌려줄 "지금 페이지 자리" (타일 보기 흉내)
+        pub(crate) static TEST_ACTIVE: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn tile_view_cards_stay_inside_the_active_tile() {
+        let mut st = ChromeState::default();
+        let tile = Rect::from_min_size(pos2(700.0, 100.0), vec2(500.0, 600.0));
+        TEST_ACTIVE.with(|a| a.set(Some(tile)));
+        let shots =
+            frames_tweak(vec2(1280.0, 800.0), &mut st, None, None, None, None, vec![vec![]], &|f| f.crashed = true);
+        TEST_ACTIVE.with(|a| a.set(None));
+        let s = &shots[0];
+        assert!(s.texts.iter().any(|t| t.0.contains("다시 불러오기")), "멈춤 카드가 보인다");
+        let card = s.covers.iter().find(|c| tile.contains_rect(**c)).copied();
+        assert!(card.is_some(), "카드는 지금 타일 안에: {:?}", s.covers);
+        assert!(!s.covers.iter().any(|c| c.contains(pos2(400.0, 400.0))), "옆 타일은 덮지 않는다: {:?}", s.covers);
     }
 
     /// `from`에서 눌러 `to`까지 여러 장에 걸쳐 끌고 뗀다. `esc`면 떼기 전에 Esc

@@ -2801,7 +2801,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             reading: self.active_reading(),
             drag_search: self.drag_search,
             danger: danger_v.as_ref(),
-            crashed: state.crashed && matches!(view, View::Single(..)),
+            crashed: state.crashed && matches!(view, View::Single(..) | View::Tiles(..)),
             safe_browsing: self.safe_browsing(),
             drag_hint: self.drag_hint.as_ref().map(|(t, p)| (t.as_str(), *p)),
             speaking: self.active_speaking(),
@@ -2877,6 +2877,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                             paint_page_tex(ui, compose.texture(*p), *r, corner);
                             hits.push((*r, *p));
                         }
+                        painted.active = panes.get(*k).copied();
                         pane_actions = panes::chrome(ui, lk, rect, &panes, *k, ratio);
                         painted.covers = panes::covers(&panes, ui.input(|i| i.pointer.hover_pos()));
                         painted.pages = panes;
