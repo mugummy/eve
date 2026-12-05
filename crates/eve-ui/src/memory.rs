@@ -70,9 +70,11 @@ pub(crate) fn panel(
     let rows = f.tabs.len().min(10);
     let h = 150.0 + rows as f32 * 32.0 + 84.0;
     // 기준 글자 근처에 띄운다 (화면 밖으로 나가지 않게)
-    let x = (anchor.min.x).clamp(screen.min.x + 8.0, screen.max.x - 8.0 - w);
     let y = if anchor.center().y > screen.center().y { anchor.min.y - 8.0 - h } else { anchor.max.y + 8.0 };
-    let card = Rect::from_min_size(pos2(x, y.clamp(screen.min.y + 8.0, screen.max.y - 8.0 - h)), vec2(w, h));
+    // 낮은 창에서는 위에 붙이고 휠로 넘긴다
+    let (card, shown) = crate::fit::place(ui, screen, Id::unique("eve-mem-scroll"), anchor.min.x, y, w, h);
+    let mut clip = crate::fit::clipped(ui, shown);
+    let ui = &mut clip;
     let p = ui.painter().clone();
     lk.card(&p, card, radius::float(), Depth::Float);
     let blocker = ui.interact(card, Id::unique("eve-mem-card"), Sense::click());
@@ -259,12 +261,43 @@ pub(crate) fn panel(
         }
         bx = b.max.x + 8.0;
     }
-    Some(card)
+    Some(shown)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_with_many_tabs_fits_a_short_window_and_scrolls() {
+        use crate::chrome::ChromeState;
+        use crate::chrome::tests::{frames_tabs, tab};
+        use egui::{pos2, vec2};
+        let small = vec2(640.0, 400.0);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), small);
+        let tabs: Vec<_> = (0..12).map(|i| tab(&format!("탭 {i}"), "https://a.example/")).collect();
+        let mut st = ChromeState::default();
+        st.memory_panel = true;
+        let m = MemoryView { total: 300 << 20, budget: 0, sleep_after_min: 30, archived: 0 };
+        let set = move |f: &mut crate::chrome::Frame<'_>| f.memory = Some(m);
+        let shots = frames_tabs(small, &mut st, &tabs, vec![vec![]; 2], &set);
+        let last = shots.last().expect("한 장");
+        let card = last.covers.iter().find(|c| c.width() < 400.0).copied().expect("메모리 패널");
+        assert!(screen.contains_rect(card), "{card:?}");
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -600.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        };
+        let inputs = std::iter::once(vec![egui::Event::PointerMoved(card.center()), wheel])
+            .chain(std::iter::repeat_n(vec![], 40));
+        let shots = frames_tabs(small, &mut st, &tabs, inputs.collect(), &set);
+        let last = shots.last().expect("한 장");
+        let all = last.visible("안 쓰는 탭 모두 재우기").expect("내린 뒤 맨 아래 단추");
+        assert!(screen.contains_rect(all), "{all:?}");
+    }
 
     #[test]
     fn bytes_format() {

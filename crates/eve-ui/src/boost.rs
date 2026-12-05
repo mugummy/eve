@@ -168,6 +168,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn site_panel_fits_a_short_window_and_scrolls_to_the_bottom_row() {
+        // 창의 가장 작은 크기 (640×400): 패널(492 px)이 화면보다 높다
+        let small = egui::vec2(640.0, 400.0);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), small);
+        let mut st = state(TabLayout::Vertical, false);
+        st.site_panel = true;
+        st.site_anchor = Rect::from_min_size(pos2(12.0, 140.0), egui::vec2(40.0, 32.0));
+        let s0 = site(0);
+        let shots =
+            frames_tweak(small, &mut st, None, None, None, None, vec![vec![]; 2], &|f| f.site = Some(s0.clone()));
+        let last = shots.last().expect("한 장");
+        let card = last.covers.iter().find(|c| c.width() < 400.0).copied().expect("패널 덮개");
+        assert!(screen.contains_rect(card), "패널은 화면 안: {card:?}");
+        assert!(last.visible("광고·추적 차단").is_some(), "위쪽 줄이 보인다");
+        // 휠로 내리면 맨 아래 줄(사용자 CSS)이 화면 안에 보이고 누를 수 있다
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -400.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        };
+        let at = egui::Event::PointerMoved(card.center());
+        let shots = frames_tweak(
+            small,
+            &mut st,
+            None,
+            None,
+            None,
+            None,
+            std::iter::once(vec![at, wheel]).chain(std::iter::repeat_n(vec![], 40)).collect(),
+            &|f| f.site = Some(s0.clone()),
+        );
+        let last = shots.last().expect("한 장");
+        let css = last.visible("사용자 CSS 추가").expect("내린 뒤 사용자 CSS 줄");
+        assert!(screen.contains_rect(css), "{css:?}");
+    }
+
+    #[test]
     fn site_panel_starts_picking_and_unhides() {
         let mut st = state(TabLayout::Vertical, true);
         st.site_panel = true;

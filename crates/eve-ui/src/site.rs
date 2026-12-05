@@ -125,9 +125,11 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     let css_open = st.css_draft.is_some();
     let h = 492.0 + if css_open { 150.0 } else { 0.0 };
     let anchor = st.site_anchor;
-    let x = anchor.min.x.clamp(screen.min.x + 8.0, screen.max.x - 8.0 - w);
-    let y = (anchor.max.y + 8.0).clamp(screen.min.y + 8.0, screen.max.y - 8.0 - h);
-    let card = Rect::from_min_size(pos2(x, y), vec2(w, h));
+    // 낮은 창에서는 위에 붙이고 휠로 넘긴다 (보이는 자리 밖의 줄은 잘린다)
+    let (card, shown) =
+        crate::fit::place(ui, screen, Id::unique("eve-site-scroll"), anchor.min.x, anchor.max.y + 8.0, w, h);
+    let mut clip = crate::fit::clipped(ui, shown);
+    let ui = &mut clip;
     let p = ui.painter().clone();
     lk.card(&p, card, radius::float(), Depth::Float);
     let _ = ui.interact(card, Id::unique("eve-site-card"), Sense::click());
@@ -385,7 +387,7 @@ pub(crate) fn panel(ui: &mut Ui, lk: &Look, st: &mut ChromeState, s: &SiteView, 
     if br.clicked() {
         out.push(Action::Command(Command::ToggleShield));
     }
-    Some(card)
+    Some(shown)
 }
 
 /// 글꼴 칩 (설정 키, 보이는 이름)

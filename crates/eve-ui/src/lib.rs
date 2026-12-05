@@ -24,6 +24,7 @@ pub mod danger;
 pub mod dashboard;
 pub mod downloads;
 pub mod extbar;
+mod fit;
 pub mod fonts;
 pub mod icons;
 pub mod info;
