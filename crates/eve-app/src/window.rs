@@ -222,11 +222,13 @@ impl ApplicationHandler<Wake> for App {
             *b.repaint_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
             b.window.request_redraw();
         }
-        let wake = [egui_due.filter(|t| *t > now), b.clock.next_due(), b.frames.next_at(), Some(now + PUMP_MAX_IDLE)]
+        // 한가하거나 창이 안 보이면 덜 깬다 (엔진이 바라는 일은 알림이 바로 깨운다)
+        let idle = b.frames.pump_idle(now);
+        let wake = [egui_due.filter(|t| *t > now), b.clock.next_due(), b.frames.next_at(), Some(now + idle)]
             .into_iter()
             .flatten()
             .min()
-            .unwrap_or(now + PUMP_MAX_IDLE);
+            .unwrap_or(now + idle);
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake.max(now)));
     }
 

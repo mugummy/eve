@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 pub const ACTIVE_FOR: Duration = Duration::from_secs(1);
 /// 한가할 때 부르는 간격
 pub const IDLE_EVERY: Duration = Duration::from_millis(100);
+/// 활동 중에 알림 없이도 엔진을 돌리는 간격 (CEF 권장값)
+pub const PUMP_ACTIVE: Duration = Duration::from_millis(33);
+/// 창이 안 보일 때 알림 없이도 엔진을 돌리는 간격
+pub const PUMP_HIDDEN: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug)]
 pub struct FrameDriver {
@@ -50,6 +54,27 @@ impl FrameDriver {
         true
     }
 
+    /// 최근에 활동이 있었다 (주사율대로 부르는 중)
+    pub fn active(&self, now: Instant) -> bool {
+        self.last_activity.is_some_and(|a| now.saturating_duration_since(a) < ACTIVE_FOR)
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// 엔진의 알림이 없어도 엔진을 돌릴 간격 (놓친 알림 대비): 활동 중이면 CEF 권장값 33ms,
+    /// 한가하면 화면 박자와 같은 100ms, 창이 안 보이면 0.5초. 엔진이 바라는 일은 알림으로 바로 깨운다
+    pub fn pump_idle(&self, now: Instant) -> Duration {
+        if self.paused {
+            PUMP_HIDDEN
+        } else if self.active(now) {
+            PUMP_ACTIVE
+        } else {
+            IDLE_EVERY
+        }
+    }
+
     /// 다음에 부를 시각. 멈췄거나 아직 한 번도 안 불렀으면 `None` (`due`를 불러 본다)
     pub fn next_at(&self) -> Option<Instant> {
         if self.paused { None } else { self.next }
@@ -78,6 +103,18 @@ fn period(hz: f64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pump_wakes_less_when_idle_or_hidden() {
+        let t = Instant::now();
+        let mut d = FrameDriver::new(60.0);
+        assert_eq!(d.pump_idle(t), IDLE_EVERY, "아무 일도 없으면 한가함");
+        d.activity(t);
+        assert_eq!(d.pump_idle(t + Duration::from_millis(500)), PUMP_ACTIVE);
+        assert_eq!(d.pump_idle(t + ACTIVE_FOR + Duration::from_millis(1)), IDLE_EVERY);
+        d.set_paused(true);
+        assert_eq!(d.pump_idle(t), PUMP_HIDDEN, "최소화·가려짐");
+    }
 
     fn ms(n: f64) -> Duration {
         Duration::from_secs_f64(n / 1000.0)
