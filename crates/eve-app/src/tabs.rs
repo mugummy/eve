@@ -86,6 +86,17 @@ impl Tab {
     pub fn is_blank(&self) -> bool {
         self.url.is_empty() || self.url == "about:blank"
     }
+
+    /// 보관함에 넣을 것 (OS 엔진 탭이면 꺼낼 때도 OS 엔진으로). 빈 탭은 `None`
+    pub fn archived(&self, at: u64) -> Option<crate::settings::SavedTab> {
+        (!self.is_blank()).then(|| crate::settings::SavedTab {
+            url: self.url.clone(),
+            title: self.title.clone(),
+            at,
+            os: self.os_want || self.os_live,
+            stack: None,
+        })
+    }
 }
 
 /// 페이지에 물어본 결과
@@ -394,6 +405,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn archiving_an_os_engine_tab_keeps_its_engine() {
+        let mut t = Tab::asleep(1, "https://www.netflix.com/".into(), "넷플릭스".into());
+        t.os_live = true;
+        let a = t.archived(17).unwrap();
+        assert!(a.os && a.at == 17 && a.url == "https://www.netflix.com/");
+        let plain = Tab::asleep(2, "https://a.test/".into(), "A".into());
+        assert!(!plain.archived(1).unwrap().os);
+        assert!(Tab::asleep(3, "about:blank".into(), String::new()).archived(1).is_none());
+    }
 
     #[test]
     fn probe_reads_muted_video_playback() {

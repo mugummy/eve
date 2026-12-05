@@ -1653,8 +1653,8 @@ impl Browser {
         let at = unix_now();
         let mut closed = None;
         let push = |archive: &mut Vec<SavedTab>, t: &Tab| {
-            if !t.is_blank() {
-                archive.push(SavedTab { url: t.url.clone(), title: t.title.clone(), at, os: false, stack: None });
+            if let Some(a) = t.archived(at) {
+                archive.push(a);
                 if archive.len() > ARCHIVE_MAX {
                     archive.remove(0);
                 }
@@ -1669,6 +1669,8 @@ impl Browser {
                 self.active -= 1;
             }
             push(&mut self.spaces[self.cur_space].archive, &t);
+            // OS 엔진 웹뷰도 닫는다 (보관한 탭의 웹뷰가 뒤에 남지 않게)
+            self.os_views.remove(&t.id);
             self.tiles.retain(|x| *x != id);
             if self.tiles.len() < 2 {
                 self.tiles.clear();
@@ -3224,6 +3226,16 @@ impl Browser {
                 if i < archive.len() {
                     let a = archive.remove(i);
                     match Url::parse(&a.url) {
+                        // OS 엔진 탭이었으면 잠든 탭으로 넣고 깨운다 (깨울 때 OS 엔진으로 연다)
+                        Ok(_) if a.os => {
+                            let id = self.alloc_id();
+                            let now = self.now();
+                            self.life.open_asleep(id, now);
+                            let mut t = Tab::asleep(id, a.url, a.title);
+                            t.os_want = true;
+                            self.tabs.push(t);
+                            self.activate(self.tabs.len() - 1);
+                        }
                         Ok(u) => self.new_tab(u),
                         Err(e) => eprintln!("보관함의 주소를 열 수 없습니다: {} ({e})", a.url),
                     }
