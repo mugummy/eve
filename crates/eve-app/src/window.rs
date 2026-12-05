@@ -2528,6 +2528,15 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             }
             PageEvent::NewPage { page: child, url: child_url, kind } => self.adopt_new_page(child, child_url, kind),
             PageEvent::ContextMenu(info) => self.open_page_menu(tab, page, info),
+            // 입력기 후보 창을 조합 중인 글자 아래로 (키보드를 받는 페이지일 때만)
+            PageEvent::ImeArea(x, y, w, h) if self.key_target() == Some(page) => {
+                if let Some((r, _)) = self.hits.iter().find(|(_, p)| *p == page) {
+                    let s = self.scale() as f64;
+                    let pos = winit::dpi::PhysicalPosition::new((r.min.x + x) as f64 * s, (r.min.y + y) as f64 * s);
+                    let size = winit::dpi::PhysicalSize::new(w as f64 * s, h as f64 * s);
+                    self.window.set_ime_cursor_area(pos, size);
+                }
+            }
             PageEvent::PopupBlocked { url } => {
                 if self.debug {
                     eprintln!("팝업을 막았습니다: {url}");

@@ -145,6 +145,9 @@ pub enum PageEvent {
         moved: f32,
         canceled: bool,
     },
+    /// 한글 등 조합 중인 글자의 자리 (페이지 왼쪽 위 기준 CSS 픽셀 x, y, 너비, 높이).
+    /// OS의 입력기 후보 창을 이 아래에 띄운다
+    ImeArea(f32, f32, f32, f32),
     /// 페이지를 오른쪽 클릭했다 (엔진의 메뉴는 띄우지 않는다. 앱이 그린다)
     ContextMenu(MenuInfo),
     Crashed,

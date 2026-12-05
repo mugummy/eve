@@ -114,6 +114,19 @@ wrap_render_handler! {
             1
         }
 
+        fn on_ime_composition_range_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _selected_range: Option<&cef::Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            let b: Vec<(i32, i32, i32, i32)> =
+                character_bounds.unwrap_or(&[]).iter().map(|r| (r.x, r.y, r.width, r.height)).collect();
+            if let Some((x, y, w, h)) = ime_area(&b) {
+                self.shared.lock().unwrap().events.push((self.page, PageEvent::ImeArea(x, y, w, h)));
+            }
+        }
+
         fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
             super::dnd::cursor(&self.shared, self.page, operation);
         }
@@ -189,6 +202,19 @@ impl PageRender {
     }
 }
 
+/// 조합 중인 글자들을 감싸는 자리 (없으면 `None`). 크기가 0인 글자 자리(커서)도 받는다
+pub(crate) fn ime_area(bounds: &[(i32, i32, i32, i32)]) -> Option<(f32, f32, f32, f32)> {
+    let first = bounds.first()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (first.0, first.1, first.0 + first.2, first.1 + first.3);
+    for &(x, y, w, h) in &bounds[1..] {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x + w);
+        y1 = y1.max(y + h);
+    }
+    Some((x0 as f32, y0 as f32, (x1 - x0).max(1) as f32, (y1 - y0).max(1) as f32))
+}
+
 pub(crate) fn handler(page: PageId, shared: Arc<Mutex<Shared>>) -> RenderHandler {
     PageRender::new(page, shared)
 }
@@ -196,6 +222,14 @@ pub(crate) fn handler(page: PageId, shared: Arc<Mutex<Shared>>) -> RenderHandler
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ime_area_wraps_all_composing_characters() {
+        assert_eq!(ime_area(&[]), None);
+        assert_eq!(ime_area(&[(10, 20, 14, 18)]), Some((10.0, 20.0, 14.0, 18.0)));
+        assert_eq!(ime_area(&[(10, 20, 14, 18), (24, 20, 14, 18)]), Some((10.0, 20.0, 28.0, 18.0)));
+        assert_eq!(ime_area(&[(5, 5, 0, 0)]), Some((5.0, 5.0, 1.0, 1.0)), "커서 자리");
+    }
 
     #[test]
     fn bgra_becomes_rgba() {
