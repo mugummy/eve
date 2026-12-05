@@ -611,9 +611,10 @@ wrap_download_handler! {
 // --- 오른쪽 클릭: 엔진의 메뉴 대신 앱이 그린다 ---
 
 /// CEF 플래그 비트 → 할 수 있는 편집
-pub(crate) fn edit_can(bits: u32) -> EditCan {
+/// (C 열거형의 정수 형은 플랫폼마다 달라서 — Windows는 i32 — 플래그 형 그대로 받는다)
+pub(crate) fn edit_can(bits: cef::sys::cef_context_menu_edit_state_flags_t) -> EditCan {
     use cef::sys::cef_context_menu_edit_state_flags_t as F;
-    let has = |f: F| bits & f.0 != 0;
+    let has = |f: F| bits.0 & f.0 != 0;
     EditCan {
         undo: has(F::CM_EDITFLAG_CAN_UNDO),
         redo: has(F::CM_EDITFLAG_CAN_REDO),
@@ -663,7 +664,7 @@ wrap_context_menu_handler! {
                 editable: p.is_editable() == 1,
                 src: if media == MenuMedia::None { None } else { some_text(CefString::from(&p.source_url()).to_string()) },
                 media,
-                can: edit_can(edit.0),
+                can: edit_can(edit),
             };
             self.shared.lock().unwrap().events.push((self.page, PageEvent::ContextMenu(info)));
         }
@@ -756,10 +757,10 @@ mod tests {
     #[test]
     fn edit_flags_map_to_what_the_menu_can_do() {
         use cef::sys::cef_context_menu_edit_state_flags_t as F;
-        let can = edit_can(F::CM_EDITFLAG_CAN_COPY.0 | F::CM_EDITFLAG_CAN_PASTE.0);
+        let can = edit_can(F(F::CM_EDITFLAG_CAN_COPY.0 | F::CM_EDITFLAG_CAN_PASTE.0));
         assert!(can.copy && can.paste);
         assert!(!can.cut && !can.undo && !can.redo && !can.select_all);
-        assert_eq!(edit_can(0), EditCan::default());
+        assert_eq!(edit_can(F(0)), EditCan::default());
     }
 
     #[test]
