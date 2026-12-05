@@ -264,6 +264,10 @@ pub enum Command {
     AiThemeUndo,
     /// 모양을 기본값으로 (디자인 값과 지금 공간의 밝기·강조색)
     ResetLook,
+    /// 메뉴(오른쪽 클릭·더 보기)가 시키는 일
+    Menu(crate::menu::MenuOp),
+    /// 검색·명령 팔레트를 연다 (더 보기 메뉴)
+    OpenPalette,
 }
 
 /// 확인 카드에서 고른 것
@@ -345,7 +349,7 @@ struct Item {
 }
 
 /// 단축키 표시: macOS는 ⌘
-fn key(s: &str) -> String {
+pub(crate) fn key(s: &str) -> String {
     if cfg!(target_os = "macos") { s.replace("Ctrl+", "⌘") } else { s.to_string() }
 }
 
@@ -1502,6 +1506,7 @@ mod tests {
             layouts: &[],
             web_panels: &[],
             notes: None,
+            page_menu: None,
         }
     }
 

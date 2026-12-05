@@ -608,6 +608,68 @@ wrap_download_handler! {
     }
 }
 
+// --- 오른쪽 클릭: 엔진의 메뉴 대신 앱이 그린다 ---
+
+/// CEF 플래그 비트 → 할 수 있는 편집
+pub(crate) fn edit_can(bits: u32) -> EditCan {
+    use cef::sys::cef_context_menu_edit_state_flags_t as F;
+    let has = |f: F| bits & f.0 != 0;
+    EditCan {
+        undo: has(F::CM_EDITFLAG_CAN_UNDO),
+        redo: has(F::CM_EDITFLAG_CAN_REDO),
+        cut: has(F::CM_EDITFLAG_CAN_CUT),
+        copy: has(F::CM_EDITFLAG_CAN_COPY),
+        paste: has(F::CM_EDITFLAG_CAN_PASTE),
+        select_all: has(F::CM_EDITFLAG_CAN_SELECT_ALL),
+    }
+}
+
+fn some_text(s: String) -> Option<String> {
+    (!s.trim().is_empty()).then_some(s)
+}
+
+wrap_context_menu_handler! {
+    struct Menu {
+        page: PageId,
+        shared: Arc<Mutex<Shared>>,
+    }
+
+    impl ContextMenuHandler {
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut cef::Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            // 비운 메뉴는 CEF가 띄우지 않는다
+            if let Some(m) = model {
+                m.clear();
+            }
+            let Some(p) = params else { return };
+            let media: cef::sys::cef_context_menu_media_type_t = p.media_type().into();
+            let media = match media {
+                cef::sys::cef_context_menu_media_type_t::CM_MEDIATYPE_IMAGE => MenuMedia::Image,
+                cef::sys::cef_context_menu_media_type_t::CM_MEDIATYPE_VIDEO => MenuMedia::Video,
+                cef::sys::cef_context_menu_media_type_t::CM_MEDIATYPE_AUDIO => MenuMedia::Audio,
+                _ => MenuMedia::None,
+            };
+            let edit: cef::sys::cef_context_menu_edit_state_flags_t = p.edit_state_flags().into();
+            let info = MenuInfo {
+                x: p.xcoord() as f32,
+                y: p.ycoord() as f32,
+                link: some_text(CefString::from(&p.link_url()).to_string()),
+                selection: CefString::from(&p.selection_text()).to_string(),
+                editable: p.is_editable() == 1,
+                src: if media == MenuMedia::None { None } else { some_text(CefString::from(&p.source_url()).to_string()) },
+                media,
+                can: edit_can(edit.0),
+            };
+            self.shared.lock().unwrap().events.push((self.page, PageEvent::ContextMenu(info)));
+        }
+    }
+}
+
 // --- 클라이언트: 페이지마다 하나 ---
 
 wrap_client! {
@@ -618,9 +680,13 @@ wrap_client! {
         life: LifeSpanHandler,
         requests: RequestHandler,
         downloads: DownloadHandler,
+        menu: ContextMenuHandler,
     }
 
     impl Client {
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(self.menu.clone())
+        }
         fn render_handler(&self) -> Option<RenderHandler> {
             Some(self.render.clone())
         }
@@ -649,7 +715,8 @@ pub(crate) fn client(page: PageId, shared: Arc<Mutex<Shared>>, filter: Arc<RwLoc
         Load::new(page, shared.clone()),
         Life::new(page, shared.clone(), filter.clone()),
         Requests::new(page, shared.clone(), filter),
-        Downloads::new(page, shared),
+        Downloads::new(page, shared.clone()),
+        Menu::new(page, shared),
     )
 }
 
@@ -684,6 +751,15 @@ mod tests {
         std::fs::write(dir.join("README"), "x").unwrap();
         assert_eq!(unique_path(&dir, "README", &taken), dir.join("README (1)"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn edit_flags_map_to_what_the_menu_can_do() {
+        use cef::sys::cef_context_menu_edit_state_flags_t as F;
+        let can = edit_can(F::CM_EDITFLAG_CAN_COPY.0 | F::CM_EDITFLAG_CAN_PASTE.0);
+        assert!(can.copy && can.paste);
+        assert!(!can.cut && !can.undo && !can.redo && !can.select_all);
+        assert_eq!(edit_can(0), EditCan::default());
     }
 
     #[test]

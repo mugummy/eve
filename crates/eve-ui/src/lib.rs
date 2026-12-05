@@ -30,6 +30,7 @@ pub mod fonts;
 pub mod icons;
 pub mod info;
 pub mod memory;
+pub mod menu;
 pub mod notes;
 pub mod osbadge;
 pub mod panes;

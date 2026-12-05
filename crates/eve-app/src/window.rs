@@ -60,6 +60,7 @@ mod exts;
 mod guard;
 mod hooks;
 mod input;
+mod menu;
 mod ostab;
 mod pages;
 mod pip;
@@ -438,6 +439,8 @@ struct Browser {
     tr_card: Option<(TabId, eve_ui::translate::TranslateView)>,
     /// AI로 번역해 둔 탭 ("번역 원래대로")
     translated: HashSet<TabId>,
+    /// 열린 페이지 오른쪽 클릭 메뉴
+    page_menu: Option<menu::PageMenu>,
     summary: Option<reader::SumJob>,
     /// 소리 내어 읽는 탭
     speaking: Option<TabId>,
@@ -865,6 +868,7 @@ impl Browser {
             tr: None,
             tr_card: None,
             translated: HashSet::new(),
+            page_menu: None,
             summary: None,
             speaking: None,
             debug: std::env::var_os("EVE_DEBUG").is_some(),
@@ -1556,6 +1560,7 @@ impl Browser {
         }
         let index = index.min(self.tabs.len() - 1);
         if index != self.active {
+            self.page_menu_gone(None);
             self.zap_end();
             self.clean_left(None);
             self.speak_stop();
@@ -1901,6 +1906,9 @@ impl Browser {
 
     fn page_has_keyboard(&self) -> bool {
         !self.egui_ctx.memory(|m| m.focused().is_some())
+            // 메뉴가 떠 있으면 키보드는 메뉴로 (↑↓·Enter·Esc)
+            && self.page_menu.is_none()
+            && !self.chrome.more_open
             && !self.chrome.address_open()
             // 위험 경고 중인 탭은 키를 받지 않는다 (Enter·Esc는 경고 카드의 돌아가기)
             && !(self.danger_view().is_some() && self.key_target() == self.active_page())
@@ -2006,6 +2014,21 @@ impl Browser {
                     let _ = self.window.drag_resize_window(dir);
                     return Flow::Continue;
                 }
+                // 마우스 옆 단추: 뒤로·앞으로 (누른 페이지, 페이지 밖이면 지금 탭)
+                if down
+                    && matches!(button, winit::event::MouseButton::Back | winit::event::MouseButton::Forward)
+                    && self.page_menu.is_none()
+                {
+                    let p = self.page_at(self.cursor_pos).map(|(p, _)| p).or_else(|| self.key_target());
+                    if let Some(p) = p {
+                        if button == winit::event::MouseButton::Back {
+                            self.pages.engine.back(p);
+                        } else {
+                            self.pages.engine.forward(p);
+                        }
+                    }
+                    return Flow::Continue;
+                }
                 if !down && button == winit::event::MouseButton::Left {
                     let target = self.page_at(self.cursor_pos).map(|(p, _)| p);
                     self.drag_released_on(target);
@@ -2104,6 +2127,10 @@ impl Browser {
         let cmd = if cfg!(target_os = "macos") { m.super_key() } else { m.control_key() };
         let back_fwd_mod = if cfg!(target_os = "macos") { m.super_key() } else { m.alt_key() };
         let page = self.active_page();
+        // 메뉴가 떠 있는 동안 단축키는 쉰다 (Esc·Enter는 메뉴가 받는다)
+        if self.page_menu.is_some() || self.chrome.more_open {
+            return None;
+        }
         // 끄는 중의 Esc는 끌기 취소가 먼저 (Peek·전체 화면이 가져가지 않게)
         if code == KeyCode::Escape && event.state.is_pressed() && self.drag_now.is_some() {
             self.drag_released_on(None);
@@ -2419,6 +2446,7 @@ impl Browser {
         }
         match ev {
             PageEvent::LoadStarted => {
+                self.page_menu_gone(Some(page));
                 if let Some(dark) = hooks::dark_for_url(&url, self.web_dark, &self.sites) {
                     self.pages.engine.set_dark(page, dark);
                 }
@@ -2492,6 +2520,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
                 self.adopt_new_page(child, child_url, kind)
             }
             PageEvent::NewPage { page: child, url: child_url, kind } => self.adopt_new_page(child, child_url, kind),
+            PageEvent::ContextMenu(info) => self.open_page_menu(tab, page, info),
             PageEvent::PopupBlocked { url } => {
                 if self.debug {
                     eprintln!("팝업을 막았습니다: {url}");
@@ -2501,6 +2530,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             PageEvent::Download { .. } => {}
             // 페이지가 스스로 닫혔다 (window.close)
             PageEvent::Closed => {
+                self.page_menu_gone(Some(page));
                 if tab == PANEL_TAB {
                     self.chrome.ai.open = false;
                     self.sync_side_page();
@@ -2716,6 +2746,7 @@ s.id='eve-generic';(document.head||document.documentElement).appendChild(s);}}s.
             layouts: &layout_names,
             web_panels: &self.web_panels,
             notes: notes_view.as_ref(),
+            page_menu: self.page_menu.as_ref().map(|m| &m.view),
             see_through,
             desk: if see_through { self.desk.as_ref() } else { None },
             info: self.upd.card.clone(),
@@ -3049,6 +3080,12 @@ impl Browser {
             | Command::AiThemeApply
             | Command::AiThemeUndo
             | Command::ResetLook => {}
+            Command::Menu(op) => self.menu_op(op),
+            Command::OpenPalette => {
+                let page = self.active_page();
+                self.chrome.open_palette();
+                self.focus_page(page, false);
+            }
             Command::CloseTab => return self.close_tab(self.active),
             Command::SetLayout(l) => self.chrome.layout = l,
             Command::ToggleSidebar => self.chrome.sidebar_expanded = !self.chrome.sidebar_expanded,
@@ -3928,6 +3965,8 @@ enum SmokeStage {
     CrashWait(TabId, Instant),
     /// "다시 불러오기" 뒤 페이지 제목이 다시 오길 기다린다
     CrashReload(TabId, Instant),
+    /// 페이지를 오른쪽 클릭해 Eve의 메뉴가 열리길 기다린다
+    MenuWait(TabId, Instant, Instant),
 }
 
 impl Smoke {
@@ -4089,6 +4128,32 @@ impl Browser {
         }
         self.window.request_redraw();
         Flow::Continue
+    }
+
+    /// 오른쪽 클릭 메뉴 시험: 페이지 빈 곳을 오른쪽 클릭한다
+    fn smoke_menu_start(&mut self, id: TabId) -> Flow {
+        if self.pages.page(id).is_none() {
+            eprintln!("smoke: 메뉴 시험할 페이지가 없음");
+            return Flow::Exit;
+        }
+        if let Some(sm) = self.smoke.as_mut() {
+            // 첫 클릭은 잠시 뒤에 (다시 불러온 페이지가 그려지고 입력을 받을 때까지)
+            sm.stage = SmokeStage::MenuWait(id, Instant::now(), Instant::now());
+        }
+        Flow::Continue
+    }
+
+    fn smoke_right_click(&mut self, id: TabId) {
+        let Some(p) = self.pages.page(id) else { return };
+        let mods = Default::default();
+        let (x, y) = (40.0, 40.0);
+        // 사람이 누를 때처럼 페이지에 포커스를 준 뒤 누른다
+        self.focus_page(Some(p), true);
+        self.pages.engine.send_input(p, InputEvent::MouseMove { x, y, mods });
+        for down in [true, false] {
+            let ev = InputEvent::MouseButton { x, y, button: eve_engine::MouseButton::Right, down, clicks: 1, mods };
+            self.pages.engine.send_input(p, ev);
+        }
     }
 
     /// 연기 시험 마지막: OS 엔진 탭 (쓸 수 없는 OS면 건너뛰고 끝)
@@ -4658,10 +4723,37 @@ return getComputedStyle(a).display+','+getComputedStyle(b).display;})()",
                 let back = self.pages.state(id).is_some_and(|s| !s.crashed && s.title.contains("렌더링 확인"));
                 if back {
                     println!("crash ok");
-                    return self.smoke_os_start();
+                    return self.smoke_menu_start(id);
                 } else if t.elapsed() > Duration::from_secs(10) {
                     eprintln!("smoke: 멈춘 탭을 다시 불러와도 10초 안에 페이지가 오지 않음");
                     return Flow::Exit;
+                }
+            }
+            SmokeStage::MenuWait(id, t, last) => {
+                let ok = self.page_menu.as_ref().is_some_and(|m| {
+                    m.tab == id
+                        && m.view
+                            .rows
+                            .iter()
+                            .any(|r| matches!(r, eve_ui::menu::Row::Item { label, .. } if label == "새로고침"))
+                });
+                if ok {
+                    let _ = self.command(Command::Menu(eve_ui::menu::MenuOp::Close));
+                    if self.page_menu.is_some() {
+                        eprintln!("smoke: 메뉴가 닫히지 않음");
+                        return Flow::Exit;
+                    }
+                    println!("menu ok");
+                    return self.smoke_os_start();
+                } else if t.elapsed() > Duration::from_secs(10) {
+                    eprintln!("smoke: 오른쪽 클릭 뒤 10초 안에 메뉴가 열리지 않음");
+                    return Flow::Exit;
+                } else if last.elapsed() > Duration::from_millis(1500) {
+                    // 다시 불러온 페이지가 아직 입력을 받지 않았을 수 있다: 다시 누른다
+                    self.smoke_right_click(id);
+                    if let Some(sm) = self.smoke.as_mut() {
+                        sm.stage = SmokeStage::MenuWait(id, t, Instant::now());
+                    }
                 }
             }
             SmokeStage::OsEngine(id, t) => {

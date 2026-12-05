@@ -145,10 +145,63 @@ pub enum PageEvent {
         moved: f32,
         canceled: bool,
     },
+    /// 페이지를 오른쪽 클릭했다 (엔진의 메뉴는 띄우지 않는다. 앱이 그린다)
+    ContextMenu(MenuInfo),
     Crashed,
     Closed,
     /// 새 화면이 준비됐다 (`Engine::take_frame`으로 가져간다)
     FrameReady,
+}
+
+/// 오른쪽 클릭한 곳에 있던 것 ([`PageEvent::ContextMenu`])
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MenuInfo {
+    /// 누른 곳 (페이지 왼쪽 위 기준 CSS 픽셀)
+    pub x: f32,
+    pub y: f32,
+    /// 링크 위였다면 그 주소
+    pub link: Option<String>,
+    /// 고른 글
+    pub selection: String,
+    /// 입력칸 위였다
+    pub editable: bool,
+    pub media: MenuMedia,
+    /// 그림·영상·소리의 주소
+    pub src: Option<String>,
+    /// 지금 할 수 있는 편집
+    pub can: EditCan,
+}
+
+/// 오른쪽 클릭한 곳의 미디어
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuMedia {
+    #[default]
+    None,
+    Image,
+    Video,
+    Audio,
+}
+
+/// 입력칸에서 할 수 있는 편집
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditCan {
+    pub undo: bool,
+    pub redo: bool,
+    pub cut: bool,
+    pub copy: bool,
+    pub paste: bool,
+    pub select_all: bool,
+}
+
+/// 페이지의 편집 명령 ([`Engine::edit`])
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditCommand {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
 }
 
 /// 새 페이지를 어떻게 열려고 했는지 (크롬의 링크 열기 방식)
@@ -274,6 +327,8 @@ pub trait Engine {
     fn start_download(&mut self, page: PageId, url: &str);
     /// 끄는 중인 끌기를 아무 데도 놓지 않고 끝낸다 (마우스를 페이지 밖에서 뗐을 때). 끄는 것이 없으면 아무것도 하지 않는다
     fn cancel_drag(&mut self, id: PageId);
+    /// 포커스된 프레임에 편집 명령 (오른쪽 클릭 메뉴의 복사·붙여넣기 등)
+    fn edit(&mut self, id: PageId, cmd: EditCommand);
     /// 엔진이 할 일을 처리한다 (엔진이 깨워 달라고 할 때와 매 프레임)
     fn pump(&mut self);
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)>;

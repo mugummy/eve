@@ -18,13 +18,13 @@ pub enum DragAct {
 }
 
 /// 열어도 되는 링크 (http·https·file)
-fn safe_link(link: Option<&str>) -> Option<Url> {
+pub(crate) fn safe_link(link: Option<&str>) -> Option<Url> {
     let u = Url::parse(link?.trim()).ok()?;
     matches!(u.scheme(), "http" | "https" | "file").then_some(u)
 }
 
 /// 검색어: 줄바꿈·탭·겹친 공백을 한 칸으로, 200자까지
-fn query(text: &str) -> String {
+pub(crate) fn query(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_QUERY).collect()
 }
 

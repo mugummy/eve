@@ -223,6 +223,8 @@ pub struct Frame<'a> {
     pub web_panels: &'a [crate::side::WebPanelView],
     /// 메모 칸 (옆 패널이 메모일 때 앱이 채운다)
     pub notes: Option<&'a crate::notes::NotesView>,
+    /// 페이지 오른쪽 클릭 메뉴 (열려 있을 때)
+    pub page_menu: Option<&'a crate::menu::MenuView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,8 +300,12 @@ pub struct ChromeState {
     /// 메모리 창이 열려 있는가
     pub memory_panel: bool,
     mem_anchor: Rect,
-    /// 설정 단추 자리 (그린 장마다 새로)
-    settings_btn: Rect,
+    /// 메뉴(더 보기) 단추 자리 (그린 장마다 새로)
+    pub(crate) menu_btn: Rect,
+    /// 더 보기 메뉴가 열려 있다
+    pub more_open: bool,
+    /// 메뉴에서 키보드·마우스로 고른 줄
+    pub(crate) menu_sel: Option<usize>,
     /// 사이트 패널이 열려 있는가
     pub site_panel: bool,
     pub(crate) site_anchor: Rect,
@@ -350,7 +356,9 @@ impl Default for ChromeState {
             dock: None,
             memory_panel: false,
             mem_anchor: Rect::NOTHING,
-            settings_btn: Rect::NOTHING,
+            menu_btn: Rect::NOTHING,
+            more_open: false,
+            menu_sel: None,
             site_panel: false,
             downloads_panel: false,
             dl_anchor: Rect::NOTHING,
@@ -426,7 +434,7 @@ pub fn draw(
     let mut out = Vec::new();
     let mut covers = Vec::new();
     let screen = ui.max_rect();
-    st.settings_btn = Rect::NOTHING;
+    st.menu_btn = Rect::NOTHING;
     // 창 바탕:
     // - 창 유리(기본, Windows·macOS): 칠하지 않는다 → 카드(사이드바·탭 줄·페이지)만 보이고 그 사이로 실제 바탕화면
     // - 아니면 테마 단색. 배경 그림은 새 탭 대시보드 안에서만 (`window_wallpaper`를 켜면 창 전체에)
@@ -653,6 +661,29 @@ pub fn draw(
                 out.push(Action::Command(Command::CloseSettings));
             }
         }
+    }
+    // 메뉴: 페이지 오른쪽 클릭 메뉴 또는 더 보기 메뉴 (설정 창·팔레트가 열려 있으면 그리지 않는다)
+    if f.settings.is_some() || st.palette.open {
+        st.more_open = false;
+    } else if let Some(m) = f.page_menu {
+        st.more_open = false;
+        covers.push(crate::menu::draw(ui, lk, screen, m, &mut st.menu_sel, true, &mut out));
+        covers.push(screen);
+    } else if st.more_open {
+        let on_page = !f.url.is_empty() && f.url != "about:blank";
+        let web = f.url.starts_with("http") && f.os_engine.is_none();
+        let rows = crate::menu::more_rows(on_page, web, f.reading, st.focus);
+        let h = crate::menu::height(&rows);
+        let b = st.menu_btn;
+        let x = if b.center().x > screen.center().x { b.max.x - crate::menu::W } else { b.min.x };
+        let y = if b.center().y > screen.center().y { b.min.y - 4.0 - h } else { b.max.y + 4.0 };
+        let v = crate::menu::MenuView { at: pos2(x, y), rows };
+        covers.push(crate::menu::draw(ui, lk, screen, &v, &mut st.menu_sel, true, &mut out));
+        covers.push(screen);
+    }
+    if out.iter().any(|a| matches!(a, Action::Command(Command::Menu(crate::menu::MenuOp::Close)))) {
+        st.more_open = false;
+        st.menu_sel = None;
     }
     if st.palette.open {
         command::draw(ui, lk, st, f, &mut out);
@@ -1094,7 +1125,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
         out.push(Action::Command(Command::ToggleFocus));
     }
     by -= 32.0 + space::XS;
-    settings_button(ui, pal, st, row(by - 16.0), out);
+    menu_button(ui, pal, st, row(by - 16.0));
     if let Some(m) = &f.memory {
         let (r, clicked) = memory::total_label(ui, pal, m, pos2(x, by - 20.0), Align2::CENTER_BOTTOM);
         st.mem_anchor = r;
@@ -1105,10 +1136,16 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
 }
 
 /// 설정 단추 (톱니). 누르면 설정 창 (Ctrl+,)
-fn settings_button(ui: &mut Ui, pal: &Look, st: &mut ChromeState, r: Rect, out: &mut Vec<Action>) {
-    st.settings_btn = r;
-    if icon_button(ui, pal, r, Icon::Gear, true, "설정 (Ctrl+,)") {
-        out.push(Action::Command(Command::OpenSettings(None)));
+/// 메뉴(더 보기) 단추: 단축키로 하던 일과 설정을 마우스로
+fn menu_button(ui: &mut Ui, pal: &Look, st: &mut ChromeState, r: Rect) {
+    st.menu_btn = r;
+    if st.more_open {
+        ui.painter().rect_filled(r, radius::control(), pal.pal.hover);
+    }
+    if icon_button(ui, pal, r, Icon::More, true, "메뉴 · 설정") {
+        // 페이지 메뉴가 열려 있으면 그 덮개가 이 단추를 가린다 (둘이 함께 열리지 않는다)
+        st.more_open = !st.more_open;
+        st.menu_sel = None;
     }
 }
 
@@ -1358,13 +1395,7 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     if focus_button(ui, pal, st, Rect::from_min_size(pos2(inner.max.x - 96.0 - 2.0 * space::XS, b), vec2(32.0, 32.0))) {
         out.push(Action::Command(Command::ToggleFocus));
     }
-    settings_button(
-        ui,
-        pal,
-        st,
-        Rect::from_min_size(pos2(inner.max.x - 128.0 - 3.0 * space::XS, b), vec2(32.0, 32.0)),
-        out,
-    );
+    menu_button(ui, pal, st, Rect::from_min_size(pos2(inner.max.x - 128.0 - 3.0 * space::XS, b), vec2(32.0, 32.0)));
     if ai::button(
         ui,
         pal,
@@ -1775,7 +1806,7 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
 
     // 오른쪽 도구: 설정, 세로 탭으로, 주소 입력
     right -= 32.0;
-    settings_button(ui, pal, st, btn(right), out);
+    menu_button(ui, pal, st, btn(right));
     right -= 32.0;
     if icon_button(ui, pal, btn(right), Icon::LayoutSide, true, "세로 탭으로 바꾸기") {
         st.layout = TabLayout::Vertical;
@@ -1978,7 +2009,7 @@ pub(crate) mod tests {
 
     /// 한 장 그린 결과
     #[test]
-    fn settings_button_in_every_layout_opens_settings_and_overlaps_nothing() {
+    fn menu_button_in_every_layout_opens_a_menu_that_reaches_settings() {
         let size = egui::vec2(1280.0, 800.0);
         let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
         let tabs: Vec<TabView> = (0..3).map(|i| tab(&format!("탭 {i}"), "https://a.example/")).collect();
@@ -1987,19 +2018,27 @@ pub(crate) mod tests {
         for (layout, expanded) in [(TabLayout::Vertical, false), (TabLayout::Vertical, true), (TabLayout::Top, false)] {
             let mut st = ChromeState { layout, sidebar_expanded: expanded, ..ChromeState::default() };
             let shots = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &set);
-            let b = st.settings_btn;
+            let b = st.menu_btn;
             assert!(b.is_positive() && screen.contains_rect(b), "{layout:?} {expanded}: {b:?}");
             let last = shots.last().unwrap();
             assert!(!last.content.intersects(b), "페이지 밖");
             for (t, r, _) in &last.texts {
                 assert!(!r.intersects(b), "{layout:?} {expanded}: 글 {t:?}과 겹침");
             }
+            // 메뉴를 열고 "설정"을 누른다 (메뉴는 화면 안, 단추와 겹치지 않는다)
             let shots = frames_tabs(size, &mut st, &tabs, click_at(b.center()), &set);
+            assert!(st.more_open, "{layout:?} {expanded}: 메뉴가 열린다");
+            let last = shots.last().unwrap();
+            let item = last.visible("설정").expect("메뉴의 설정");
+            assert!(screen.contains_rect(item) && !item.intersects(b), "{layout:?} {expanded}: {item:?}");
+            assert!(last.visible("다운로드").is_some() && last.visible("집중 모드").is_some());
+            let shots = frames_tabs(size, &mut st, &tabs, click_at(item.center()), &set);
             let got = shots
                 .iter()
                 .flat_map(|s| s.actions.iter())
                 .any(|a| matches!(a, Action::Command(Command::OpenSettings(None))));
             assert!(got, "{layout:?} {expanded}");
+            assert!(!st.more_open, "고르면 닫힌다");
         }
     }
 
@@ -2164,6 +2203,7 @@ pub(crate) mod tests {
             layouts: &[],
             web_panels: &[],
             notes: None,
+            page_menu: None,
         };
         let mut f = f;
         tweak(&mut f);

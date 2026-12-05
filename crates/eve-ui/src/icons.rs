@@ -35,6 +35,8 @@ pub enum Icon {
     Sparkle,
     /// 설정: 톱니 (원 + 짧은 살 6개)
     Gear,
+    /// 메뉴 (더 보기): 가로 점 세 개
+    More,
     /// 보내기: 위쪽 화살표
     Send,
     /// 멈추기: 둥근 사각형
@@ -265,6 +267,11 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 let a0 = pos2(c.x + 6.5 * s * a.cos(), c.y + 6.5 * s * a.sin());
                 let a1 = pos2(c.x + 9.0 * s * a.cos(), c.y + 9.0 * s * a.sin());
                 p.line_segment([a0, a1], stroke);
+            }
+        }
+        Icon::More => {
+            for x in [6.0, 12.0, 18.0] {
+                p.circle_filled(map(rect, x, 12.0), 1.7 * s, color);
             }
         }
         Icon::Send => {

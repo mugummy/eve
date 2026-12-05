@@ -104,6 +104,9 @@ impl Engine for FakeEngine {
     fn cancel_drag(&mut self, _id: PageId) {
         self.calls.push("cancel_drag".into());
     }
+    fn edit(&mut self, _id: PageId, cmd: EditCommand) {
+        self.calls.push(format!("edit {cmd:?}"));
+    }
     fn pump(&mut self) {}
     fn drain_events(&mut self) -> Vec<(PageId, PageEvent)> {
         std::mem::take(&mut self.events)

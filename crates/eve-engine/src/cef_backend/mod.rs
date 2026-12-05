@@ -507,6 +507,19 @@ impl Engine for CefEngine {
         }
     }
 
+    fn edit(&mut self, id: PageId, cmd: EditCommand) {
+        let Some(b) = self.pages.get(&id).map(|p| p.browser.clone()) else { return };
+        let Some(f) = b.focused_frame().or_else(|| b.main_frame()) else { return };
+        match cmd {
+            EditCommand::Undo => f.undo(),
+            EditCommand::Redo => f.redo(),
+            EditCommand::Cut => f.cut(),
+            EditCommand::Copy => f.copy(),
+            EditCommand::Paste => f.paste(),
+            EditCommand::SelectAll => f.select_all(),
+        }
+    }
+
     fn eval(&mut self, id: PageId, js: &str) -> EvalTicket {
         self.next_ticket += 1;
         let t = EvalTicket(self.next_ticket);
