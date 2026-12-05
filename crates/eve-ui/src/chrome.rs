@@ -298,6 +298,8 @@ pub struct ChromeState {
     /// 메모리 창이 열려 있는가
     pub memory_panel: bool,
     mem_anchor: Rect,
+    /// 설정 단추 자리 (그린 장마다 새로)
+    settings_btn: Rect,
     /// 사이트 패널이 열려 있는가
     pub site_panel: bool,
     pub(crate) site_anchor: Rect,
@@ -348,6 +350,7 @@ impl Default for ChromeState {
             dock: None,
             memory_panel: false,
             mem_anchor: Rect::NOTHING,
+            settings_btn: Rect::NOTHING,
             site_panel: false,
             downloads_panel: false,
             dl_anchor: Rect::NOTHING,
@@ -423,6 +426,7 @@ pub fn draw(
     let mut out = Vec::new();
     let mut covers = Vec::new();
     let screen = ui.max_rect();
+    st.settings_btn = Rect::NOTHING;
     // 창 바탕:
     // - 창 유리(기본, Windows·macOS): 칠하지 않는다 → 카드(사이드바·탭 줄·페이지)만 보이고 그 사이로 실제 바탕화면
     // - 아니면 테마 단색. 배경 그림은 새 탭 대시보드 안에서만 (`window_wallpaper`를 켜면 창 전체에)
@@ -1014,7 +1018,7 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     // 다 안 들어가면 지금 탭이 늘 보이도록 보이는 범위를 옮긴다 (아래에 새 탭 버튼 자리는 남긴다)
     let tile = 40.0;
     let bottom_reserved =
-        rect.max.y - space::M - 4.0 * 32.0 - 3.0 * space::XS - if f.memory.is_some() { 26.0 } else { 0.0 };
+        rect.max.y - space::M - 5.0 * 32.0 - 4.0 * space::XS - if f.memory.is_some() { 26.0 } else { 0.0 };
     let fit = (((bottom_reserved - 2.0 * tile - y) / (tile + space::S)).floor() + 1.0).max(1.0) as usize;
     let first = if f.active >= fit { f.active + 1 - fit } else { 0 };
     let hl_y = ui.ctx().animate_value_with_time(
@@ -1089,12 +1093,22 @@ fn rail(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect, ou
     if focus_button(ui, pal, st, row(by - 16.0)) {
         out.push(Action::Command(Command::ToggleFocus));
     }
+    by -= 32.0 + space::XS;
+    settings_button(ui, pal, st, row(by - 16.0), out);
     if let Some(m) = &f.memory {
         let (r, clicked) = memory::total_label(ui, pal, m, pos2(x, by - 20.0), Align2::CENTER_BOTTOM);
         st.mem_anchor = r;
         if clicked {
             st.memory_panel = !st.memory_panel;
         }
+    }
+}
+
+/// 설정 단추 (톱니). 누르면 설정 창 (Ctrl+,)
+fn settings_button(ui: &mut Ui, pal: &Look, st: &mut ChromeState, r: Rect, out: &mut Vec<Action>) {
+    st.settings_btn = r;
+    if icon_button(ui, pal, r, Icon::Gear, true, "설정 (Ctrl+,)") {
+        out.push(Action::Command(Command::OpenSettings(None)));
     }
 }
 
@@ -1280,7 +1294,7 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
         ui.painter().rect_filled(hl, radius::control(), pal.selected);
         ui.painter().rect_stroke(hl, radius::control(), Stroke::new(1.0_f32, pal.edge), StrokeKind::Inside);
     }
-    let list_bottom = inner.max.y - 32.0 - space::S;
+    let list_bottom = inner.max.y - 32.0 - space::S - if f.memory.is_some() { 22.0 } else { 0.0 };
     let mut rows = Vec::new();
     for line in &lines {
         let r = Rect::from_min_size(pos2(inner.min.x, y), vec2(inner.width(), row_h));
@@ -1344,10 +1358,17 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     if focus_button(ui, pal, st, Rect::from_min_size(pos2(inner.max.x - 96.0 - 2.0 * space::XS, b), vec2(32.0, 32.0))) {
         out.push(Action::Command(Command::ToggleFocus));
     }
+    settings_button(
+        ui,
+        pal,
+        st,
+        Rect::from_min_size(pos2(inner.max.x - 128.0 - 3.0 * space::XS, b), vec2(32.0, 32.0)),
+        out,
+    );
     if ai::button(
         ui,
         pal,
-        Rect::from_min_size(pos2(inner.max.x - 128.0 - 3.0 * space::XS, b), vec2(32.0, 32.0)),
+        Rect::from_min_size(pos2(inner.max.x - 160.0 - 4.0 * space::XS, b), vec2(32.0, 32.0)),
         st.ai.open,
     ) {
         out.push(Action::Command(Command::ToggleAiPanel));
@@ -1355,14 +1376,15 @@ fn sidebar(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rect,
     // 확장: 도구 줄의 AI 왼쪽 (맨 위 줄은 창 버튼·탐색 버튼·다운로드로 차 있다)
     st.ext_anchor = Rect::NOTHING;
     if let Some(v) = f.ext.filter(|v| !v.entries.is_empty()) {
-        let r = Rect::from_min_size(pos2(inner.max.x - 160.0 - 4.0 * space::XS, b), vec2(32.0, 32.0));
+        let r = Rect::from_min_size(pos2(inner.max.x - 192.0 - 5.0 * space::XS, b), vec2(32.0, 32.0));
         st.ext_anchor = r;
         if extbar::button(ui, pal, r, st.ext_panel) {
             extbar::toggle(st, v, out);
         }
     }
     if let Some(m) = &f.memory {
-        let (r, clicked) = memory::total_label(ui, pal, m, pos2(inner.min.x - 6.0, b + 16.0), Align2::LEFT_CENTER);
+        // 도구 줄이 차 있어 그 위 한 줄에 (왼쪽)
+        let (r, clicked) = memory::total_label(ui, pal, m, pos2(inner.min.x + 2.0, b - 12.0), Align2::LEFT_CENTER);
         st.mem_anchor = r;
         if clicked {
             st.memory_panel = !st.memory_panel;
@@ -1751,7 +1773,9 @@ fn top_strip(ui: &mut Ui, pal: &Look, st: &mut ChromeState, f: &Frame, rect: Rec
         x = space_chip(ui, pal, st, f, pos2(x, inner.center().y)) + space::S;
     }
 
-    // 오른쪽 도구: 세로 탭으로, 주소 입력
+    // 오른쪽 도구: 설정, 세로 탭으로, 주소 입력
+    right -= 32.0;
+    settings_button(ui, pal, st, btn(right), out);
     right -= 32.0;
     if icon_button(ui, pal, btn(right), Icon::LayoutSide, true, "세로 탭으로 바꾸기") {
         st.layout = TabLayout::Vertical;
@@ -1953,6 +1977,34 @@ pub(crate) mod tests {
     }
 
     /// 한 장 그린 결과
+    #[test]
+    fn settings_button_in_every_layout_opens_settings_and_overlaps_nothing() {
+        let size = egui::vec2(1280.0, 800.0);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
+        let tabs: Vec<TabView> = (0..3).map(|i| tab(&format!("탭 {i}"), "https://a.example/")).collect();
+        let mem = crate::memory::MemoryView { total: 300 << 20, budget: 0, sleep_after_min: 30, archived: 0 };
+        let set = move |f: &mut Frame<'_>| f.memory = Some(mem);
+        for (layout, expanded) in [(TabLayout::Vertical, false), (TabLayout::Vertical, true), (TabLayout::Top, false)] {
+            let mut st = ChromeState::default();
+            st.layout = layout;
+            st.sidebar_expanded = expanded;
+            let shots = frames_tabs(size, &mut st, &tabs, vec![vec![]; 2], &set);
+            let b = st.settings_btn;
+            assert!(b.is_positive() && screen.contains_rect(b), "{layout:?} {expanded}: {b:?}");
+            let last = shots.last().unwrap();
+            assert!(!last.content.intersects(b), "페이지 밖");
+            for (t, r, _) in &last.texts {
+                assert!(!r.intersects(b), "{layout:?} {expanded}: 글 {t:?}과 겹침");
+            }
+            let shots = frames_tabs(size, &mut st, &tabs, click_at(b.center()), &set);
+            let got = shots
+                .iter()
+                .flat_map(|s| s.actions.iter())
+                .any(|a| matches!(a, Action::Command(Command::OpenSettings(None))));
+            assert!(got, "{layout:?} {expanded}");
+        }
+    }
+
     pub(crate) struct Shot {
         pub content: Rect,
         pub actions: Vec<Action>,
